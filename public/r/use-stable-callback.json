@@ -1,0 +1,16 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "use-stable-callback",
+  "type": "registry:hook",
+  "title": "Use Stable Callback",
+  "dependencies": [],
+  "registryDependencies": [],
+  "files": [
+    {
+      "path": "src/hooks/use-stable-callback.ts",
+      "target": "hooks/use-stable-callback.ts",
+      "type": "registry:hook",
+      "content": "'use client';\n\nimport { useCallback, useRef } from 'react';\n\n/**\n * Stable function identity over a changing callback. Memoized children and\n * long-lived subscriptions (audio graphs, scroll listeners) must never tear\n * down because a parent passed an inline arrow: they capture this instead and\n * always invoke the latest render's closure.\n */\nexport function useStableCallback<Args extends unknown[], Result>(\n  callback: (...args: Args) => Result\n): (...args: Args) => Result {\n  const ref = useRef(callback);\n  ref.current = callback;\n  return useCallback((...args: Args) => ref.current(...args), []);\n}\n"
+    }
+  ]
+}

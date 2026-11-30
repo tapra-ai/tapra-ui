@@ -1,0 +1,283 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+  Tapra UI theme — "Limestone & Kerkennah".
+
+  Three token layers, weakest to strongest:
+
+  1. Base tokens (`--background`, `--primary`, …) — the standard shadcn names,
+     so the library drops into ANY existing shadcn theme and picks its look up.
+     The values below are Tapra's brand defaults; a user who already has a theme
+     simply does not install these.
+  2. Semantic voice tokens (`--voice-user`, `--voice-agent`, `--transcript-*`) —
+     what the conversation/transcript components actually reference. They ALIAS
+     base tokens by default and can be re-pointed at anything without touching
+     component code. This is the layer a brand customizes first.
+  3. Component-scoped vars (`--orb-color-a`, `--waveform-bar-color`, …) — visual
+     parameters of the canvas components, settable per-instance via style or a
+     wrapper class. They never carry behavior, so overriding them cannot break
+     physics, focus or keyboard interaction.
+*/
+
+:root {
+  --background: #faf2e4;
+  --foreground: #1a1814;
+  --card: #fffbf4;
+  --card-foreground: #1a1814;
+  --popover: #fffbf4;
+  --popover-foreground: #1a1814;
+  --primary: #ab4b18;
+  --primary-foreground: #fff8ee;
+  --primary-hover: #9e421d;
+  --primary-active: #823517;
+  --secondary: #f2e6d3;
+  --secondary-foreground: #1a1814;
+  --muted: #f2e6d3;
+  --muted-foreground: #635f54;
+  --accent: #f2e6d3;
+  --accent-foreground: #1a1814;
+  --destructive: #a3301f;
+  --destructive-foreground: #fffbf4;
+  --destructive-tint: #f6ded8;
+  --border: #e4d4bc;
+  --input: #e4d4bc;
+  --line-strong: #cfbb9c;
+  --ring: #d4621a;
+  --ink-2: #4a473f;
+  --brand: #d4621a;
+  --brand-tint: #f8e3d0;
+  --link: #1e5b50;
+  --info: #1e5b50;
+  --info-tint: #ddeae4;
+  --success: #4f6b2c;
+  --success-tint: #e5ebd8;
+  --warning: #8a5b0e;
+  --warning-tint: #f5e8cb;
+  --selection: #1a1814;
+  --selection-foreground: #fffbf4;
+  --chart-1: #d4621a;
+  --chart-2: #1e5b50;
+  --chart-3: #c58a1e;
+  --chart-4: #6b7f3a;
+  --chart-5: #b5606e;
+  --radius: 0.5rem;
+
+  /* Semantic voice layer: what conversation, transcript and voice components
+     reference. Aliases only — re-point these to theme a product in one place. */
+  --voice-user: var(--muted);
+  --voice-user-foreground: var(--foreground);
+  --voice-agent: var(--brand-tint);
+  --voice-agent-foreground: var(--foreground);
+  --voice-live: var(--brand);
+  --transcript-active: var(--brand);
+  --transcript-tentative: var(--muted-foreground);
+
+  /* Orb defaults (component-scoped, overridable per instance). */
+  --orb-color-a: #d4621a;
+  --orb-color-b: #1e5b50;
+
+  --font-sans: 'Hanken Grotesk', 'Thmanyah Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Exposure', 'Thmanyah Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --spacing: 0.25rem;
+}
+
+.dark {
+  --background: #17140f;
+  --foreground: #f3eee4;
+  --card: #211d17;
+  --card-foreground: #f3eee4;
+  --popover: #211d17;
+  --popover-foreground: #f3eee4;
+  --primary: #e67e35;
+  --primary-foreground: #17140f;
+  --primary-hover: #f0924e;
+  --primary-active: #f7a86c;
+  --secondary: #211d17;
+  --secondary-foreground: #f3eee4;
+  --muted: #100e0b;
+  --muted-foreground: #a39b8c;
+  --accent: #2a251e;
+  --accent-foreground: #f3eee4;
+  --destructive: #f08a76;
+  --destructive-foreground: #17140f;
+  --destructive-tint: #43201a;
+  --border: #342e26;
+  --input: #342e26;
+  --line-strong: #4a4237;
+  --ring: #e67e35;
+  --ink-2: #cfc7b8;
+  --brand: #d4621a;
+  --brand-tint: #3a2414;
+  --link: #7cc7b6;
+  --info: #7cc7b6;
+  --info-tint: #1c2e2a;
+  --success: #a7c27a;
+  --success-tint: #252c19;
+  --warning: #e2b35a;
+  --warning-tint: #3a2c10;
+  --selection: #f3eee4;
+  --selection-foreground: #17140f;
+  --chart-1: #e67e35;
+  --chart-2: #7cc7b6;
+  --chart-3: #e2b35a;
+  --chart-4: #a7c27a;
+  --chart-5: #e39aa6;
+
+  --voice-user: var(--muted);
+  --voice-user-foreground: var(--foreground);
+  --voice-agent: var(--brand-tint);
+  --voice-agent-foreground: var(--foreground);
+  --voice-live: var(--brand);
+  --transcript-active: var(--primary);
+  --transcript-tentative: var(--muted-foreground);
+
+  --orb-color-a: #e67e35;
+  --orb-color-b: #7cc7b6;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-tint: var(--destructive-tint);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-line-strong: var(--line-strong);
+  --color-ring: var(--ring);
+  --color-ink-2: var(--ink-2);
+  --color-brand: var(--brand);
+  --color-brand-tint: var(--brand-tint);
+  --color-link: var(--link);
+  --color-info: var(--info);
+  --color-info-tint: var(--info-tint);
+  --color-success: var(--success);
+  --color-success-tint: var(--success-tint);
+  --color-warning: var(--warning);
+  --color-warning-tint: var(--warning-tint);
+  --color-selection: var(--selection);
+  --color-selection-foreground: var(--selection-foreground);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --color-voice-user: var(--voice-user);
+  --color-voice-user-foreground: var(--voice-user-foreground);
+  --color-voice-agent: var(--voice-agent);
+  --color-voice-agent-foreground: var(--voice-agent-foreground);
+  --color-voice-live: var(--voice-live);
+  --color-transcript-active: var(--transcript-active);
+  --color-transcript-tentative: var(--transcript-tentative);
+
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+}
+
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('/fonts/hanken-grotesk/hanken-grotesk-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007F;
+}
+
+@font-face {
+  font-family: 'Hanken Grotesk';
+  src: url('/fonts/hanken-grotesk/hanken-grotesk-latin-ext-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+00A0-017F;
+}
+
+@font-face {
+  font-family: 'Thmanyah Sans';
+  src: url('/fonts/thmanyah/ThmanyahSans-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'Thmanyah Sans';
+  src: url('/fonts/thmanyah/ThmanyahSans-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
+
+@font-face {
+  font-family: 'Exposure';
+  src: url('/fonts/exposure/Exposure-latin.s0.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007F;
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007F;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/*
+  Playing-word painting: transcript components stamp `data-playing` imperatively
+  (zero React renders per playback tick); the stylesheet owns what it looks like.
+  Override freely — the attribute contract is behavior, the paint is yours.
+*/
+[data-playing] {
+  color: var(--transcript-active);
+}
+
+/* Reduced-motion contract: animation-heavy components read this once; canvas
+   loops idle to a static frame instead of ticking. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,14 @@
+# Supply-chain quarantine (see AGENTS.md — "Dependency release-age quarantine").
+# A brand-new npm release is the classic malware window: automation installs it within
+# minutes, the registry pulls it hours later. Versions published less than 3 days ago are
+# filtered out of every new resolution, giving the ecosystem time to catch a bad publish.
+#
+# What this does NOT touch: anything already pinned in bun.lock. `bun install` and
+# `bun install --frozen-lockfile` install the locked tree unchanged — CI and deploys are
+# never blocked by this gate. It only applies when a NEW resolution happens
+# (`bun add`, `bun update`, or a dependency change that leaves the lockfile).
+#
+# Seconds or a unit string ("3d", "12 hours"); a plain number is seconds.
+# Verified against Bun 1.4.0 (the version CI and the Dockerfile pin).
+[install]
+minimumReleaseAge = 259200

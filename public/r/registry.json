@@ -1,0 +1,227 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry.json",
+  "name": "tapra-ui",
+  "homepage": "https://ui.tapra.tn",
+  "items": [
+    {
+      "name": "voice-core",
+      "type": "registry:lib",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": []
+    },
+    {
+      "name": "use-stable-callback",
+      "type": "registry:hook",
+      "hidden": true,
+      "dependencies": [],
+      "registryDependencies": []
+    },
+    {
+      "name": "use-audio-analyser",
+      "type": "registry:hook",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": []
+    },
+    {
+      "name": "waveform",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": ["button", "https://ui.tapra.tn/r/voice-core.json"]
+    },
+    {
+      "name": "live-waveform",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-audio-analyser.json"
+      ]
+    },
+    {
+      "name": "bar-visualizer",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-audio-analyser.json",
+        "https://ui.tapra.tn/r/live-waveform.json"
+      ]
+    },
+    {
+      "name": "matrix",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/live-waveform.json"
+      ]
+    },
+    {
+      "name": "orb",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-audio-analyser.json",
+        "https://ui.tapra.tn/r/live-waveform.json"
+      ]
+    },
+    {
+      "name": "scrub-bar",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
+    },
+    {
+      "name": "audio-player",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json",
+        "https://ui.tapra.tn/r/scrub-bar.json",
+        "https://ui.tapra.tn/r/waveform.json"
+      ]
+    },
+    {
+      "name": "voice-button",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": [
+        "button",
+        "https://ui.tapra.tn/r/use-audio-analyser.json",
+        "https://ui.tapra.tn/r/live-waveform.json"
+      ]
+    },
+    {
+      "name": "speech-input",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": [
+        "input",
+        "https://ui.tapra.tn/r/use-audio-analyser.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
+    },
+    {
+      "name": "mic-selector",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": [
+        "select",
+        "https://ui.tapra.tn/r/use-audio-analyser.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
+    },
+    {
+      "name": "voice-picker",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": ["badge", "https://ui.tapra.tn/r/use-stable-callback.json"]
+    },
+    {
+      "name": "message",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": ["avatar", "button"]
+    },
+    {
+      "name": "conversation",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": ["button", "https://ui.tapra.tn/r/use-stable-callback.json"]
+    },
+    {
+      "name": "conversation-bar",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": [
+        "input",
+        "https://ui.tapra.tn/r/voice-button.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
+    },
+    {
+      "name": "response",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["streamdown"],
+      "registryDependencies": []
+    },
+    {
+      "name": "shimmering-text",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": []
+    },
+    {
+      "name": "transcript-viewer",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
+    },
+    {
+      "name": "subtitles-preview",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
+    },
+    {
+      "name": "arabizi-flip",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json", "button"]
+    },
+    {
+      "name": "emotion-tag-editor",
+      "type": "registry:ui",
+      "hidden": false,
+      "dependencies": [],
+      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json", "badge"]
+    },
+    {
+      "name": "voice-call",
+      "type": "registry:block",
+      "hidden": false,
+      "dependencies": ["lucide-react"],
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/orb.json",
+        "https://ui.tapra.tn/r/conversation.json",
+        "https://ui.tapra.tn/r/conversation-bar.json",
+        "https://ui.tapra.tn/r/transcript-viewer.json",
+        "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/use-audio-analyser.json",
+        "button"
+      ]
+    }
+  ]
+}
