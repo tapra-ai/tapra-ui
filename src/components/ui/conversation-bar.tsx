@@ -32,23 +32,29 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  *
  * - The strip is ONE control, visually: a single border, a single focus ring
  *   (`focus-within`, so it lights up for whichever child is engaged) and one
- *   continuous surface. Individual focus rings inside are suppressed on
- *   purpose — a ring around a button inside an already-ringed strip is the
- *   double-outline paper cut, and the strip ring is the correct granularity
- *   of "you are here" for a composite control.
+ *   continuous surface. Keyboard focus inside the composite carries a quiet
+ *   INSET ring on the focused control itself — not a second outer outline
+ *   (the double-outline paper cut), because the strip ring lights for every
+ *   child equally and tabbing between mic and send would otherwise be
+ *   invisible. Mouse users never see it; keyboard users depend on it.
  * - Everything is end-anchored (`items-end`): the input grows UPWARD line by
  *   line while the mic and send buttons stay pinned to the strip's bottom
  *   edge, exactly where the user's thumb/gaze already is. Controls never
  *   travel as the draft grows.
  * - The single-line geometry is exact: 36px buttons (icon-lg / VoiceButton
  *   icon size) and a 36px input row (20px line + 8+8px padding) inside 6px
- *   strip padding — the resting strip is a 48px control with every glyph on
- *   the same optical centerline. No fractional alignment anywhere.
- * - The input autogrows without a single React render: measurement writes
- *   height imperatively (collapse → read scrollHeight → restore, capped at
- *   `maxLines`), so a keystroke never round-trips through the reconciler for
- *   layout. Past the cap the draft scrolls inside the input, thin-scrollbar
- *   styled — the strip's height is invariant once the cap is hit.
+ *   strip padding — the resting strip is a 50px control border-box (48px of
+ *   content) with every glyph on the same optical centerline. No fractional
+ *   alignment anywhere.
+ * - The input autogrows without a single React render for LAYOUT: measurement
+ *   writes height imperatively (collapse → read scrollHeight → restore,
+ *   capped at `maxLines`), so a keystroke never round-trips through the
+ *   reconciler for layout. An empty draft is always exactly one line — the
+ *   measurement path is bypassed for it because scrollHeight counts the
+ *   placeholder, and a wrapping placeholder must never inflate an empty
+ *   composer. Past the cap the draft scrolls inside the input,
+ *   thin-scrollbar styled — the strip's height is invariant once the cap is
+ *   hit.
  * - Height changes are NOT animated. Typing is the highest-frequency
  *   interaction this component has; animating layout for it charges an
  *   attention tax on every keystroke (and transitions on height can't
@@ -74,10 +80,12 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  * - Enter sends, Shift+Enter inserts a newline. The Enter that CONFIRMS an
  *   IME composition must never send: it is how Arabic transliteration and
  *   East Asian IMEs commit a candidate, and sending on it ships half-written
- *   words. The guard is doubled — `nativeEvent.isComposing` plus a
- *   compositionstart/end ref — because keydowns during composition surface
- *   in Chrome with key === 'Enter', and Safari has raced compositionend
- *   against keydown for years.
+ *   words. The guard is tripled — `nativeEvent.isComposing`, a
+ *   compositionstart/end ref, and a compositionend timestamp — because
+ *   keydowns during composition surface in Chrome with key === 'Enter', and
+ *   Safari fires compositionend BEFORE the commit keydown (with isComposing
+ *   already false), an ordering both boolean guards miss. The timestamp
+ *   treats any Enter within 50ms of compositionend as the commit key.
  * - `enterKeyHint='send'` labels the mobile return key honestly: the handler
  *   treats every Enter as a send, so the key cap should say what it does —
  *   the hint is truth in labeling, never a behavior change.
@@ -103,7 +111,8 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
 
 /** The colocated CSS: only what utilities cannot express — the input's
     scrollbar theming (a browser surface that should never ship unstyled in a
-    polished composer) and the reduced-motion floor for the icon crossfade. */
+    polished composer), the reduced-motion floor for the icon crossfade, and
+    the action button's hit-area floor. */
 const CONVERSATION_BAR_CSS = `
 [data-slot='conversation-bar-input'] {
   scrollbar-width: thin;
@@ -118,6 +127,27 @@ const CONVERSATION_BAR_CSS = `
 }
 [data-slot='conversation-bar-input']::-webkit-scrollbar-track {
   background: transparent;
+}
+/* Hit-area floor: 36px visuals grow to the library's 40px standard the same
+   way VoiceButton's does — an invisible pseudo-element. The expansion (2px
+   per side) stays inside the 4px layout gap and the strip's 6px padding, so
+   neighbors and the strip edge are never overlapped. */
+[data-slot='conversation-bar-action'] {
+  position: relative;
+}
+[data-slot='conversation-bar-action']::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+}
+/* Disabled opacity is SINGLE-sourced: the strip fades as a whole, so the
+   controls inside must not dim a second time (two 50%s compound to an
+   unreadable 25%). The neutralization is scoped to the data-disabled strip
+   only — a send button disabled by an EMPTY draft keeps its own dimming,
+   because nothing else signals that state. */
+[data-slot='conversation-bar'][data-disabled] [data-slot='voice-button']:disabled,
+[data-slot='conversation-bar'][data-disabled] [data-slot='conversation-bar-action']:disabled {
+  opacity: 1;
 }
 `;
 
@@ -186,6 +216,14 @@ export function ConversationBar({
   const [internal, setInternal] = useState(defaultValue ?? '');
   const draft = controlled ? value : internal;
   const composingRef = useRef(false);
+  // Safari fires compositionend BEFORE the Enter keydown that commits the
+  // composition, with isComposing already false — both boolean guards are
+  // open at exactly the wrong moment. The timestamp closes the race: the
+  // commit keydown follows compositionend within milliseconds, while a human
+  // pressing Enter deliberately after confirming a candidate is never that
+  // fast. 50ms matches what every hardened composer (and the browsers
+  // themselves) converged on for this race.
+  const compositionEndAtRef = useRef(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const lines = Math.round(clampValue(maxLines, 1, 12));
@@ -214,6 +252,20 @@ export function ConversationBar({
     const padY = parseFloat(computed.paddingTop) + parseFloat(computed.paddingBottom);
     const cap = lineHeight * lines + padY;
     element.style.maxHeight = `${cap}px`;
+    // An EMPTY draft is exactly one line, always. The measurement below cannot
+    // be trusted for it: scrollHeight counts the rendered PLACEHOLDER, and a
+    // placeholder that wraps (long marketing copy, a narrow bar — worst when
+    // the listening waveform narrows the input further) would inflate the
+    // empty composer to two, three, four phantom lines of nothing. The resting
+    // strip is a one-line control, so the measurement path is bypassed for the
+    // empty draft — and the placeholder never paints inside the input at all
+    // (see the overlay at the textarea: no native attribute reaches the DOM),
+    // which is what makes this fast path unconditionally correct.
+    if (element.value === '') {
+      element.style.height = `${lineHeight + padY}px`;
+      element.style.overflowY = 'hidden';
+      return;
+    }
     element.style.height = '0px';
     const content = element.scrollHeight;
     const grows = content > cap + 0.5;
@@ -268,10 +320,16 @@ export function ConversationBar({
     // Composition Enter commits the IME session — it is not a send, and it is
     // not ours to cancel: preventDefault on a composition keydown interferes
     // with the commit itself in some engines, so the IME owns this key
-    // entirely. Both guards stay: isComposing misses the race where
-    // compositionend fires first (Safari), the ref misses nothing but only
-    // exists because some browsers skip isComposing on the commit keydown.
-    if (event.nativeEvent.isComposing || composingRef.current) return;
+    // entirely. The guard is tripled: isComposing covers Chrome's in-flight
+    // commit keydown, the ref covers engines that skip isComposing there, and
+    // the timestamp covers Safari's inverted ordering where compositionend
+    // has ALREADY fired (both booleans false) before the commit keydown.
+    if (
+      event.nativeEvent.isComposing ||
+      composingRef.current ||
+      Date.now() - compositionEndAtRef.current < 50
+    )
+      return;
     // preventDefault is unconditional for a plain owned Enter: even a
     // swallowed send (empty draft, disabled) must never insert a newline —
     // a newline that appears for a frame and vanishes reads as a glitch.
@@ -293,6 +351,7 @@ export function ConversationBar({
       data-slot='conversation-bar'
       data-state={state}
       data-empty={draft.trim().length === 0 || undefined}
+      data-disabled={disabled || undefined}
       ref={ref}
       className={cn(
         // One strip, one ring: focus-within lights the whole control for
@@ -315,43 +374,84 @@ export function ConversationBar({
         {CONVERSATION_BAR_CSS}
       </style>
       {leading}
-      <textarea
-        ref={inputRef}
-        data-slot='conversation-bar-input'
-        dir='auto'
-        rows={1}
-        value={draft}
-        disabled={disabled}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        enterKeyHint='send'
-        onChange={(event) => {
-          setDraft(event.target.value);
-          // The layout effect measures on the draft state commit — one frame
-          // later in concurrent rendering. Measuring here too keeps growth on
-          // the keystroke's own frame; the write is idempotent, so the effect
-          // pass is free.
-          measure();
-        }}
-        onKeyDown={handleKeyDown}
-        onCompositionStart={() => {
-          composingRef.current = true;
-        }}
-        onCompositionEnd={() => {
-          composingRef.current = false;
-        }}
-        className={cn(
-          // 20px line + 8+8px padding = exactly 36px — the resting row shares
-          // the buttons' optical centerline. px-2.5 puts the text 16px from
-          // the strip's edge (6px strip padding + 10px here), the standard
-          // composer inset. min-w-0 so the flex item can shrink instead of
-          // forcing the strip wider than its container. No self-stretch: the
-          // input keeps its measured height and end-anchors with everything
-          // else, so a taller `leading` node never inflates the text row.
-          'min-w-0 flex-1 resize-none border-0 bg-transparent px-2.5 py-2 text-sm leading-5 shadow-none outline-none',
-          'placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50'
-        )}
-      />
+      {/*
+        The input sits in a positioning context of its own so the placeholder
+        overlay can land exactly on the text row. The placeholder is NOT the
+        native textarea attribute: a native placeholder wraps, scrollHeight
+        counts it, and the empty composer inflates phantom lines — plus a
+        wrapped native placeholder can never be truncated cleanly (Firefox
+        honors white-space on the input itself, so nowrap there destroys real
+        wrapping). The overlay is the only surface that gets all three right:
+        one line, ellipsis at the inline end, zero effect on measurement or
+        interaction (pointer-events-none, aria-hidden — the input keeps the
+        placeholder string as its aria-label, so assistive tech hears it
+        exactly once). The 100px floor is the typing-space guarantee: text
+        input is never valid below roughly four characters of room, so when
+        the strip compresses (a phone-width voice-call pane with the waveform
+        slot open) the waveform slot inside the voice button is what yields —
+        this frame does not go under 100px, which keeps ~80px of usable text
+        column at 320px viewports.
+      */}
+      <div data-slot='conversation-bar-input-frame' className='relative min-w-[100px] flex-1'>
+        {draft === '' ? (
+          <span
+            data-slot='conversation-bar-placeholder'
+            aria-hidden='true'
+            dir='auto'
+            className='text-muted-foreground pointer-events-none absolute inset-x-0 top-1/2 block -translate-y-1/2 truncate px-2.5 text-sm leading-5 whitespace-nowrap select-none pointer-coarse:text-base'
+          >
+            {placeholder}
+          </span>
+        ) : null}
+        <textarea
+          ref={inputRef}
+          data-slot='conversation-bar-input'
+          dir='auto'
+          rows={1}
+          value={draft}
+          disabled={disabled}
+          aria-label={placeholder}
+          enterKeyHint='send'
+          onChange={(event) => {
+            setDraft(event.target.value);
+            // The layout effect measures on the draft state commit — one frame
+            // later in concurrent rendering. Measuring here too keeps growth on
+            // the keystroke's own frame; the write is idempotent, so the effect
+            // pass is free.
+            measure();
+          }}
+          onKeyDown={handleKeyDown}
+          onCompositionStart={() => {
+            composingRef.current = true;
+          }}
+          onCompositionEnd={() => {
+            composingRef.current = false;
+            compositionEndAtRef.current = Date.now();
+          }}
+          className={cn(
+            // 20px line + 8+8px padding = exactly 36px — the resting row shares
+            // the buttons' optical centerline. px-2.5 puts the text 16px from
+            // the strip's edge (6px strip padding + 10px here), the standard
+            // composer inset. The frame div owns flex-1/min-w-0; the input itself
+            // is a block filling it (no inline-baseline gap under the box). No
+            // self-stretch: the input keeps its measured height and end-anchors
+            // with everything else, so a taller `leading` node never inflates
+            // the text row.
+            //
+            // pointer-coarse:text-base is the iOS zoom truce: Safari zooms the
+            // page on focus for any input under 16px and never zooms back out,
+            // wrecking the composer's surroundings on exactly the devices this
+            // bar is built for. Only the font size moves — leading-5 is pinned,
+            // so the 36px row geometry is identical on every input modality.
+            //
+            // No disabled:opacity-50 here: the strip already fades to opacity-50
+            // as a whole, and a second 50% on the input compounds to 25% —
+            // unreadable instead of merely inert.
+            'block w-full resize-none border-0 bg-transparent px-2.5 py-2 text-sm leading-5 shadow-none outline-none pointer-coarse:text-base',
+            'disabled:cursor-not-allowed'
+          )}
+        />
+      </div>
       {/*
         size='default', not 'icon': the bar-size VoiceButton carries its width-
         glide waveform slot — listening opens it and the user's own voice paints
@@ -367,7 +467,29 @@ export function ConversationBar({
         disabled={disabled}
         labels={labels}
         onPress={onVoicePress}
-        className='shrink-0 focus-visible:border-transparent focus-visible:ring-0'
+        className={cn(
+          // Keyboard focus inside the composite reads as an INSET ring on the
+          // focused control itself: the outer strip ring lights for every
+          // child equally, so tabbing between mic and send would otherwise be
+          // invisible — nothing changes on screen. Inset, not outset, so the
+          // one-strip-one-ring silhouette is never doubled. Mouse users never
+          // see it (focus-visible).
+          //
+          // `shrink` overrides the Button primitive's `shrink-0` — and it is
+          // the squeeze contract of the whole strip: at narrow widths the
+          // VOICE control yields before the text input does, because typing
+          // in a crushed 30px slot is dead UX while a compressed waveform is
+          // merely a narrower meter. Flex does the compression work. The
+          // `min-w-0` is load-bearing: without it the button's automatic
+          // minimum size freezes at its full open width and nothing ever
+          // compresses; with it the compression propagates INTO the button
+          // where the media slot's own rest-width floor (the icon's width)
+          // is the real backstop, so the button can never vanish below a
+          // working mic control. The input frame's 100px floor never loses
+          // to the waveform either. At comfortable widths nothing here
+          // engages — the slot glides to its full 96px exactly as before.
+          'shrink min-w-0 focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60'
+        )}
       />
       {/*
         The persistent action button: one element, two modes. data-action is
@@ -386,7 +508,7 @@ export function ConversationBar({
         title={actionLabel}
         onClick={interrupting ? onInterrupt : send}
         className={cn(
-          'shrink-0 focus-visible:border-transparent focus-visible:ring-0',
+          'shrink-0 focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
           'transition-[color,background-color,border-color,box-shadow,opacity,translate,scale] active:scale-[0.96]'
         )}
       >

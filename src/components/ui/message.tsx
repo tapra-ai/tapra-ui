@@ -6,10 +6,11 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 
 /**
- * Chat message primitives for voice-agent conversations. Presentational only:
- * no state, no effects, no client runtime — every part is server-renderable,
- * because a conversation log is exactly the kind of content that should
- * stream from the server.
+ * Chat message primitives for voice-agent conversations. Presentational: no
+ * state, no effects — the structure (bubble, avatar, timestamp) is fully
+ * server-renderable, because a conversation log is exactly the kind of
+ * content that should stream from the server. The interactive parts are the
+ * buttons a consumer wires up themselves.
  *
  * The layout is a single wrapping row per message — deliberately NOT a nested
  * column — so composition stays flat (`Message > Avatar + Content + Actions`
@@ -39,12 +40,14 @@ import { Button } from '@/components/ui/button';
  *
  * Color and direction decisions unchanged from before:
  *
- * - Bidi correctness per message, not per thread. `dir='auto'` on every text
- *   surface plus `[unicode-bidi:plaintext]` — plaintext is the upgrade that
- *   matters: it re-resolves direction per bidi PARAGRAPH, so a pasted
- *   multi-line message whose first line is French and second line is Derja
- *   aligns each line correctly, where dir='auto' alone would pin everything
- *   to the first strong character of the whole block.
+ * - Bidi correctness per paragraph, not per thread. `dir='auto'` plus
+ *   `[unicode-bidi:plaintext]` re-resolves direction per bidi PARAGRAPH, so a
+ *   pasted multi-line message whose first line is French and second line is
+ *   Derja aligns each line correctly. The element's own direction is pinned
+ *   back to the thread with `[direction:inherit]`: dir='auto' would otherwise
+ *   let a Latin bubble in an Arabic thread wear its tail on the wrong corner.
+ *   whitespace-pre-line makes raw newlines render — they are the paragraph
+ *   boundaries plaintext resolves on.
  * - Bubble colors come from the semantic voice token layer, ALWAYS with
  *   use-site fallbacks (`var(--voice-user, var(--primary))`): the component
  *   reads correctly in a stock shadcn theme with zero global writes, and a
@@ -98,14 +101,34 @@ export function MessageContent({
     <div
       data-slot='message-content'
       data-variant={variant}
-      // dir='auto' + plaintext: the paragraph's internal alignment follows its
-      // own first strong character, re-resolved per line — Arabic right-aligns,
-      // Latin left-aligns, mixed lines keep their own punctuation glued to the
-      // word that owns it, inside one thread.
+      // dir='auto' + plaintext re-resolves the direction of each bidi
+      // PARAGRAPH from its own first strong character — Arabic right-aligns,
+      // Latin left-aligns, mixed lines keep their punctuation glued to the
+      // word that owns it, inside one thread. But dir='auto' also re-derives
+      // the element's own direction, and logical CSS (the tail corners, any
+      // inline-inset) keys off THAT — so a Latin message in an Arabic thread
+      // would wear its tail on the wrong corner. The direction:inherit
+      // override re-anchors the element's direction to the THREAD while
+      // plaintext keeps resolving the text per paragraph: corners follow the
+      // sender's lane in every thread direction, text follows the text.
+      // whitespace-pre-line because pasted multi-line messages are the norm
+      // in chat: raw newlines must render as line breaks (and they are the
+      // paragraph boundaries plaintext re-resolves direction on).
       dir='auto'
       className={cn(
-        'order-1 w-fit max-w-[min(85%,65ch)] text-start text-sm wrap-break-word [unicode-bidi:plaintext]',
+        'order-1 w-fit [direction:inherit] text-start text-sm wrap-break-word whitespace-pre-line [unicode-bidi:plaintext]',
         variant === 'contained' && [
+          'max-w-[min(85%,65ch)]',
+          // An avatar in the same message claims a permanent gutter (avatar +
+          // gap-x-2 = 2.5rem) on the sender side — including invisible avatars
+          // mid-run, whose footprint is the alignment. The width cap must repay
+          // that gutter or the row overflows and the avatar wraps onto its own
+          // line at narrow widths. The subtraction is distributed INSIDE the
+          // min(): calc(min(85%,65ch) - 2.5rem) fails CSS type-checking (the
+          // unresolvable percentage poisons the whole calc) and the declaration
+          // would be dropped outright — wrapping each operand keeps both terms
+          // valid against the containing block.
+          'group-has-[[data-slot=message-avatar]]/message:max-w-[min(calc(85%-2.5rem),calc(65ch-2.5rem))]',
           // text-pretty belongs on bubbles: chat messages are one to three
           // lines, where a single dangling word on the last line is the most
           // visible typographic defect there is.
@@ -113,9 +136,10 @@ export function MessageContent({
           'group-data-[from=user]/message:bg-[var(--voice-user,var(--primary))] group-data-[from=user]/message:text-[var(--voice-user-foreground,var(--primary-foreground))]',
           'group-data-[from=assistant]/message:bg-[var(--voice-agent,var(--muted))] group-data-[from=assistant]/message:text-[var(--voice-agent-foreground,var(--foreground))]',
           // The tail: sender-side bottom corner tightens to xs. Logical corner
-          // utilities (rounded-ee = end-end) mirror themselves in RTL — in an
-          // Arabic thread the user's tail moves to the bottom-left, which is
-          // exactly where it belongs.
+          // utilities (rounded-ee = end-end) resolve against the element's
+          // direction — pinned to the thread by [direction:inherit] above — so
+          // in an RTL thread the user's tail sits bottom-left regardless of
+          // the message's own language, exactly where the lane geometry puts it.
           'group-data-[from=user]/message:rounded-ee-xs',
           'group-data-[from=assistant]/message:rounded-es-xs',
           // Grouping, the cascade. Followed-by-same-sender: the tail relaxes
@@ -130,8 +154,10 @@ export function MessageContent({
           '[[data-slot=message][data-from=user]+[data-slot=message][data-from=user]_&]:rounded-se-sm',
           '[[data-slot=message][data-from=assistant]+[data-slot=message][data-from=assistant]_&]:rounded-ss-sm'
         ],
-        // Flat is for long-form prose: the 85% bubble cap makes no sense there.
-        variant === 'flat' && 'max-w-full py-1',
+        // Flat is for long-form prose: the bubble cap makes no sense there —
+        // full width, but still repaying the avatar gutter when one is present.
+        variant === 'flat' &&
+          'max-w-full py-1 group-has-[[data-slot=message-avatar]]/message:max-w-[calc(100%-2.5rem)]',
         className
       )}
       {...props}
@@ -188,40 +214,78 @@ export function MessageAvatar({ src, name, className, ...props }: MessageAvatarP
 export type MessageActionsProps = HTMLAttributes<HTMLDivElement>;
 
 /**
- * The action row under a bubble (copy / retry / read aloud).
+ * The action row for a bubble (copy / retry / read aloud). Where it appears
+ * depends on the pointer: beside the bubble on precision pointers (an
+ * ephemeral overlay that costs no layout), under the bubble on touch (always
+ * visible, in flow).
  *
  * Reveal contract: on precision pointers the row is invisible until its
  * message is hovered or focus lands inside it — the modern chat pattern that
- * keeps a long log readable. Three details make it correct rather than cute:
+ * keeps a long log readable. The details that make it correct rather than cute:
  *
- * - Gated behind `pointer-fine`, so touch devices see the actions at all
- *   times (there is no hover to discover them with).
+ * - On precision pointers the row is a zero-width strip inside the bubble row,
+ *   its content overflowing into the horizontal lane beside the bubble. A flow
+ *   row under the bubble would reserve its height even while invisible — in a
+ *   same-sender run that dead space breaks the grouping rhythm (zipped bubbles
+ *   32px apart instead of 4). An under-bubble overlay avoids that but bleeds
+ *   into the next bubble's hover and click area, a hover trap that also steals
+ *   clicks. Beside-the-bubble is the only placement that costs nothing and
+ *   overlaps nothing: the lane is empty by construction (the width cap repays
+ *   the avatar gutter; chat bubbles never fill their row).
+ * - Coarse pointers keep it in flow and always visible — touch has no hover
+ *   to discover an overlay with.
  * - pointer-events-none while hidden: an invisible button must never swallow
- *   a click meant for the space below the bubble.
+ *   a click meant for the space beside the bubble. Keyboard access is intact:
+ *   the buttons stay focusable and focus-within reveals the row.
  * - The reveal is an opacity transition under 150ms — a high-frequency
  *   interaction, so no transform, no motion beyond a fade; reduced-motion
  *   users lose nothing because there is nothing positional to lose.
  *
- * To opt out (always-visible actions everywhere), delete the five
- * pointer-fine / group-hover / group-focus-within classes.
+ * To opt out (always-visible actions everywhere), delete the pointer-fine
+ * classes; the in-flow row needs nothing else.
  *
- * The ps/pe-10 indent aligns the row with the bubble rather than the avatar
- * (8-unit avatar + 2-unit gap = 10). Both sides are indented unconditionally:
- * only the outer one is ever visible because the row's justification pushes
- * content against the opposite edge — two classes instead of a per-sender
- * conditional.
+ * In flow, the ps/pe-10 indent aligns the row with the bubble rather than
+ * the avatar (8-unit avatar + 2-unit gap = 10). Both sides are indented
+ * unconditionally: only the outer one is ever visible because the row's
+ * justification pushes content against the opposite edge — two classes
+ * instead of a per-sender conditional.
  */
 export function MessageActions({ className, ...props }: MessageActionsProps) {
   return (
     <div
       data-slot='message-actions'
       className={cn(
+        // Coarse pointers (touch): an always-visible flow row under the bubble
+        // — there is no hover to discover anything else with. basis-full wraps
+        // it onto its own line; the avatar indent aligns it with the bubble.
         'order-3 flex basis-full items-center gap-0.5 group-data-[from=user]/message:justify-end',
-        '[[data-slot=message-avatar]~&]:ps-10 [[data-slot=message-avatar]~&]:pe-10',
+        // The avatar indent belongs to the flow layout only (coarse pointers):
+        // it aligns the wrapped row with the bubble rather than the avatar.
+        // In the zero-width strip it would displace the overflow origin 40px
+        // into the bubble — so it is gated behind pointer-coarse outright,
+        // not canceled downstream (specificity would fight back).
+        'pointer-coarse:[[data-slot=message-avatar]~&]:ps-10 pointer-coarse:[[data-slot=message-avatar]~&]:pe-10',
+        // Fine pointers: the row becomes a zero-width, zero-layout-cost strip
+        // INSIDE the bubble row, anchored to the bubble's inner edge (assistant:
+        // after the content; user: before it — order does both, in both writing
+        // directions). It overflows visibly into the horizontal lane beside the
+        // bubble, which is empty by construction: the width cap repays the
+        // avatar gutter and chat bubbles never fill their row. No vertical
+        // rhythm is spent — a hidden row beside the bubble is exactly nothing,
+        // and consecutive same-sender bubbles keep their 4px zip. Unlike an
+        // under-bubble overlay this never intersects another message's hover or
+        // click area: the lane it bleeds into belongs to its own row.
+        'pointer-fine:order-2 pointer-fine:basis-auto pointer-fine:w-0 pointer-fine:-mx-2 pointer-fine:self-center pointer-fine:overflow-visible',
+        'pointer-fine:group-data-[from=user]/message:order-0',
         'transition-opacity',
+        // Hidden only on precision pointers; the reveal must be gated the same
+        // way. The un-gated group-focus-within classes used here before emitted
+        // EARLIER in the stylesheet than the pointer-fine hiding rules and lost
+        // every tie — keyboard focus never revealed the row. Inside one media
+        // list the last matching rule wins, and focus must beat hover.
         'pointer-fine:pointer-events-none pointer-fine:opacity-0',
         'pointer-fine:group-hover/message:pointer-events-auto pointer-fine:group-hover/message:opacity-100',
-        'group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100',
+        'pointer-fine:group-focus-within/message:pointer-events-auto pointer-fine:group-focus-within/message:opacity-100',
         className
       )}
       {...props}

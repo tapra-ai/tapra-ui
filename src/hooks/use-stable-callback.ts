@@ -15,6 +15,14 @@ import { useCallback, useEffect, useRef } from 'react';
  * lag is invisible in practice: subscriptions that need the callback attach
  * in effects of their own, which run after this one when the stable callback
  * is captured deeper in the tree (child effects fire first).
+ *
+ * Why not React 19's useEffectEvent: an Effect Event is legally callable
+ * ONLY from inside effects — React throws when one escapes into an event
+ * handler or a render-passed closure. This hook's whole purpose is the
+ * opposite direction: a stable function handed to non-effect code (media
+ * element listeners, canvas loops, imperative child APIs, memoized
+ * children's props). The ref-and-effect pattern remains the correct tool
+ * for that job in every React version.
  */
 export function useStableCallback<Args extends unknown[], Result>(
   callback: (...args: Args) => Result

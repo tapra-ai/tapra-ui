@@ -9,6 +9,7 @@ import {
   type ElementType,
   type ReactNode
 } from 'react';
+import { code as streamdownCodePlugin } from '@streamdown/code';
 import {
   Streamdown,
   defaultComponents,
@@ -44,14 +45,27 @@ import { cn } from '@/lib/utils';
  *   for. Voice agents answer in whatever language the caller used — Derja,
  *   French, English, often mixed inside one response — so every block-level
  *   element resolves its own base direction and trailing punctuation never
- *   teleports to the wrong edge; list containers resolve too, keeping markers
- *   on the correct side. dir is never set on INLINE elements — a dir
- *   attribute changes the bidi embedding level of a run and can reorder the
- *   very mixed-script line it was meant to fix. Inline code is physical
- *   content: pinned dir='ltr', never split into per-character spans.
- *   Blockquotes are deliberately NOT italic: synthesized oblique Arabic is a
+ *   teleports to the wrong edge. List ITEMS resolve individually — an Arabic
+ *   item inside a French list right-aligns with its marker on the right —
+ *   while the list container inherits the surrounding direction, because
+ *   HTML's dir='auto' scan skips dir-carrying descendants entirely and the
+ *   container would otherwise fall back to LTR. dir is never set on INLINE
+ *   elements — a dir attribute changes the bidi embedding level of a run
+ *   and can reorder the very mixed-script line it was meant to fix. Inline
+ *   code is physical content: pinned dir='ltr', never split into
+ *   per-character spans.
+ *   Blockquotes scan their content for the first strong character
+ *   (descending past dir-carrying children, which the HTML algorithm skips)
+ *   so the rail lands on the side the quote actually reads from; they are
+ *   deliberately NOT italic: synthesized oblique Arabic is a
  *   legibility regression, so the quote reads as a quote through border,
  *   tone and indent instead.
+ * - Real syntax highlighting. Streamdown 2.x ships no highlighter — it is
+ *   a plugin architecture, and a bare <Streamdown> renders every code block
+ *   as monochrome text. The @streamdown/code shiki plugin is wired in by
+ *   default (merge-overridable through the plugins prop); it lives in
+ *   streamdown's lazily-imported highlight chunk, so responses without code
+ *   never pay for grammars.
  * - Streamdown chrome, restyled deterministically. The code-block and table
  *   shells (copy buttons, dropdowns, headers) are Streamdown-internal and
  *   cannot be re-classed from outside, so a small scoped stylesheet (injected
@@ -70,8 +84,8 @@ import { cn } from '@/lib/utils';
  *   blink while keeping color/opacity feedback.
  *
  * Streamdown still owns everything behavioral: incomplete-markdown repair
- * mid-stream, sanitization, code highlighting, copy/download/fullscreen
- * controls, table scrolling. User-supplied `components` always win — theirs
+ * mid-stream, sanitization, copy/download/fullscreen controls, table
+ * scrolling. User-supplied `components` always win — theirs
  * replace these defaults entirely, never wrapped against their will.
  *
  * Server-safety note: Streamdown itself is a client component library, so
@@ -137,8 +151,14 @@ const RESPONSE_STYLES = `
      resolved without display:contents wrappers (see the header comment), the
      caret actually renders — upstream, it can't. Shells are flex columns, so
      a caret inside them would become a stray flex item: it is suppressed
-     there entirely. — */
+     there entirely. The CONTENT must be set here too: streamdown paints it
+     with an after:content-[var(--streamdown-caret)] Tailwind arbitrary-value
+     class living in its dist, which a copy-paste install never scans — so
+     without this rule the caret is styled but invisible, everywhere. The
+     fallback is normal (no caret) so a finished stream leaves no residue:
+     the variable only exists while isAnimating is true. — */
 [data-slot='response'] > *:last-child:not([data-sd-caret-hidden])::after {
+  content: var(--streamdown-caret, normal);
   color: var(--primary);
   animation: tapra-response-caret 1.1s ease-in-out infinite;
 }
@@ -403,6 +423,211 @@ const RESPONSE_STYLES = `
   margin-inline-end: 0.35em;
 }
 
+/* — Portaled surfaces: the link-safety modal and the fullscreen table are
+     rendered into document.body, outside [data-slot='response'], and their
+     layout classes (rounded-xl, shadow-lg, end-4, backdrop-blur) live in
+     streamdown's unscanned dist. Painted globally here — the attributes are
+     streamdown's own, so collisions are impossible in practice. Without this,
+     the modal is a square, shadowless, unblurred box with its close button
+     parked on top of the title: broken in exactly the installs this
+     component exists for. — */
+[data-streamdown='link-safety-modal'] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in oklab, var(--background) 50%, transparent);
+  backdrop-filter: blur(4px);
+}
+[data-streamdown='link-safety-modal'] > div {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 28rem;
+  margin-inline: 16px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius, 0.5rem) + 4px);
+  background: var(--popover, var(--background));
+  color: var(--popover-foreground, var(--foreground));
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.06),
+    0 16px 48px -12px rgb(0 0 0 / 0.25);
+}
+/* The close button is streamdown's first direct button child of the dialog,
+   absolutely parked at the top-inline-end corner. */
+[data-streamdown='link-safety-modal'] > div > button:first-child {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition-property: color, background-color, transform;
+  transition-duration: 120ms;
+  transition-timing-function: ease;
+}
+[data-streamdown='link-safety-modal'] > div > button:first-child:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+[data-streamdown='link-safety-modal'] > div > button:first-child:active {
+  transform: scale(0.96);
+}
+[data-streamdown='link-safety-modal'] > div > button:first-child:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+/* The destination URL chip: physical content, pinned LTR with isolation —
+   a URL inside an RTL page must never reorder. */
+[data-streamdown='link-safety-modal'] div[class*='break-all'] {
+  direction: ltr;
+  text-align: start;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  background: var(--muted);
+  padding: 10px 12px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+}
+/* The two action buttons carry look-critical classes in the dist too —
+   repaint both from tokens, primary action in --primary. */
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 2.25rem;
+  padding: 6px 10px;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition-property: color, background-color, transform;
+  transition-duration: 120ms;
+  transition-timing-function: ease;
+}
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:active {
+  transform: scale(0.97);
+}
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:first-child {
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+}
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:first-child:hover {
+  background: var(--muted);
+}
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:last-child {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+[data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:last-child:hover {
+  background: color-mix(in oklab, var(--primary) 88%, transparent);
+}
+
+/* — Scrollbars on the scrollable shells (code bodies, table scroll
+     containers). Chrome/Safari/Firefox all honor the thin + color pair
+     (standard since 2023); the webkit rules give the bar a visible track
+     presence on platforms still painting overlay scrollbars. Honest
+     affordance: a wide table or a long code line must never look complete
+     when it is truncated. — */
+[data-streamdown='code-block-body'],
+[data-streamdown='table-wrapper'] > div:last-child {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+}
+[data-streamdown='code-block-body']::-webkit-scrollbar,
+[data-streamdown='table-wrapper'] > div:last-child::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+[data-streamdown='code-block-body']::-webkit-scrollbar-thumb,
+[data-streamdown='table-wrapper'] > div:last-child::-webkit-scrollbar-thumb {
+  background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+[data-streamdown='code-block-body']::-webkit-scrollbar-thumb:hover,
+[data-streamdown='table-wrapper'] > div:last-child::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+[data-streamdown='code-block-body']::-webkit-scrollbar-track,
+[data-streamdown='table-wrapper'] > div:last-child::-webkit-scrollbar-track {
+  background: transparent;
+}
+[data-streamdown='code-block-body']::-webkit-scrollbar-corner,
+[data-streamdown='table-wrapper'] > div:last-child::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* — Raw code blocks: streamdown renders these for languages outside the
+     highlighter's set (or when no highlighter is wired). Their dist classes
+     never scan, so paint them in the same shell language as highlighted
+     bodies — a consumer should never see the difference. — */
+[data-streamdown='raw-code-block'] {
+  margin-block: 1em;
+  overflow-x: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
+  background: var(--background);
+  font-size: 0.8125em;
+  line-height: 1.6;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+}
+
+/* — The word-cascade animation (opt-in animated prop). The keyframes and
+     rules ship in streamdown/styles.css — a file copy-paste installs never
+     import, so the cascade silently never plays. Inlined here verbatim from
+     streamdown 2.8.1 (Apache-2.0); the reduced-motion block below still wins
+     over it. Only active when the caller passes animated, so static
+     responses pay nothing. — */
+@keyframes sd-fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes sd-blurIn {
+  from { opacity: 0; filter: blur(4px); }
+  to { opacity: 1; filter: blur(0); }
+}
+@keyframes sd-slideUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+[data-slot='response'] [data-sd-animate] {
+  animation: var(--sd-animation, sd-fadeIn) var(--sd-duration, 150ms)
+    var(--sd-easing, ease) var(--sd-delay, 0ms) both;
+}
+@keyframes sd-markerIn {
+  from { color: transparent; }
+}
+[data-slot='response'] [data-sd-animate-marker]::marker {
+  animation: sd-markerIn var(--sd-marker-duration, 150ms)
+    var(--sd-marker-easing, ease) var(--sd-marker-delay, 0ms) both;
+}
+
 /* — Reduced motion: streamdown has no reduced-motion handling of its own.
      The word cascade and marker fades stop entirely; the caret goes solid.
      Color and opacity feedback elsewhere stays — that is comprehension, not
@@ -450,13 +675,19 @@ type ResolvedDir = 'auto' | 'ltr' | 'rtl';
  * direction forced AFTER the prop spread — even a dir attribute carried by
  * the markdown AST must not pin a paragraph, since per-block resolution is
  * the correct answer for code-switched text. Blocks only: never use this
- * for inline elements.
+ * for inline elements. Pass dir=null to write NO dir attribute at all (the
+ * element inherits its parent's direction) — the right answer for list
+ * containers, whose items resolve individually.
  */
-function proseBlock(tag: string, baseClasses: string, dir: ResolvedDir): AnyComponent {
+function proseBlock(tag: string, baseClasses: string, dir: ResolvedDir | null): AnyComponent {
   const ProseBlock = ({ node: _node, className, children, ...props }: AnyComponentProps) =>
     createElement(
       tag as ElementType,
-      { ...props, dir, className: cn(baseClasses, className as string | undefined) },
+      {
+        ...props,
+        ...(dir === null ? {} : { dir }),
+        className: cn(baseClasses, className as string | undefined)
+      },
       children as ReactNode
     );
   ProseBlock.displayName = `ResponseProse(${tag})`;
@@ -477,11 +708,68 @@ function proseInline(tag: string, baseClasses: string): AnyComponent {
 }
 
 /**
+ * First-strong direction detection over a ReactNode tree, implementing what
+ * HTML's dir='auto' algorithm CANNOT do on container elements: scan INTO
+ * descendants that carry their own dir attributes. Per the HTML spec, an
+ * element with dir='auto' skips any descendant that has a dir attribute of
+ * its own — correct for paragraphs, but catastrophic for containers whose
+ * children are the very blocks that resolve per-element (our p/li/th/td).
+ * The container falls back to inherited direction instead of its content's,
+ * which parks an Arabic blockquote's rail on the wrong side. Emoji,
+ * numbers, punctuation and other weak/neutral characters are skipped
+ * exactly as the spec's P2/P3 rules require.
+ */
+const RTL_RANGES = /[֐-߿יִ-﷿ﹰ-﻿ࢠ-ࣿ]/;
+const LTR_LETTER = /[A-Za-zªµºÀ-ÖØ-öø-ˁˆ-ˑˠ-ˤˬˮͰ-ͿΆ-ωϷ-⦄]/;
+
+function firstStrongInText(text: string): 'ltr' | 'rtl' | null {
+  for (const char of text) {
+    if (RTL_RANGES.test(char)) return 'rtl';
+    if (LTR_LETTER.test(char)) return 'ltr';
+  }
+  return null;
+}
+
+function firstStrongInNode(node: ReactNode): 'ltr' | 'rtl' | null {
+  if (node === null || node === undefined || typeof node === 'boolean') return null;
+  if (typeof node === 'string' || typeof node === 'number') {
+    return firstStrongInText(String(node));
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = firstStrongInNode(child);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (isValidElement(node)) {
+    // Code blocks are physical LTR content but they are chrome, not prose —
+    // a quote whose first strong text lives inside a fence still belongs to
+    // the paragraph before it. Inline code is Latin-ish physical content
+    // too, but tiny: treat it as neutral and keep scanning past it so the
+    // prose decides.
+    const tagName = (node.props as { node?: { tagName?: string } }).node?.tagName;
+    if (tagName === 'pre' || tagName === 'code') return null;
+    return firstStrongInNode((node.props as { children?: ReactNode }).children);
+  }
+  return null;
+}
+
+/**
  * List items replicate the one behavior of streamdown's default that matters:
  * a tight list item whose only child is a paragraph renders the paragraph's
  * CONTENT, so single-line items don't carry paragraph margins. Everything
  * else — margins, marker tint, task-list marker suppression, nested-list
  * cadence — is the typography above.
+ *
+ * MARKER GEOMETRY: markers render outside-positioned per the ITEM's own
+ * direction (an Arabic item in a French list right-aligns, marker on the
+ * right). Outside markers sit in the item's margin area, NOT the list's
+ * padding — so the room comes from ms on the item itself, which resolves
+ * per-item direction automatically. The list container carries no dir and
+ * no indent of its own: nested lists inherit the item's direction (correct)
+ * and never fall back to LTR the way dir='auto' does when every child li
+ * carries its own dir attribute.
  */
 function makeListItem(dir: ResolvedDir): AnyComponent {
   const ResponseListItem = ({ node: _node, className, children, ...props }: AnyComponentProps) => {
@@ -501,7 +789,7 @@ function makeListItem(dir: ResolvedDir): AnyComponent {
         ...props,
         dir,
         className: cn(
-          'my-[0.3em] ps-[0.2em] first:mt-0 last:mb-0 marker:text-muted-foreground [&:has(>input[type=checkbox])]:list-none [&>ul]:my-[0.3em] [&>ol]:my-[0.3em]',
+          'my-[0.3em] ms-[1.4em] first:mt-0 last:mb-0 marker:text-muted-foreground [&:has(>input[type=checkbox])]:list-none [&>ul]:my-[0.3em] [&>ol]:my-[0.3em]',
           className as string | undefined
         )
       },
@@ -510,6 +798,38 @@ function makeListItem(dir: ResolvedDir): AnyComponent {
   };
   ResponseListItem.displayName = 'ResponseProse(li)';
   return ResponseListItem;
+}
+
+/**
+ * Blockquotes resolve direction by first-strong scanning of their CONTENT
+ * (see firstStrongInNode): the rail must sit on the side the quote actually
+ * reads from. dir='auto' on the element itself always falls back to
+ * inherited direction, because every paragraph inside carries its own dir
+ * attribute and the HTML scan skips it — proven empirically, not theory.
+ */
+function makeBlockquote(dir: ResolvedDir): AnyComponent {
+  const ResponseBlockquote = ({
+    node: _node,
+    className,
+    children,
+    ...props
+  }: AnyComponentProps) => {
+    const resolved = dir === 'auto' ? (firstStrongInNode(children as ReactNode) ?? 'auto') : dir;
+    return createElement(
+      'blockquote',
+      {
+        ...props,
+        dir: resolved,
+        className: cn(
+          'my-[1em] border-s-2 border-border ps-[1em] text-muted-foreground first:mt-0 last:mb-0',
+          className as string | undefined
+        )
+      },
+      children as ReactNode
+    );
+  };
+  ResponseBlockquote.displayName = 'ResponseProse(blockquote)';
+  return ResponseBlockquote;
 }
 
 /** Inline code is physical content: pinned LTR with bidi isolation so a
@@ -581,18 +901,18 @@ function buildComponentMap(dir: ResolvedDir): Record<string, AnyComponent> {
       'mt-[1.1em] mb-[0.3em] text-[0.85em] leading-[1.45] font-semibold first:mt-0',
       dir
     ),
-    ul: proseBlock('ul', 'my-[0.85em] list-disc list-outside ps-[1.4em] first:mt-0 last:mb-0', dir),
+    ul: proseBlock(
+      'ul',
+      'my-[0.85em] list-disc list-outside first:mt-0 last:mb-0',
+      dir === 'auto' ? null : dir
+    ),
     ol: proseBlock(
       'ol',
-      'my-[0.85em] list-decimal list-outside ps-[1.4em] first:mt-0 last:mb-0',
-      dir
+      'my-[0.85em] list-decimal list-outside first:mt-0 last:mb-0',
+      dir === 'auto' ? null : dir
     ),
     li: makeListItem(dir),
-    blockquote: proseBlock(
-      'blockquote',
-      'my-[1em] border-s-2 border-border ps-[1em] text-muted-foreground first:mt-0 last:mb-0',
-      dir
-    ),
+    blockquote: makeBlockquote(dir),
     hr: proseBlock('hr', 'my-[1.75em] border-border first:mt-0 last:mb-0', dir),
     strong: proseInline('strong', 'font-semibold'),
     th: proseBlock(
@@ -627,11 +947,27 @@ function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): b
   );
 }
 
+/**
+ * The default plugin set: @streamdown/code wires the shiki highlighter into
+ * streamdown's lazy highlighted-body chunk. This is NOT optional decoration:
+ * streamdown 2.x ships no highlighter at all, so without the plugin every
+ * code block renders as plain monochrome text — including in the shiki
+ * variable chain the scoped sheet repaints. The plugin's own highlighters
+ * (and grammars) load lazily per language, so a response with no code never
+ * pays for it. One module-level instance: identity-stable, so memoized
+ * blocks never re-render over it. User plugins merge AFTER — theirs win
+ * conflicts, mirroring the components contract.
+ */
+const DEFAULT_PLUGINS: NonNullable<StreamdownProps['plugins']> = {
+  code: streamdownCodePlugin
+};
+
 function ResponseComponent({
   className,
   components,
   dir = 'auto',
   lineNumbers = true,
+  plugins,
   ...props
 }: ResponseProps) {
   // The merged map is memoized on the USER'S object identity: inline object
@@ -640,6 +976,7 @@ function ResponseComponent({
     () => ({ ...COMPONENT_MAPS[dir], ...components }),
     [dir, components]
   );
+  const mergedPlugins = useMemo(() => ({ ...DEFAULT_PLUGINS, ...plugins }), [plugins]);
 
   return (
     <>
@@ -669,6 +1006,7 @@ function ResponseComponent({
       <Streamdown
         lineNumbers={lineNumbers}
         components={merged}
+        plugins={mergedPlugins}
         data-slot='response'
         className={cn('wrap-break-word space-y-0 leading-[1.7]', className)}
         {...props}

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Fragment,
   memo,
   useEffect,
   useLayoutEffect,
@@ -18,7 +19,6 @@ import { cn } from '@/lib/utils';
 import {
   buildSpeakerTurns,
   formatClock,
-  isolateRuns,
   sequenceDirection,
   splitTranscriptLines,
   tokenDirections,
@@ -36,9 +36,13 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  *   bidi algorithm reorder the line: short inserts jump, punctuation teleports
  *   to the wrong edge. Here every line resolves a base direction by script
  *   weight, every word resolves a stable direction by the first-strong rule
- *   with neutral absorption (UAX#9 N1/N2/W5/W6), and consecutive same-direction
- *   words render inside their own directional isolate — a two-word French
- *   insert in an Arabic sentence can no longer flip the line.
+ *   with neutral absorption (UAX#9 N1/N2/W5/W6), and every word renders inside
+ *   its own directional isolate — a two-word French insert in an Arabic
+ *   sentence can no longer flip the line. Inter-word spaces are plain text
+ *   nodes between the isolates in the line's base-direction context: a space
+ *   inside an opposite-direction isolate migrates to the isolate's wrong edge
+ *   under UAX#9 neutral resolution, gluing words on one side of a language
+ *   switch and double-spacing the other.
  * - Playback paint never re-renders React. A rAF loop reads an injected
  *   position source and flips `data-status` on word spans imperatively:
  *   unspoken → current → spoken, each attribute written only when it changes.
@@ -142,7 +146,17 @@ export interface TranscriptViewerProps extends HTMLAttributes<HTMLDivElement> {
   showSpeakerHeaders?: boolean;
   /** Word click seeks. Receives the flat word index. */
   onSeekWord?: (index: number) => void;
-  /** Full per-word render control. Return null/undefined for the default span. */
+  /**
+   * Full per-word render control. Return null/undefined for the default span.
+   * The playback paint loop is imperative and queries [data-word-index] +
+   * [data-status]: to keep karaoke paint and click-to-seek wiring inside a
+   * custom render, spread both attributes onto your root span —
+   * data-word-index={index} and data-status='unspoken' — and render dir={dir}.
+   * Without them the custom word renders as static text: honest, but silent
+   * during playback. Inter-word spacing is owned by the viewer regardless of
+   * the render: words never carry whitespace of their own, so a custom render
+   * must not append one either.
+   */
   renderWord?: (args: RenderWordArgs) => ReactNode;
   /** Indexes to highlight as matches (flat word indexes). */
   highlightIndexes?: ReadonlySet<number>;
@@ -168,10 +182,12 @@ export interface TranscriptViewerProps extends HTMLAttributes<HTMLDivElement> {
 /**
  * What utilities cannot express: entrance keyframes, the thin scrollbar, and
  * the reduced-motion carve-outs. React 19 hoists `<style href>` once per
- * document, so N viewers cost one stylesheet. Motion here is strictly
- * entrance staging — playback state changes are color/background transitions
- * on the word spans themselves, which reduced-motion keeps (they aid
- * comprehension; they are not movement).
+ * document, so N viewers cost one stylesheet. Playback state changes are
+ * color/background transitions on the word spans — short, comprehension-aiding
+ * transitions — and reduced-motion opts out of them entirely
+ * (motion-reduce:transition-none on the span): the statuses are already
+ * communicated by the color change itself, the transition is only a
+ * softener, and an opt-out is an opt-out.
  */
 const TRANSCRIPT_VIEWER_CSS = `
 @keyframes tapra-transcript-pill-in {
@@ -328,8 +344,13 @@ interface WordSpanProps {
 
 /**
  * One word. Memoized on plain values: a line that re-renders still only
- * recreates the spans whose inputs changed. The trailing space lives INSIDE
- * the span — spacing must participate in the word's directional isolate.
+ * recreates the spans whose inputs changed. The word carries NO whitespace of
+ * its own: inter-word spaces are plain text nodes between the isolates, owned
+ * by the line's base-direction context. A trailing space inside an
+ * opposite-direction isolate migrates to the isolate's far edge under UAX#9
+ * neutral resolution — words glue on one side of a language switch and
+ * double-space on the other (measured: 4px vs 12px against a uniform 8px
+ * baseline). Spaces owned by the base paragraph stay where they were written.
  * Per-character spans are never used anywhere in this library: they break
  * Arabic script joining.
  *
@@ -386,7 +407,7 @@ const WordSpan = memo(
         }
         className={cn(
           'rounded-sm px-0.5 py-0.5 wrap-break-word [unicode-bidi:isolate]',
-          'transition-[color,background-color] duration-100',
+          'transition-[color,background-color] duration-100 motion-reduce:transition-none',
           interactive &&
             'cursor-pointer hover:bg-[color-mix(in_oklab,var(--transcript-active,var(--primary))_12%,transparent)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
           // Playback states. Mutually exclusive by construction — the paint
@@ -407,7 +428,7 @@ const WordSpan = memo(
           'data-[corrected]:underline data-[corrected]:decoration-2 data-[corrected]:decoration-[color-mix(in_oklab,var(--transcript-corrected,var(--transcript-active,var(--primary)))_80%,transparent)] data-[corrected]:underline-offset-[3px]'
         )}
       >
-        {text}{' '}
+        {text}
       </span>
     );
   },
@@ -430,30 +451,49 @@ const WordSpan = memo(
 /* Direction resolution for a word sequence                                  */
 /* ------------------------------------------------------------------------ */
 
-interface DirectionRun {
+interface DirectedWord<T> {
+  word: T;
   dir: 'ltr' | 'rtl';
-  words: TranscriptWord[];
+  /** Index in the input array — survives empty-text filtering so flat
+      transcript indexes (paint loop, click-to-seek) never shift. */
+  position: number;
 }
 
-function directionRunsFor<T extends TranscriptWord>(
+/**
+ * Per-word direction resolution, flat. Every word renders as its own
+ * directional isolate carrying the direction the first-strong rule resolved
+ * for it — NOT grouped into per-run wrapper isolates. Spaces between the
+ * isolates are plain text nodes in the line's base-direction context, which
+ * is the only ownership UAX#9 neutral resolution cannot migrate: a space
+ * inside an opposite-direction isolate ends up on the isolate's wrong edge.
+ * Empty-text words render nothing and own no space — diarized pipelines emit
+ * them as alignment padding, and a gap token must not double the spacing.
+ */
+function directionsFor<T extends TranscriptWord>(
   words: T[]
-): { base: 'ltr' | 'rtl'; runs: DirectionRun[] } {
+): { base: 'ltr' | 'rtl'; entries: Array<DirectedWord<T>> } {
   const texts = words.map((word) => word.text);
   const base = sequenceDirection(texts);
   const directions = tokenDirections(texts, base);
-  return {
-    base,
-    runs: isolateRuns(words, directions).map((run) => ({ dir: run.dir, words: run.tokens }))
-  };
+  const entries: Array<DirectedWord<T>> = [];
+  words.forEach((word, position) => {
+    if (!word.text) return;
+    entries.push({ word, dir: directions[position] ?? base, position });
+  });
+  return { base, entries };
 }
 
 /* ------------------------------------------------------------------------ */
 /* The viewer                                                                */
 /* ------------------------------------------------------------------------ */
 
+/** Stable empty default: the destructured `speakers` prop feeds a memo, and a
+    fresh `[]` per render would invalidate it for every table-less consumer. */
+const NO_SPEAKERS: TranscriptSpeaker[] = [];
+
 export function TranscriptViewer({
   words,
-  speakers = [],
+  speakers = NO_SPEAKERS,
   tentativeWords = [],
   positionRef,
   currentTimeMs,
@@ -508,25 +548,53 @@ export function TranscriptViewer({
   const turns = useMemo(() => {
     const visible = words.slice(0, mounted);
     const rawTurns = buildSpeakerTurns(visible);
-    const speakerCount = new Set(words.map((word) => word.speakerId || '')).size;
+    // Speaker multiplicity counts NAMED speakers only, and it counts them from
+    // TWO sources:
+    // - the words themselves — diarized pipelines often emit bare ids with no
+    //   speaker table at all;
+    // - the speaker table, when the caller passes one. The table is a
+    //   DECLARATION of the session's participants: when it names two or more
+    //   speakers, the transcript is multi-speaker from the first word, even
+    //   while only one of them has spoken. Counting words alone breaks the
+    //   agent-first voice session: the agent's opening monologue renders
+    //   headerless (single-speaker treatment), then the header pops in
+    //   retroactively the moment the user's first word lands — a layout shift
+    //   on live text and a first turn that read as unattributed while it was
+    //   being spoken. The table exists precisely so attribution never has to
+    //   be inferred retroactively.
+    // What still does NOT count: the anonymous bucket. Diarized pipelines emit
+    // untimed interludes — [music], [applause], overlap markers — with no
+    // speaker at all; counting the anonymous bucket as a speaker would flip a
+    // single-speaker file into "multi-speaker" the moment one interlude lands,
+    // stamp a meaningless "Speaker" header on two bracketed words, and split
+    // the real speaker's turn in two. Anonymous turns render as plain
+    // continuation lines instead — the honest render for unattributed text.
+    const namedSpeakers = new Set<string>();
+    for (const word of words) {
+      if (word.speakerId) namedSpeakers.add(word.speakerId);
+    }
+    for (const speaker of speakers) {
+      if (speaker.id) namedSpeakers.add(speaker.id);
+    }
+    const speakerCount = namedSpeakers.size;
     let flat = 0;
     return rawTurns.map((turn) => {
       const startIndex = flat;
       const lines = splitTranscriptLines(turn.words).map((lineWords) => {
         const lineStart = flat;
         flat += lineWords.length;
-        return { lineStart, words: lineWords, ...directionRunsFor(lineWords) };
+        return { lineStart, words: lineWords, ...directionsFor(lineWords) };
       });
       return {
         speakerId: turn.speakerId,
         startIndex,
         lines,
-        showHeader: speakerCount > 1 && showSpeakerHeaders
+        showHeader: Boolean(turn.speakerId) && speakerCount > 1 && showSpeakerHeaders
       };
     });
-  }, [words, mounted, showSpeakerHeaders]);
+  }, [words, speakers, mounted, showSpeakerHeaders]);
 
-  const tentativeResolved = useMemo(() => directionRunsFor(tentativeWords), [tentativeWords]);
+  const tentativeResolved = useMemo(() => directionsFor(tentativeWords), [tentativeWords]);
 
   const speakerById = useMemo(() => {
     const map = new Map<string, TranscriptSpeaker>();
@@ -551,9 +619,13 @@ export function TranscriptViewer({
    * unread future text deserves the same protection as scrolling up into
    * history. Re-engagement is explicit only: the Follow pill, or clicking a
    * word. ctrl+wheel is pinch-zoom and scrolls nothing. A non-overflowing
-   * transcript cannot scroll, so gestures there mean nothing.
+   * transcript cannot scroll, so gestures there mean nothing. When the caller
+   * passes follow={false} there is no follow to break: the pill is a lie
+   * there (clicking it would scroll once and never follow again), so gestures
+   * mean nothing at all.
    */
   const breakFollow = useStableCallback(() => {
+    if (!followRef.current) return;
     const scroller = scrollRef.current;
     if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return;
     if (!userBrokeFollowRef.current) setUserBrokeFollow(true);
@@ -593,8 +665,25 @@ export function TranscriptViewer({
         breakFollow();
       }
     };
+    // The scrollbar is a gesture surface too: dragging the thumb during
+    // playback must break follow or the next cursor advance yanks the view
+    // back mid-drag. Hit-testing is GEOMETRIC, never target-based — the strip
+    // between clientWidth and offsetWidth on the inline-end side. Content can
+    // never paint inside the gutter, so a hit there is the scrollbar (or the
+    // scroller's own edge chrome) no matter which node the browser targets;
+    // browsers disagree on whether scrollbar interactions dispatch to the
+    // element at all. Overlay scrollbars (macOS, mobile) report zero width
+    // and simply skip — touch and wheel cover those platforms. Mirrored from
+    // the conversation component's proven hit-test.
     const pointer = (event: PointerEvent) => {
-      if (event.target === scroller) breakFollow();
+      const gutter = scroller.offsetWidth - scroller.clientWidth;
+      if (gutter < 4) return;
+      const rect = scroller.getBoundingClientRect();
+      const rtl = getComputedStyle(scroller).direction === 'rtl';
+      const inGutter = rtl
+        ? event.clientX - rect.left <= gutter
+        : rect.right - event.clientX <= gutter;
+      if (inGutter) breakFollow();
     };
     scroller.addEventListener('wheel', wheel, { passive: true });
     scroller.addEventListener('touchmove', touch, { passive: true });
@@ -948,37 +1037,31 @@ export function TranscriptViewer({
                       dir={line.base}
                       className='m-0 text-start [contain-intrinsic-size:auto_32px] [content-visibility:auto]'
                     >
-                      {line.runs.map((run, runIndex) => {
-                        // Runs partition the line in order: the flat index of a
-                        // word is the line start plus every word before it.
-                        const priorCount = line.runs
-                          .slice(0, runIndex)
-                          .reduce((count, prior) => count + prior.words.length, 0);
+                      {line.entries.map((entry, entryIndex) => {
+                        const index = line.lineStart + entry.position;
+                        const { tier, correctedFrom } = wordExtras(entry.word);
                         return (
-                          <span key={runIndex} dir={run.dir} className='[unicode-bidi:isolate]'>
-                            {run.words.map((word, wordIndex) => {
-                              const index = line.lineStart + priorCount + wordIndex;
-                              if (!word.text) return null;
-                              const { tier, correctedFrom } = wordExtras(word);
-                              return (
-                                <WordSpan
-                                  key={`${word.t0Ms ?? 'x'}-${index}`}
-                                  index={index}
-                                  word={word}
-                                  text={word.text}
-                                  dir={run.dir}
-                                  timed={timed && word.t0Ms !== undefined}
-                                  title={wordTooltip(word)}
-                                  highlight={Boolean(highlightIndexes?.has(index))}
-                                  interactive={Boolean(onSeekWord)}
-                                  tier={tier}
-                                  corrected={Boolean(correctedFrom)}
-                                  renderWord={renderWord}
-                                  onActivate={activate}
-                                />
-                              );
-                            })}
-                          </span>
+                          <Fragment key={`${entry.word.t0Ms ?? 'x'}-${index}`}>
+                            <WordSpan
+                              index={index}
+                              word={entry.word}
+                              text={entry.word.text}
+                              dir={entry.dir}
+                              timed={timed && entry.word.t0Ms !== undefined}
+                              title={wordTooltip(entry.word)}
+                              highlight={Boolean(highlightIndexes?.has(index))}
+                              interactive={Boolean(onSeekWord)}
+                              tier={tier}
+                              corrected={Boolean(correctedFrom)}
+                              renderWord={renderWord}
+                              onActivate={activate}
+                            />
+                            {/* The space is a plain text node BETWEEN isolates,
+                                owned by the line's base-direction context — never
+                                inside a word isolate, where UAX#9 neutral
+                                resolution migrates it to the wrong edge. */}
+                            {entryIndex < line.entries.length - 1 ? ' ' : null}
+                          </Fragment>
                         );
                       })}
                     </p>
@@ -993,25 +1076,24 @@ export function TranscriptViewer({
               dir={tentativeResolved.base}
               className='m-0 text-start'
             >
-              {tentativeResolved.runs.map((run, runIndex) => (
-                <span key={runIndex} dir={run.dir} className='[unicode-bidi:isolate]'>
-                  {run.words.map((word, wordIndex) => {
-                    const isLast =
-                      runIndex === tentativeResolved.runs.length - 1 &&
-                      wordIndex === run.words.length - 1;
-                    return (
-                      <span
-                        key={`${runIndex}-${wordIndex}`}
-                        data-slot='transcript-tentative-word'
-                        data-frontier={isLast || undefined}
-                        className='px-0.5 text-[var(--transcript-tentative,var(--muted-foreground))] italic underline decoration-[color-mix(in_oklab,currentColor_30%,transparent)] decoration-dotted underline-offset-[3px] [unicode-bidi:isolate]'
-                      >
-                        {word.text}{' '}
-                      </span>
-                    );
-                  })}
-                </span>
-              ))}
+              {tentativeResolved.entries.map((entry, entryIndex) => {
+                const isLast = entryIndex === tentativeResolved.entries.length - 1;
+                return (
+                  <Fragment key={`t${entryIndex}`}>
+                    <span
+                      data-slot='transcript-tentative-word'
+                      data-frontier={isLast || undefined}
+                      dir={entry.dir}
+                      className='px-0.5 text-[var(--transcript-tentative,var(--muted-foreground))] italic underline decoration-[color-mix(in_oklab,currentColor_30%,transparent)] decoration-dotted underline-offset-[3px] [unicode-bidi:isolate]'
+                    >
+                      {entry.word.text}
+                    </span>
+                    {/* Spaces are base-context text nodes between isolates —
+                        same migrating-space rule as the committed words. */}
+                    {entryIndex < tentativeResolved.entries.length - 1 ? ' ' : null}
+                  </Fragment>
+                );
+              })}
             </p>
           )}
           {empty && (
@@ -1029,7 +1111,7 @@ export function TranscriptViewer({
           )}
         </div>
       </div>
-      {userBrokeFollow && timed && (
+      {userBrokeFollow && timed && follow && (
         <div className='pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center'>
           <button
             type='button'

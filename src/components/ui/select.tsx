@@ -82,15 +82,27 @@ function SelectItem({ className, children, ...props }: SelectPrimitive.Item.Prop
     <SelectPrimitive.Item
       data-slot='select-item'
       className={cn(
-        "relative flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-8 pl-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        // Check-space reservation is LOGICAL (ps-2 pe-8), not upstream's
+        // physical pl-2 pr-8: the indicator sits at the inline END in every
+        // direction, so in RTL the padding must follow it or the checkmark
+        // collides with the label. Same decision for the indicator's
+        // end-2 below.
+        "relative flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 ps-2 pe-8 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText className='flex flex-1 items-center gap-1.5'>
+      {/* min-w-0 on the text wrapper is the load-bearing link of the
+          truncation chain: item → ItemText (flex-1) → consumer's truncated
+          child. Without it a flex item's min-content width (the longest
+          unbreakable word) forces the row wider than the popup and truncate
+          never engages. Stock shadcn omits it; consumers patching long
+          labels into items hit the blowout either way, so the primitive
+          carries the zero minimum itself. */}
+      <SelectPrimitive.ItemText className='flex min-w-0 flex-1 items-center gap-1.5'>
         {children}
       </SelectPrimitive.ItemText>
-      <SelectPrimitive.ItemIndicator className='absolute right-2 flex size-4 items-center justify-center'>
+      <SelectPrimitive.ItemIndicator className='absolute end-2 flex size-4 items-center justify-center'>
         <Check className='size-4' />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>

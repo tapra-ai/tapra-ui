@@ -3,7 +3,7 @@
 import { useEffect, useRef, type HTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';
-import { clamp01, clampValue } from '@/lib/voice-core';
+import { clamp01, clampValue, formatTimePosition } from '@/lib/voice-core';
 
 /**
  * Static waveform for pre-computed peaks. Canvas-rendered: thousands of bars
@@ -28,6 +28,12 @@ import { clamp01, clampValue } from '@/lib/voice-core';
  * lane highlight, or focus it and walk peaks with arrow keys (PageUp/PageDown
  * for larger strides, Home/End for the edges). Discrete input commits
  * immediately; hover state never touches React.
+ *
+ * Screen-reader contract: the slider speaks POSITION, never peak indices.
+ * With `duration` the position is a time ("0:42 of 2:15" — the same phrase
+ * scrub bars and player transports announce), without it a percentage of
+ * the waveform. Peak indices are raster coordinates; a screen reader user
+ * has no use for them.
  */
 
 export interface WaveformProps extends HTMLAttributes<HTMLDivElement> {
@@ -51,6 +57,24 @@ export interface WaveformProps extends HTMLAttributes<HTMLDivElement> {
   height?: number | string;
   /** Called with the loudest peak index when a bar is clicked or keyed to. Omit for a passive display. */
   onBarClick?: (index: number) => void;
+  /**
+   * Media duration in seconds, when the peaks describe a known-length
+   * recording. Interactive waveforms announce TIME then: aria-valuemax is
+   * the duration, positions speak "0:42 of 2:15" (one peak covers
+   * duration/length seconds, so peak i announces the start of its time
+   * bucket — exactly the moment clicking it seeks to). Omit and the slider
+   * stays in peak-index units with a percentage position announcement —
+   * honest fractions, because a waveform IS the timeline.
+   */
+  duration?: number;
+  /**
+   * Screen-reader announcement for a position: receives seconds and the
+   * duration. Default speaks "0:42 of 2:15" (voice-core formatTimePosition);
+   * override to localize or rephrase. Applies only when duration is known —
+   * without it there is no time to phrase, and the announcement falls back
+   * to the percent-through position.
+   */
+  formatValueText?: (seconds: number, duration: number) => string;
   /** Accessible label. Default "Audio waveform". */
   label?: string;
 }
@@ -136,6 +160,28 @@ export function peakIndexForBar(peaks: readonly number[], bar: number, barCount:
   return best;
 }
 
+/**
+ * Coverage-first bar tiling: as many bars as fit at the requested rhythm,
+ * then the stride stretches so the first bar starts at x=0 and the last bar
+ * ENDS exactly on the right edge — bars cover the surface edge-to-edge and
+ * the gap rhythm stays uniform instead of leaving a ragged margin. The
+ * stride is measured bar-edge to bar-edge (centers sit half a bar inside
+ * each physical edge): solving x_last + widthBar = width with x = bar·stride
+ * gives stride = (width − widthBar) / (count − 1). Hit-testing, lane painting
+ * and bar painting all consume this one layout so the three never disagree.
+ */
+function computeBarLayout(
+  width: number,
+  widthBar: number,
+  widthGap: number
+): { count: number; stride: number } {
+  if (width <= 0) return { count: 1, stride: 1 };
+  const fitted = Math.max(1, Math.floor((width + widthGap) / (widthBar + widthGap)));
+  if (fitted <= 1) return { count: fitted, stride: width };
+  const stride = Math.max(1, (width - Math.min(widthBar, width)) / (fitted - 1));
+  return { count: fitted, stride };
+}
+
 /** The bar that visually represents a peak index — for the keyboard cursor lane. */
 function barForPeakIndex(index: number, length: number, barCount: number): number {
   if (length <= 1) return Math.floor((barCount - 1) / 2);
@@ -144,6 +190,37 @@ function barForPeakIndex(index: number, length: number, barCount: number): numbe
     return clampValue(Math.round((index / span) * (barCount - 1)), 0, barCount - 1);
   }
   return clampValue(Math.floor((index / length) * barCount), 0, barCount - 1);
+}
+
+/**
+ * The slider's aria for a peak position, in the units the peaks actually
+ * carry. One peak covers duration/length seconds — so peak i sits at the
+ * START of its time bucket, exactly the position clicking it seeks to. Two
+ * modes, one contract: time when a duration exists (seconds in valuemin/max,
+ * a human clock phrase in valuetext), percent of the waveform when it does
+ * not. The peak index itself never reaches a screen reader as a quantity —
+ * it is a raster coordinate, not a position anyone can reason about.
+ */
+function ariaForPeak(
+  peakIndex: number,
+  length: number,
+  duration: number | undefined,
+  formatValueText: ((seconds: number, duration: number) => string) | undefined
+): { now: number; text: string; max: number } {
+  const span = duration !== undefined && Number.isFinite(duration) ? Math.max(duration, 0) : 0;
+  if (span > 0 && length > 0) {
+    const time = (clampValue(peakIndex, 0, length - 1) / length) * span;
+    return {
+      now: time,
+      text: (formatValueText ?? formatTimePosition)(time, span),
+      max: span
+    };
+  }
+  return {
+    now: clampValue(peakIndex, 0, Math.max(0, length - 1)),
+    text: length > 0 ? `${Math.round(clamp01(peakIndex / length) * 100)}%` : '0%',
+    max: Math.max(0, length - 1)
+  };
 }
 
 export function Waveform({
@@ -157,6 +234,8 @@ export function Waveform({
   fadeWidth = 24,
   height = 96,
   onBarClick,
+  duration,
+  formatValueText,
   label = 'Audio waveform',
   className,
   style,
@@ -211,12 +290,7 @@ export function Waveform({
     const barLayout = () => {
       const { width } = sizeRef.current;
       const { widthBar: barW, widthGap: gap } = inputsRef.current;
-      // Coverage-first: as many bars as fit at the requested rhythm, then the
-      // stride stretches so the last bar lands exactly on the right edge —
-      // the gap rhythm stays uniform instead of leaving a ragged margin.
-      const fitted = Math.max(1, Math.floor((width + gap) / (barW + gap)));
-      const stride = width / fitted;
-      return { count: fitted, stride };
+      return computeBarLayout(width, barW, gap);
     };
 
     const paint = () => {
@@ -248,11 +322,20 @@ export function Waveform({
 
       // Lane underlays first: the hover lane follows the pointer, the cursor
       // lane persists a click/keyboard position. Same hue as the bars, so the
-      // feedback reads as emphasis, not as a foreign element.
+      // feedback reads as emphasis, not as a foreign element. A lane centers
+      // on its bar: half the stride to either side of the bar's center — at
+      // the physical edges the canvas clips the overflow, so edge lanes end
+      // exactly at the edge instead of overrunning it or leaving a gap.
+      const laneAt = (bar: number) => {
+        const drawnWidth = Math.min(inputs.widthBar, stride, width);
+        const center =
+          barCount === 1 ? width / 2 : Math.min(width - drawnWidth, bar * stride) + drawnWidth / 2;
+        context.fillRect(center - stride / 2, 0, stride, heightCss);
+      };
       if (hoverBar >= 0 && hoverBar < barCount) {
         context.fillStyle = color;
         context.globalAlpha = 0.09;
-        context.fillRect(hoverBar * stride, 0, stride, heightCss);
+        laneAt(hoverBar);
       }
       if (cursorBar >= 0) {
         // Paints even under the hover lane: overlapping, the two sum into the
@@ -260,15 +343,21 @@ export function Waveform({
         // pointer should read as.
         context.fillStyle = color;
         context.globalAlpha = 0.14;
-        context.fillRect(cursorBar * stride, 0, stride, heightCss);
+        laneAt(cursorBar);
       }
 
       context.fillStyle = color;
       for (let bar = 0; bar < barCount; bar += 1) {
         const magnitude = peakAt(peaks, bar, barCount);
         const barHeight = Math.max(inputs.heightMin, magnitude * heightCss * HEIGHT_FILL);
-        const drawnWidth = Math.min(inputs.widthBar, stride);
-        const x = bar * stride + Math.max(0, (stride - inputs.widthBar) / 2);
+        const drawnWidth = Math.min(inputs.widthBar, stride, width);
+        // Bars tile their stride lane from its leading edge: lane 0 starts at
+        // x=0 and the last lane ends at width — coverage is truly edge-to-edge.
+        // A lone bar centers instead (no edge rhythm exists to align to).
+        const x =
+          barCount === 1
+            ? Math.max(0, (width - drawnWidth) / 2)
+            : Math.min(width - drawnWidth, bar * stride);
         const y = centerY - barHeight / 2;
         const hot = bar === hoverBar || bar === cursorBar;
         context.globalAlpha = peaks.length
@@ -317,17 +406,40 @@ export function Waveform({
     });
     observer.observe(container);
 
-    // Colors resolve at paint time from CSS: a theme switch while the tab was
-    // hidden — or a class flip on an ancestor — never leaves a stale canvas.
+    // Colors resolve at paint time from CSS, and paint is re-SCHEDULED when
+    // CSS inputs can have changed. Two triggers, both cheap:
+    // - visibilitychange: a theme switched while the tab was hidden;
+    // - class/style mutation anywhere on the ancestor chain (the way every
+    //   class-scoped theme system — next-themes, shadcn .dark, per-instance
+    //   wrappers — flips tokens). The observer never reads or sniffs colors:
+    //   resolution still happens at paint time from computed CSS. Watching a
+    //   handful of elements costs nothing per frame; a missed repaint costs
+    //   invisible bars on a flipped theme, so the cost choice is one-sided.
     const repaintOnVisible = () => {
       if (!document.hidden) schedulePaint();
     };
     document.addEventListener('visibilitychange', repaintOnVisible);
 
+    const themeObserver = new MutationObserver(() => {
+      if (!document.hidden) schedulePaint();
+    });
+    let ancestor: HTMLElement | null = container;
+    while (ancestor) {
+      themeObserver.observe(ancestor, { attributes: true, attributeFilter: ['class', 'style'] });
+      ancestor = ancestor.parentElement;
+    }
+    if (document.documentElement) {
+      themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'style']
+      });
+    }
+
     schedulePaint();
     return () => {
       cancelAnimationFrame(raf);
       observer.disconnect();
+      themeObserver.disconnect();
       document.removeEventListener('visibilitychange', repaintOnVisible);
     };
   }, []);
@@ -339,30 +451,63 @@ export function Waveform({
     if (!interactive) {
       hoverBarRef.current = -1;
       cursorPeakRef.current = -1;
+    } else if (cursorPeakRef.current >= 0) {
+      // A committed cursor re-asserts its aria when the units underneath it
+      // change — metadata arriving mid-session flips the announcement from
+      // percent into time, and a swap of peaks or formatter re-phrases it.
+      const aria = ariaForPeak(cursorPeakRef.current, data.length, duration, formatValueText);
+      containerRef.current?.setAttribute('aria-valuenow', aria.now.toFixed(2));
+      containerRef.current?.setAttribute('aria-valuetext', aria.text);
     }
     schedulePaintRef.current();
-  }, [interactive, data, widthBar, widthGap, radiusBar, heightMin, barColor, fadeEdges, fadeWidth]);
+  }, [
+    interactive,
+    data,
+    widthBar,
+    widthGap,
+    radiusBar,
+    heightMin,
+    barColor,
+    fadeEdges,
+    fadeWidth,
+    duration,
+    formatValueText
+  ]);
 
   const layoutForHitTest = () => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect || rect.width <= 0) return null;
     const { widthBar: barW, widthGap: gap } = inputsRef.current;
-    const count = Math.max(1, Math.floor((rect.width + gap) / (barW + gap)));
-    return { rect, count, stride: rect.width / count };
+    const { count, stride } = computeBarLayout(rect.width, barW, gap);
+    return { rect, count, stride, widthBar: barW };
   };
 
+  // Hit zones are bar-CENTERED, half a stride wide to either side of each
+  // bar's center — exactly the span the hover/cursor lane paints. Bars tile
+  // from their leading edge (x = bar·stride), so the zone math shifts the
+  // pointer position back by half a bar before dividing. At the physical
+  // edges the first/last zone extends past the canvas exactly like the lane
+  // clips there: pointer, lane and bar always agree.
   const barFromClientX = (clientX: number): number => {
     const layout = layoutForHitTest();
     if (!layout) return -1;
-    const bar = Math.floor((clientX - layout.rect.left) / layout.stride);
+    const shift = layout.count === 1 ? 0 : Math.min(layout.widthBar, layout.stride) / 2;
+    const bar = Math.floor((clientX - layout.rect.left - shift) / layout.stride + 0.5);
     return clampValue(bar, 0, layout.count - 1);
   };
 
   const commitPeak = (peakIndex: number) => {
     cursorPeakRef.current = clampValue(peakIndex, 0, data.length - 1);
     // Screen-reader truth moves with the cursor, not with React: written
-    // imperatively, same contract as the lane highlight.
-    containerRef.current?.setAttribute('aria-valuenow', String(cursorPeakRef.current));
+    // imperatively, same contract as the lane highlight. Time units when the
+    // media length is known — the cursor IS the seek position the click or
+    // keypress committed — percent of the waveform otherwise.
+    const aria = ariaForPeak(cursorPeakRef.current, data.length, duration, formatValueText);
+    const container = containerRef.current;
+    if (container) {
+      container.setAttribute('aria-valuenow', aria.now.toFixed(2));
+      container.setAttribute('aria-valuetext', aria.text);
+    }
     schedulePaintRef.current();
     onBarClick?.(cursorPeakRef.current);
   };
@@ -371,11 +516,10 @@ export function Waveform({
     if (!interactive) return;
     const layout = layoutForHitTest();
     if (!layout) return;
-    const bar = clampValue(
-      Math.floor((event.clientX - layout.rect.left) / layout.stride),
-      0,
-      layout.count - 1
-    );
+    // Same bar-centered zone math as the pointer-move hit test: a click must
+    // land on the bar its lane highlighted.
+    const bar = barFromClientX(event.clientX);
+    if (bar < 0) return;
     commitPeak(peakIndexForBar(data, bar, layout.count));
   };
 
@@ -434,15 +578,21 @@ export function Waveform({
   // physical left edge in every locale. The canvas paints physically, so the
   // dir='ltr' documents intent and guards the hit-test math contract.
   // Two static render paths (never a computed role string): interactive means
-  // a focusable slider, passive means a labeled image.
+  // a focusable slider, passive means a labeled image — with one exception:
+  // an EMPTY passive waveform is a flat line, an image of nothing. Sighted
+  // users see the flatness and read it as "no peaks"; announcing a labeled
+  // image instead would invent content the recording does not have, so the
+  // empty baseline leaves the accessibility tree entirely.
   if (!interactive) {
+    const empty = data.length === 0;
     return (
       <div
         data-slot='waveform'
-        data-empty={data.length === 0 || undefined}
+        data-empty={empty || undefined}
         ref={containerRef}
-        role='img'
-        aria-label={label}
+        role={empty ? undefined : 'img'}
+        aria-label={empty ? undefined : label}
+        aria-hidden={empty || undefined}
         className={cn('relative', className)}
         style={heightStyle}
         {...props}
@@ -453,6 +603,15 @@ export function Waveform({
     );
   }
 
+  // Static render and imperative writes share one computation, so a React
+  // commit can never phrase the position differently than a keypress did.
+  const aria = ariaForPeak(
+    Math.max(0, cursorPeakRef.current),
+    data.length,
+    duration,
+    formatValueText
+  );
+
   return (
     <div
       data-slot='waveform'
@@ -462,8 +621,9 @@ export function Waveform({
       tabIndex={0}
       aria-label={label}
       aria-valuemin={0}
-      aria-valuemax={Math.max(0, data.length - 1)}
-      aria-valuenow={Math.max(0, cursorPeakRef.current)}
+      aria-valuemax={aria.max}
+      aria-valuenow={aria.now}
+      aria-valuetext={aria.text}
       aria-orientation='horizontal'
       dir='ltr'
       className={cn(

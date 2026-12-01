@@ -177,12 +177,21 @@ const VOICE_PICKER_CSS = `
   height: 11px;
   border-radius: 1px;
   background: currentColor;
+}
+/*
+ * The animation binds only while the bars are visible. Animating invisible
+ * bars (opacity 0 at rest) is pure cost: paint work for zero pixels, per
+ * card, forever — and this library's constant-motion rule is that motion
+ * exists only where it is seen. Constant motion is the one place keyframes
+ * are correct — there is nothing to interrupt.
+ */
+[data-playing] [data-slot='voice-picker-eq'] > span {
   animation: tapra-voice-eq 0.9s ease-in-out infinite;
 }
-[data-slot='voice-picker-eq'] > span:nth-child(2) {
+[data-playing] [data-slot='voice-picker-eq'] > span:nth-child(2) {
   animation-delay: 0.3s;
 }
-[data-slot='voice-picker-eq'] > span:nth-child(3) {
+[data-playing] [data-slot='voice-picker-eq'] > span:nth-child(3) {
   animation-delay: 0.15s;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -190,14 +199,14 @@ const VOICE_PICKER_CSS = `
   [data-slot='voice-picker-check'] {
     animation: none;
   }
-  [data-slot='voice-picker-eq'] > span {
+  [data-playing] [data-slot='voice-picker-eq'] > span {
     animation: none;
     transform: scaleY(0.6);
   }
-  [data-slot='voice-picker-eq'] > span:nth-child(2) {
+  [data-playing] [data-slot='voice-picker-eq'] > span:nth-child(2) {
     transform: scaleY(1);
   }
-  [data-slot='voice-picker-eq'] > span:nth-child(3) {
+  [data-playing] [data-slot='voice-picker-eq'] > span:nth-child(3) {
     transform: scaleY(0.45);
   }
 }
@@ -215,6 +224,21 @@ const VOICE_PICKER_CSS = `
     opacity: 1;
     scale: 1;
   }
+}
+/*
+ * The facet meta line fades its OVERFLOWING end — which is the inline end of
+ * the content's own direction, not the page's. dir='auto' values in a Latin
+ * catalog are LTR content even inside an RTL page (and Arabic facets the
+ * reverse), so the physical rtl: variant would fade the wrong end: it eats
+ * the START of the text, which is never where overflow happens. :dir()
+ * resolves the element's own direction including dir='auto', which is
+ * exactly the direction the flex row lays out and overflows in.
+ */
+[data-slot='voice-picker-meta'] {
+  mask-image: linear-gradient(to right, black calc(100% - 2rem), transparent);
+}
+[data-slot='voice-picker-meta']:dir(rtl) {
+  mask-image: linear-gradient(to left, black calc(100% - 2rem), transparent);
 }
 `;
 
@@ -493,25 +517,57 @@ export function VoicePicker({
               key={index}
               data-slot='voice-picker-skeleton'
               aria-hidden
-              className='border-border bg-card flex items-center gap-3 rounded-xl border p-4'
+              className='border-border bg-card flex flex-col rounded-xl border p-4'
             >
-              {/* The disc stands in for the voice disc — intrinsically
-                  circular, never flattened. The text bars are generic pills. */}
-              <div
-                className='bg-muted size-10 shrink-0 animate-pulse rounded-full'
-                style={{ animationDelay: `${index * 90}ms` }}
-              />
-              <div className='min-w-0 flex-1 space-y-2'>
+              {/* Anatomy-identical to a loaded card: disc+name head row, then
+                  description and meta lines at full width — loading swaps to
+                  data with zero layout shift. The disc stands in for the
+                  voice disc — intrinsically circular, never flattened; the
+                  text bars are generic pills sized to sit inside the real
+                  line heights (14px bar in a 24px name row, 10px bars in
+                  20px description lines, 8px in the 16px meta line). */}
+              <div className='flex items-center gap-3'>
                 <div
-                  data-slot='voice-picker-skeleton-line'
-                  className='bg-muted h-3.5 w-2/5 animate-pulse rounded-full'
-                  style={{ animationDelay: `${index * 90 + 45}ms` }}
+                  className='bg-muted size-10 shrink-0 animate-pulse rounded-full motion-reduce:animate-none'
+                  style={{ animationDelay: `${index * 90}ms` }}
                 />
-                <div
-                  data-slot='voice-picker-skeleton-line'
-                  className='bg-muted/70 h-2.5 w-4/5 animate-pulse rounded-full'
-                  style={{ animationDelay: `${index * 90 + 90}ms` }}
-                />
+                <div className='flex h-6 flex-1 items-center'>
+                  <div
+                    data-slot='voice-picker-skeleton-line'
+                    className='bg-muted h-3.5 w-2/5 animate-pulse rounded-full motion-reduce:animate-none'
+                    style={{ animationDelay: `${index * 90 + 45}ms` }}
+                  />
+                </div>
+              </div>
+              <div className='mt-2 flex-1'>
+                <div className='flex h-5 items-center'>
+                  <div
+                    data-slot='voice-picker-skeleton-line'
+                    className='bg-muted/70 h-2.5 w-11/12 animate-pulse rounded-full motion-reduce:animate-none'
+                    style={{ animationDelay: `${index * 90 + 90}ms` }}
+                  />
+                </div>
+                <div className='flex h-5 items-center'>
+                  <div
+                    data-slot='voice-picker-skeleton-line'
+                    className='bg-muted/70 h-2.5 w-3/5 animate-pulse rounded-full motion-reduce:animate-none'
+                    style={{ animationDelay: `${index * 90 + 135}ms` }}
+                  />
+                </div>
+                <div className='flex h-5 items-center'>
+                  <div
+                    data-slot='voice-picker-skeleton-line'
+                    className='bg-muted/70 h-2.5 w-4/5 animate-pulse rounded-full motion-reduce:animate-none'
+                    style={{ animationDelay: `${index * 90 + 160}ms` }}
+                  />
+                </div>
+                <div className='mt-1.5 flex h-4 items-center'>
+                  <div
+                    data-slot='voice-picker-skeleton-line'
+                    className='bg-muted/50 h-2 w-1/3 animate-pulse rounded-full motion-reduce:animate-none'
+                    style={{ animationDelay: `${index * 90 + 180}ms` }}
+                  />
+                </div>
               </div>
             </div>
           ))}
@@ -569,112 +625,126 @@ export function VoicePicker({
             data-playing={playing || undefined}
             role='radio'
             aria-checked={selected}
+            // Without this, the radio's accessible name concatenates ALL
+            // descendant text — the preview button label, name, description
+            // and every facet glued into one run-on sentence. The name alone
+            // is the voice's identity; state (checked/unchecked) is already
+            // announced by the role, and the audition button carries its own
+            // label independently.
+            aria-label={voice.name}
             tabIndex={index === tabbableIndex ? 0 : -1}
             onClick={() => commit(voice.id)}
             style={{ '--card-index': index } as CSSProperties}
             className={cn(
-              'group/card relative flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-card p-4 text-start select-none',
+              // Column anatomy at every width: disc+name head, then the
+              // description and facets at full card width. The alternative —
+              // text beside the disc — costs 52px of column width forever,
+              // which at narrow cards (and every card in a 2-3 column grid)
+              // crushes descriptions into ellipsized fragments. The disc's
+              // horizontal home is beside the NAME: the pair reads as one
+              // identity unit, and the prose owns the width it needs.
+              'group/card relative flex cursor-pointer flex-col rounded-xl border border-border bg-card p-4 text-start select-none',
               'transition-[background-color,border-color,scale] duration-150 outline-none',
               'hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
               'active:scale-[0.985] motion-reduce:active:scale-100'
             )}
           >
-            {previewable ? (
-              <button
-                type='button'
-                data-slot='voice-picker-preview'
-                aria-label={
-                  playing
-                    ? (labels?.stopPreview?.(voice.name) ?? `Stop preview ${voice.name}`)
-                    : (labels?.preview?.(voice.name) ?? `Preview ${voice.name}`)
-                }
-                aria-pressed={playing}
-                onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
-                  // Auditioning is exploration, not commitment: the click must
-                  // not fall through to the card's selection gesture.
-                  event.stopPropagation();
-                  togglePreview(voice);
-                }}
-                className={cn(
-                  'group/disc relative inline-flex size-10 shrink-0 items-center justify-center self-center rounded-full border border-border bg-muted/60 text-muted-foreground',
-                  'transition-[color,background-color,border-color,scale] duration-150',
-                  // No active:scale here: the disc lives INSIDE the card's
-                  // press-scale, and nested scales compound into mush. The
-                  // press feedback is the audition itself — sound starts.
-                  'hover:border-foreground/25 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-                  playing &&
-                    'border-transparent bg-[var(--voice-accent,var(--primary))] text-[var(--voice-accent-foreground,var(--primary-foreground))]'
-                )}
-              >
-                {/* Resting face: the voice initial. Fades out on hover/focus
+            <div data-slot='voice-picker-head' className='flex items-center gap-3'>
+              {previewable ? (
+                <button
+                  type='button'
+                  data-slot='voice-picker-preview'
+                  aria-label={
+                    playing
+                      ? (labels?.stopPreview?.(voice.name) ?? `Stop preview ${voice.name}`)
+                      : (labels?.preview?.(voice.name) ?? `Preview ${voice.name}`)
+                  }
+                  aria-pressed={playing}
+                  onClick={(event: ReactMouseEvent<HTMLButtonElement>) => {
+                    // Auditioning is exploration, not commitment: the click must
+                    // not fall through to the card's selection gesture.
+                    event.stopPropagation();
+                    togglePreview(voice);
+                  }}
+                  className={cn(
+                    'group/disc relative inline-flex size-10 shrink-0 items-center justify-center self-center rounded-full border border-border bg-muted/60 text-muted-foreground',
+                    'transition-[color,background-color,border-color,scale] duration-150',
+                    // No active:scale here: the disc lives INSIDE the card's
+                    // press-scale, and nested scales compound into mush. The
+                    // press feedback is the audition itself — sound starts.
+                    'hover:border-foreground/25 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+                    playing &&
+                      'border-transparent bg-[var(--voice-accent,var(--primary))] text-[var(--voice-accent-foreground,var(--primary-foreground))]'
+                  )}
+                >
+                  {/* Resting face: the voice initial. Fades out on hover/focus
                     (or while playing) as the control glyph crossfades in —
                     both layers stay in the DOM so the swap always has an
                     enter AND an exit. */}
-                <span
-                  data-slot='voice-picker-initial'
-                  aria-hidden
-                  dir='auto'
-                  className={cn(
-                    'absolute inset-0 flex items-center justify-center text-sm font-semibold uppercase transition-[opacity,scale] duration-150 motion-reduce:transition-none',
-                    playing
-                      ? 'scale-75 opacity-0'
-                      : 'scale-100 opacity-100 group-hover/card:scale-75 group-hover/card:opacity-0 group-focus-visible/disc:scale-75 group-focus-visible/disc:opacity-0'
-                  )}
-                >
-                  {initial}
-                </span>
-                <span
-                  data-slot='voice-picker-glyph'
-                  aria-hidden
-                  className={cn(
-                    'absolute inset-0 flex items-center justify-center transition-[opacity,scale] duration-150 motion-reduce:transition-none',
-                    playing
-                      ? 'scale-100 opacity-100'
-                      : 'scale-75 opacity-0 group-hover/card:scale-100 group-hover/card:opacity-100 group-focus-visible/disc:scale-100 group-focus-visible/disc:opacity-100'
-                  )}
-                >
-                  {/* Forward-in-time is physical right in EVERY locale —
+                  <span
+                    data-slot='voice-picker-initial'
+                    aria-hidden
+                    dir='auto'
+                    className={cn(
+                      'absolute inset-0 flex items-center justify-center text-sm font-semibold uppercase transition-[opacity,scale] duration-150 motion-reduce:transition-none',
+                      playing
+                        ? 'scale-75 opacity-0'
+                        : 'scale-100 opacity-100 group-hover/card:scale-75 group-hover/card:opacity-0 group-focus-visible/disc:scale-75 group-focus-visible/disc:opacity-0'
+                    )}
+                  >
+                    {initial}
+                  </span>
+                  <span
+                    data-slot='voice-picker-glyph'
+                    aria-hidden
+                    className={cn(
+                      'absolute inset-0 flex items-center justify-center transition-[opacity,scale] duration-150 motion-reduce:transition-none',
+                      playing
+                        ? 'scale-100 opacity-100'
+                        : 'scale-75 opacity-0 group-hover/card:scale-100 group-hover/card:opacity-100 group-focus-visible/disc:scale-100 group-focus-visible/disc:opacity-100'
+                    )}
+                  >
+                    {/* Forward-in-time is physical right in EVERY locale —
                       media direction never mirrors, so no rtl: inversion
                       here on purpose. The translate is PHYSICAL for the same
                       reason: a triangle's visual center sits right of its
                       box center in both writing directions, so the nudge
                       must not flip with the locale. */}
-                  <Play
-                    className={cn(
-                      'size-4 translate-x-[0.5px] fill-current transition-[opacity,scale] duration-150 motion-reduce:transition-none',
-                      playing && 'scale-50 opacity-0'
-                    )}
-                  />
-                  <span
-                    data-slot='voice-picker-eq'
-                    aria-hidden
-                    className={cn(
-                      'absolute inset-0 flex items-center justify-center gap-[1.5px] transition-[opacity,scale] duration-150 motion-reduce:transition-none',
-                      playing ? 'scale-100 opacity-100' : 'scale-50 opacity-0'
-                    )}
-                  >
-                    <span />
-                    <span />
-                    <span />
+                    <Play
+                      className={cn(
+                        'size-4 translate-x-[0.5px] fill-current transition-[opacity,scale] duration-150 motion-reduce:transition-none',
+                        playing && 'scale-50 opacity-0'
+                      )}
+                    />
+                    <span
+                      data-slot='voice-picker-eq'
+                      aria-hidden
+                      className={cn(
+                        'absolute inset-0 flex items-center justify-center gap-[1.5px] transition-[opacity,scale] duration-150 motion-reduce:transition-none',
+                        playing ? 'scale-100 opacity-100' : 'scale-50 opacity-0'
+                      )}
+                    >
+                      <span />
+                      <span />
+                      <span />
+                    </span>
+                  </span>
+                </button>
+              ) : (
+                // No preview — or a preview that already failed — degrades to
+                // the same disc as a static avatar. The grid keeps its rhythm
+                // and nothing invites a click that cannot work.
+                <span
+                  data-slot='voice-picker-avatar'
+                  aria-hidden
+                  className='border-border bg-muted/60 text-muted-foreground/70 inline-flex size-10 shrink-0 items-center justify-center self-center rounded-full border'
+                >
+                  <span dir='auto' className='text-sm font-semibold uppercase'>
+                    {initial}
                   </span>
                 </span>
-              </button>
-            ) : (
-              // No preview — or a preview that already failed — degrades to
-              // the same disc as a static avatar. The grid keeps its rhythm
-              // and nothing invites a click that cannot work.
-              <span
-                data-slot='voice-picker-avatar'
-                aria-hidden
-                className='border-border bg-muted/60 text-muted-foreground/70 inline-flex size-10 shrink-0 items-center justify-center self-center rounded-full border'
-              >
-                <span dir='auto' className='text-sm font-semibold uppercase'>
-                  {initial}
-                </span>
-              </span>
-            )}
-            <div className='min-w-0 flex-1'>
-              <div className='flex items-center gap-2'>
+              )}
+              <div className='flex min-w-0 flex-1 items-center gap-2'>
                 <span
                   dir='auto'
                   title={voice.name}
@@ -692,39 +762,58 @@ export function VoicePicker({
                   </span>
                 )}
               </div>
-              {voice.description && (
-                <p
-                  dir='auto'
-                  className='text-muted-foreground m-0 mt-0.5 line-clamp-2 text-xs leading-5'
-                >
-                  {voice.description}
-                </p>
-              )}
-              {facetEntries.length > 0 && (
-                // Vendor values arrive machine-shaped ("middle_aged") — the
-                // underscore swap is display-only. The mask fades the inline
-                // end instead of clipping mid-word when facets overflow;
-                // physical direction flips with the writing direction.
-                <div
-                  data-slot='voice-picker-meta'
-                  dir='auto'
-                  className='text-muted-foreground/80 mt-1.5 flex items-center gap-1.5 overflow-hidden [mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] text-xs whitespace-nowrap rtl:[mask-image:linear-gradient(to_left,black_calc(100%-2rem),transparent)]'
-                >
-                  {facetEntries.map(([key, facet], facetIndex) => (
-                    <Fragment key={key}>
-                      {facetIndex > 0 && (
-                        <span aria-hidden className='opacity-50'>
-                          ·
-                        </span>
-                      )}
-                      <span dir='auto' title={key} className='shrink-0 capitalize'>
-                        {facet.replaceAll('_', ' ')}
-                      </span>
-                    </Fragment>
-                  ))}
-                </div>
-              )}
             </div>
+            {(voice.description || facetEntries.length > 0) && (
+              // flex-1 + the meta's mt-auto: grid rows stretch every card in
+              // a row to the tallest, and voices with one-line descriptions
+              // would otherwise leave a dead air pocket mid-card. Pinning the
+              // facet line to the card floor gives every card in the row the
+              // same inner bottom margin — optically even whitespace — while
+              // the description keeps its natural 8px distance from the head.
+              <div data-slot='voice-picker-body' className='mt-2 flex min-w-0 flex-1 flex-col'>
+                {voice.description && (
+                  // Clamp depth 3, not 2: at full card width a catalog line
+                  // holds roughly 45 latin characters, so depth 2 truncates
+                  // the MAJORITY of real descriptions at narrow widths while
+                  // depth 3 completes nearly all of them at every width —
+                  // and still truncates taller prose cleanly with the same
+                  // ellipsis, never mid-glyph.
+                  <p
+                    dir='auto'
+                    className='text-muted-foreground m-0 line-clamp-3 text-xs leading-5'
+                  >
+                    {voice.description}
+                  </p>
+                )}
+                {facetEntries.length > 0 && (
+                  // Vendor values arrive machine-shaped ("middle_aged") — the
+                  // underscore swap is display-only. The mask fades the
+                  // overflowing end instead of clipping mid-word; the fade
+                  // direction keys off the element's OWN direction (:dir in
+                  // the colocated CSS), because a Latin facet list is LTR
+                  // content even inside an RTL page — overflow happens at the
+                  // content's inline end, not the page's.
+                  <div
+                    data-slot='voice-picker-meta'
+                    dir='auto'
+                    className='text-muted-foreground/80 mt-auto flex items-center gap-1.5 overflow-hidden pt-1.5 text-xs whitespace-nowrap'
+                  >
+                    {facetEntries.map(([key, facet], facetIndex) => (
+                      <Fragment key={key}>
+                        {facetIndex > 0 && (
+                          <span aria-hidden className='opacity-50'>
+                            ·
+                          </span>
+                        )}
+                        <span dir='auto' title={key} className='shrink-0 capitalize'>
+                          {facet.replaceAll('_', ' ')}
+                        </span>
+                      </Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         );
       })}

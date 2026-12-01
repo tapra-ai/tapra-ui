@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { Pause, Play } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { clamp01, formatClock } from '@/lib/voice-core';
+import { clamp01, formatClock, formatTimePosition } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 import { Waveform } from '@/components/ui/waveform';
 /**
@@ -101,7 +101,11 @@ export function VoiceNoteBubble({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const timeRef = useRef<HTMLSpanElement | null>(null);
+  const waveformRef = useRef<HTMLDivElement | null>(null);
   const [playing, setPlaying] = useState(false);
+  /** Media-reported duration in seconds — a discrete metadata event, exactly
+      the granularity React state is allowed to know. */
+  const [mediaSeconds, setMediaSeconds] = useState<number | null>(null);
   const playingRef = useRef(false);
   playingRef.current = playing;
 
@@ -110,7 +114,11 @@ export function VoiceNoteBubble({
     durationMs !== undefined && Number.isFinite(durationMs) ? Math.max(0, durationMs / 1000) : null;
 
   /** Imperative paint: clip the overlay to the played fraction, update the
-      readout. The ONLY writer of both — React never re-renders for position. */
+      readout. The ONLY writer of both — React never re-renders for position.
+      The seek slider's aria follows the same paint: playback IS the position,
+      so a screen reader user hears the note advance instead of the cursor
+      freezing mid-waveform while the wipe moves. All imperative — the pump
+      already runs for the wipe, and the attributes ride its frames. */
   const paintPosition = useStableCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -125,6 +133,13 @@ export function VoiceNoteBubble({
     if (timeRef.current) {
       timeRef.current.textContent =
         ratio > 0 && duration ? formatClock(audio.currentTime) : totalLabel(duration);
+    }
+    if (seekable && duration && duration > 0) {
+      const slider = waveformRef.current?.querySelector<HTMLElement>('[role=slider]');
+      if (slider) {
+        slider.setAttribute('aria-valuenow', audio.currentTime.toFixed(2));
+        slider.setAttribute('aria-valuetext', formatTimePosition(audio.currentTime, duration));
+      }
     }
   });
 
@@ -186,7 +201,15 @@ export function VoiceNoteBubble({
       setPlaying(false);
       paintPosition();
     };
-    const onLoaded = () => paintPosition();
+    const onLoaded = () => {
+      paintPosition();
+      // Metadata is a discrete event: the duration reaching React is what
+      // lets the seek slider declare its time range — peaks alone never
+      // carry units, the container does.
+      setMediaSeconds(
+        Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : null
+      );
+    };
     audio.addEventListener('play', onPlay);
     audio.addEventListener('pause', onPause);
     audio.addEventListener('ended', onEnded);
@@ -250,16 +273,13 @@ export function VoiceNoteBubble({
     >
       {/* The audio element is the single source of truth: every pixel of
           playback state on screen derives from its events and its clock.
-          Voice notes carry no caption tracks — the recording is user speech
-          captured seconds ago; a fake empty track would be worse than none. */}
-      {/* oxlint-disable-next-line jsx-a11y/media-has-caption -- voice notes are uncaptioned user speech; see above */}
-      <audio
-        ref={audioRef}
-        src={src}
-        preload='metadata'
-        className='hidden'
-        aria-label={merged.play}
-      />
+          display:none removes it from the accessibility tree entirely — the
+          play button and the seek slider are the note's accessible surface —
+          so it deliberately carries no label of its own. Voice notes carry
+          no caption tracks: the recording is user speech captured seconds
+          ago; a fake empty track would be worse than none. */}
+      {/* oxlint-disable-next-line jsx-a11y/media-has-caption, jsx-a11y/control-has-associated-label -- voice notes are uncaptioned user speech; display:none removes the element from the a11y tree entirely, the play button and seek slider are its accessible surface */}
+      <audio ref={audioRef} src={src} preload='metadata' className='hidden' />
       <button
         type='button'
         data-slot='voice-note-play'
@@ -267,21 +287,42 @@ export function VoiceNoteBubble({
         onClick={toggle}
         className={cn(
           'grid size-8 shrink-0 place-items-center rounded-full transition-[scale,opacity] active:scale-95 motion-reduce:transition-none',
-          'bg-[var(--voice-accent,var(--primary))] text-[var(--voice-accent-foreground,var(--primary-foreground))]',
-          'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none'
+          'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+          // The accent contract, lane-aware. --voice-accent wins when the
+          // theme defines it. The FALLBACK cannot be --primary: in a stock
+          // shadcn theme the user lane IS --primary (the lane fallback), and
+          // primary-on-primary renders an invisible play button on exactly
+          // the lane voice notes favor. Inverting the lane's own pair —
+          // lane-foreground ink on lane-surface fill — is the lane-aware
+          // reading of the same contract and is contrast-true in every theme:
+          // the ink exists to be read on that surface by definition.
+          'bg-[var(--voice-accent,var(--voice-agent-foreground,var(--foreground)))] text-[var(--voice-accent-foreground,var(--voice-agent,var(--muted)))]',
+          'group-data-[from=user]/message:bg-[var(--voice-accent,var(--voice-user-foreground,var(--primary-foreground)))] group-data-[from=user]/message:text-[var(--voice-accent-foreground,var(--voice-user,var(--primary)))]'
         )}
       >
         {playing ? (
           <Pause aria-hidden='true' className='size-3.5 fill-current' />
         ) : (
-          // The play triangle nudges inline-end by half a pixel — optical
-          // centering: a centered triangle reads as leaning backwards.
-          <Play aria-hidden='true' className='size-3.5 fill-current ps-px' />
+          // The play triangle nudges RIGHT by a pixel — optical centering: a
+          // centered triangle reads as leaning backwards. Physical, never
+          // logical: the glyph points in the direction media time flows,
+          // which is rightward in every locale — so the correction is pl-px
+          // and must not mirror into RTL the way padding-inline would.
+          <Play aria-hidden='true' className='size-3.5 fill-current pl-px' />
         )}
       </button>
-      <div data-slot='voice-note-waveform' dir='ltr' className='relative min-w-0 flex-1'>
+      <div
+        data-slot='voice-note-waveform'
+        dir='ltr'
+        ref={waveformRef}
+        className='relative min-w-0 flex-1'
+      >
         {/* Base layer: the full waveform at rest strength, dimmed so played
-            progress reads as emphasis. It carries the seek interaction. */}
+            progress reads as emphasis. It carries the seek interaction — and
+            only when seek exists: a flat baseline must not announce a seek
+            affordance it does not have. The duration hands the slider its
+            time units, so positions announce in seconds ("0:01 of 0:03"),
+            never in peak indices. */}
         <div className='opacity-35'>
           <Waveform
             data={peaks}
@@ -291,8 +332,9 @@ export function VoiceNoteBubble({
             barRadius={barRadius}
             minBarHeight={2}
             fadeEdges={false}
+            duration={mediaSeconds ?? totalSeconds ?? undefined}
             onBarClick={seekable ? seekToPeak : undefined}
-            label={merged.seek}
+            label={seekable ? merged.seek : undefined}
           />
         </div>
         {/* Progress overlay: the same waveform at full strength, clipped

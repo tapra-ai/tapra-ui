@@ -4,16 +4,17 @@ import { useEffect, useRef, useState, type HTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';
 import { clamp01, clampValue, smoothToward } from '@/lib/voice-core';
-import { useCanvasLoop } from '@/components/ui/live-waveform';
+import { useCanvasLoop, type LoopControl } from '@/components/ui/live-waveform';
 
 /**
  * Dot-matrix display: a grid of LED-style cells driven by brightness frames.
  * Canvas, not SVG — the reference implementations render rows×cols circles in
  * the DOM with global SVG gradient ids (a second instance inherits the first
  * one's palette, and a blur filter per lit cell costs a repaint storm). Here
- * intensity steps are pre-rendered ONCE as sprites per palette/geometry change
- * and stamped with drawImage: a frame is rows×cols blits, nothing allocates,
- * and instances are independent because there are no ids at all.
+ * each visual layer (halo, body, glint, ring) is pre-rendered ONCE at unit
+ * intensity per palette/geometry change and stamped with drawImage scaled by
+ * exact alpha math: a frame is a handful of rows×cols blits, nothing
+ * allocates, and instances are independent because there are no ids at all.
  *
  * Motion model — the part every other matrix gets wrong:
  *
@@ -32,27 +33,39 @@ import { useCanvasLoop } from '@/components/ui/live-waveform';
  *   screen never drops sequence steps, a re-woken tab rejoins the stream
  *   instead of fast-forwarding through half the animation. `autoplay={false}`
  *   freezes the current frame in place — a pause, not a reset.
- * - Perceived brightness is gamma-shaped: sprite alpha follows intensity^0.55,
- *   so intensity steps read evenly spaced to the eye instead of bunching at
+ * - Perceived brightness is gamma-shaped: dot alpha follows intensity^0.55,
+ *   so intensity sweeps read evenly spaced to the eye instead of bunching at
  *   the bright end (linear alpha lies — half intensity looks nearly dark).
- * - Stamps crossfade between adjacent sprite steps, so fractional envelope
- *   positions are honest — the quantization never visibly steps.
+ * - Stamps are scaled exactly: the dot body is ONE canonical sprite whose
+ *   stamp alpha is the gamma-shaped intensity, the halo another whose stamp
+ *   alpha follows intensity^1.7. No step table, no quantization, and no
+ *   crossfade dip — alpha-blending two sprite steps is not linear
+ *   interpolation (overlapping translucencies multiply), so the naive
+ *   crossfade every reference implementation ships darkens mid-step.
  *
- * Visual construction per cell (composed once per sprite, stamped per frame):
- * a compact bloom halo that fades to the transparent version of the dot's OWN
- * color (fading to rgba(0,0,0,0) passes through black and grays the glow), a
- * crisp dot body, and an offset specular glint — the lens of a real LED. The
- * glint sits top-left in every locale: light is physical. Unlit cells render
- * as hollow rings, not filled dots: lit dots read as emitted light, unlit
- * positions as inactive hardware, and silence never reads as dim speech.
+ * Visual construction per cell: bloom halo + crisp dot body + an offset
+ * specular glint — the lens of a real LED. The halo is ADDITIVE light,
+ * stamped with 'lighter': bloom is photons, so on a light theme a dark ink
+ * dot emits none of it and stays crisp, while on a dark theme a phosphor dot
+ * blooms in its own color. (The naive radial gradient that fades to
+ * transparent passes through a semitransparent version of the dot color
+ * over the whole cell — on light themes that renders as a dirty gray smudge
+ * around every lit cell.) The glint sits top-left in every locale: light is
+ * physical. Unlit cells render as hollow rings, not filled dots: lit dots
+ * read as emitted light, unlit positions as inactive hardware, and silence
+ * never reads as dim speech.
  *
  * Performance contract: zero React renders per frame, zero allocations per
- * frame (all buffers grow-never-shrink), colors re-resolved from CSS every
- * paint so a theme flip never leaves a stale canvas, DPR capped at 2, the
- * loop pauses hidden/offscreen/reduced-motion — and ALSO self-parks when the
- * content fully settles: a static digit or a silent meter costs exactly zero
- * paints until its inputs change. Reduced motion snaps envelopes to their
- * targets, so the single static frame is exact, never mid-transition.
+ * frame (all buffers grow-never-shrink), colors re-resolve from CSS only
+ * when the loop's theme epoch bumps (class/style mutations on the ancestor
+ * chain, OS scheme flips, tab re-visibility — resolution still happens in
+ * CSS terms at paint time, never decided in JS), DPR capped at 2, the loop
+ * pauses hidden/offscreen/reduced-motion — and ALSO self-parks when the
+ * content fully settles: a static digit or a silent meter costs exactly
+ * zero paints until its inputs change. Reduced motion snaps envelopes to
+ * their targets and picks the sequence's highest-energy frame as the static
+ * representative, so the single frame is exact and legible, never
+ * mid-transition or empty.
  *
  * Input is data, never capture: `levels` arrive as a prop (the docs demo
  * derives them from an injected analyser — the component itself never touches
@@ -62,6 +75,40 @@ import { useCanvasLoop } from '@/components/ui/live-waveform';
 
 /** A brightness frame: rows of columns, each 0-1. Jagged rows are tolerated. */
 export type MatrixFrame = number[][];
+
+/**
+ * The highest-energy frame of a sequence — the static representative shown
+ * under prefers-reduced-motion. Frame zero of a resting pulse or a
+ * pre-launch snake is an empty or anemic display; the peak-energy frame is
+ * the moment the sequence is most itself. Cached per sequence identity:
+ * computed once ever, never per paint.
+ */
+const representativeCache = new WeakMap<MatrixFrame[], number>();
+function representativeFrameIndex(sequence: MatrixFrame[]): number {
+  const cached = representativeCache.get(sequence);
+  if (cached !== undefined) return cached;
+  let bestIndex = 0;
+  let bestEnergy = -1;
+  for (let index = 0; index < sequence.length; index += 1) {
+    const frame = sequence[index];
+    let energy = 0;
+    if (frame) {
+      for (let row = 0; row < frame.length; row += 1) {
+        const line = frame[row];
+        if (!line) continue;
+        for (let col = 0; col < line.length; col += 1) {
+          energy += line[col] ?? 0;
+        }
+      }
+    }
+    if (energy > bestEnergy) {
+      bestEnergy = energy;
+      bestIndex = index;
+    }
+  }
+  representativeCache.set(sequence, bestIndex);
+  return bestIndex;
+}
 
 export interface MatrixProps extends HTMLAttributes<HTMLDivElement> {
   rows: number;
@@ -93,12 +140,21 @@ export interface MatrixProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const MAX_DPR = 2;
+/** Perceptual intensity shaping: dot body alpha, baked at unit intensity. */
+const BODY_GAMMA = 0.55;
+/** Halo intensity shaping: bloom dies much faster than the body as cells dim. */
+const HALO_GAMMA = 1.7;
 /**
- * Intensity quantization steps for the sprite table. Stamps crossfade between
- * adjacent steps, so 24 is far beyond visible banding; it also caps sprite
- * memory per palette change at ~24 small canvases + 2.
+ * Halo strength at full intensity, and the dim-cell body alpha floor. The
+ * strength is deliberately modest: halos of neighboring lit cells stack
+ * additively (correct physics), so anything stronger fogs clustered glyphs
+ * — a digit must read as dots, never as a bright cloud.
  */
-const STEPS = 24;
+const HALO_STRENGTH = 0.38;
+const BODY_ALPHA_FLOOR = 0.14;
+/** Glint strength at full intensity, baked at this alpha in the glint sprite. */
+const GLINT_STRENGTH = 0.55;
+const GLINT_BAKE_ALPHA = 0.65;
 /** Cell envelope time constants: dots snap on fast, dim like phosphor. */
 const CELL_ATTACK_SECONDS = 0.045;
 const CELL_RELEASE_SECONDS = 0.14;
@@ -110,15 +166,12 @@ const PEAK_HANG_SECONDS = 0.5;
 const PEAK_DECAY_SECONDS = 0.9;
 /** The peak segment's intensity relative to a full cell. */
 const PEAK_SEGMENT_ALPHA = 0.85;
-/** Envelope convergence epsilon: far below one sprite step. */
+/** Envelope convergence epsilon: far below visible intensity change. */
 const SETTLE_EPSILON = 0.004;
 /** Playback catch-up cap: a re-woken tab rejoins within two frames, never fast-forwards. */
 const MAX_CATCHUP_STEPS = 2;
 /** Sprite padding beyond the cell box: room for the bloom halo. */
 const HALO_PAD_RATIO = 1.0;
-
-/** Structural control type — useCanvasLoop's facade, stable across renders. */
-type LoopControl = { pause: () => void; resume: () => void };
 
 /**
  * Color parsing through a dedicated 1×1 probe canvas — never the live paint
@@ -245,7 +298,7 @@ export function Matrix({
    *   across geometry changes (a resize never flashes the display to black)
    * - vuTarget/vuPeak/vuHang: per-column meter state
    * - playback: wall-clock accumulator + the sequence identity it belongs to
-   * - sprites: the intensity-step stamp table, rebuilt on color/dpr/cell only
+   * - sprites: the halo/body/glint/ring stamp set, rebuilt on color/dpr/cell only
    */
   const envRef = useRef<Float32Array<ArrayBuffer>>(
     new Float32Array(0) as Float32Array<ArrayBuffer>
@@ -266,12 +319,31 @@ export function Matrix({
     sequence: MatrixFrame[] | null;
     wasAutoplay: boolean;
   }>({ index: 0, accum: 0, sequence: null, wasAutoplay: autoplay });
+  /**
+   * The sprite set, rebuilt only when one of its inputs actually changes —
+   * primitives compared directly, no key string allocated per frame:
+   * - halo: additive bloom at unit intensity, stamped 'lighter' scaled by
+   *   intensity^1.7 — invisible for dark dots on light themes (ink emits no
+   *   light), blooming phosphor on dark themes;
+   * - body: crisp dot at unit intensity, stamped scaled by intensity^0.55
+   *   with a dim floor;
+   * - glint: the specular lens, stamped only for cells past its gate,
+   *   inversely scaled against its bake alpha;
+   * - off: the hollow ring for unlit positions.
+   */
   const spritesRef = useRef<{
-    key: string;
+    color: string;
+    dpr: number;
+    cellPx: number;
     pad: number;
-    lit: HTMLCanvasElement[];
+    halo: HTMLCanvasElement | null;
+    haloScale: number;
+    stampCss: number;
+    body: HTMLCanvasElement | null;
+    glint: HTMLCanvasElement | null;
     off: HTMLCanvasElement | null;
   } | null>(null);
+  const colorCacheRef = useRef({ epoch: -1, color: '' });
   const reducedMotionRef = useRef<MediaQueryList | null>(null);
   if (reducedMotionRef.current === null && typeof window !== 'undefined') {
     reducedMotionRef.current = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -310,87 +382,127 @@ export function Matrix({
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     context.clearRect(0, 0, width, height);
 
-    /* ---- colors: resolved EVERY paint -------------------------------------
-       One cached getComputedStyle resolution per paint is cheap insurance:
-       a theme flip, a class change on an ancestor or a currentColor move is
-       picked up by the very next wake — no throttle window, no stale canvas. */
-    const computed = getComputedStyle(canvas);
-    const color =
-      computed.getPropertyValue('--matrix-color').trim() ||
-      computed.color ||
-      computed.getPropertyValue('--foreground').trim() ||
-      '#000000';
+    /* ---- colors: re-resolved only when the theme epoch bumps ---------------
+       The loop's epoch increments on every signal that CSS inputs can have
+       changed — ancestor class/style mutations (class-scoped theme systems),
+       OS scheme flips, tab re-visibility — and a parked loop gets repainted
+       on the spot. Resolution itself still happens here, at paint time, from
+       computed CSS: JS never decides a color, it only decides WHEN to look.
+       Between epochs the cache holds and paint costs zero style reads. */
+    const epoch = controlBox.current?.epoch ?? 0;
+    const cache = colorCacheRef.current;
+    if (cache.epoch !== epoch || !cache.color) {
+      cache.epoch = epoch;
+      const computed = getComputedStyle(canvas);
+      cache.color =
+        computed.getPropertyValue('--matrix-color').trim() ||
+        computed.color ||
+        computed.getPropertyValue('--foreground').trim() ||
+        '#000000';
+    }
+    const color = cache.color;
 
-    /* ---- sprite table: rebuilt on color/dpr/geometry only ------------------
-       Per intensity step, composed once: bloom halo (fading to transparent-
-       same-color, never through black), dot body with gamma-shaped alpha, and
-       the LED lens glint. Plus one hollow ring for unlit positions. */
+    /* ---- sprites: rebuilt only on color/dpr/geometry change ----------------
+       Three canonical stamps at unit intensity, scaled per cell at stamp
+       time — no step table, no quantization: bloom halo (additive light,
+       'lighter'), dot body (gamma-shaped alpha), the LED lens glint, plus
+       one hollow ring for unlit positions.
+
+       Bloom is gated by the dot color's own luminance: additive light
+       inside a transparent canvas can never brighten the page behind it —
+       composited over a light page, any halo pixel DARKENS. That is not a
+       style choice, it is physics: a near-black ink dot emits no light, so
+       its bloom factor is ≈0 and light-theme digits stay crisp with zero
+       halo cost; a phosphor dot on a dark theme keeps its full glow. The
+       factor is a continuous property of the resolved color, never a media
+       query or a theme sniff. */
     const pad = Math.max(1, Math.ceil(cellPx * HALO_PAD_RATIO));
-    const spriteKey = `${color}|${dpr}|${cellPx}|${pad}`;
-    if (!spritesRef.current || spritesRef.current.key !== spriteKey) {
+    const sprites = spritesRef.current;
+    if (!sprites || sprites.color !== color || sprites.dpr !== dpr || sprites.cellPx !== cellPx) {
       const rgb = parseColorRGB(color);
       const spriteCss = cellPx + pad * 2;
-      const spritePx = Math.ceil(spriteCss * dpr);
-      const center = pad + cellPx / 2;
-      const lit: HTMLCanvasElement[] = [];
-      for (let step = 0; step <= STEPS; step += 1) {
-        const intensity = step / STEPS;
+      // Snap the sprite to whole device pixels: at integral dpr every stamp
+      // is then an unfiltered 1:1 blit instead of a resampled scale — the
+      // difference between a rasterizer walking 2048 filtered copies per
+      // frame and walking plain copies.
+      const spritePx = Math.max(1, Math.round(spriteCss * dpr));
+      const stampCss = spritePx / dpr;
+      const center = stampCss / 2;
+      const makeCanvas = () => {
         const sprite = document.createElement('canvas');
         sprite.width = spritePx;
         sprite.height = spritePx;
-        const ctx = sprite.getContext('2d');
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          if (intensity > 0.01 && rgb) {
-            // Bloom: compact halo in the dot's own color, dying to transparent
-            // before the sprite edge (never clipped, never gray).
-            const haloRadius = cellPx / 2 + pad * 0.8;
-            const haloAlpha = Math.pow(intensity, 1.7) * 0.6;
-            const halo = ctx.createRadialGradient(center, center, 0, center, center, haloRadius);
-            halo.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${haloAlpha})`);
-            halo.addColorStop(0.55, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${haloAlpha * 0.45})`);
-            halo.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`);
-            ctx.fillStyle = halo;
-            ctx.fillRect(0, 0, spriteCss, spriteCss);
-          }
-          // Dot body: gamma-shaped alpha — intensity steps read evenly spaced
-          // to the eye. A floor keeps dim cells visible as more than a ring.
-          if (intensity > 0.01) {
-            ctx.globalAlpha = Math.max(0.14, Math.pow(intensity, 0.55));
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            ctx.arc(center, center, cellPx / 2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          if (intensity > 0.3) {
-            // The lens glint: a small offset specular, physically fixed
-            // top-left — light direction does not flip in RTL, like sunlight.
-            const specular = ctx.createRadialGradient(
-              center - cellPx * 0.16,
-              center - cellPx * 0.18,
-              0,
-              center - cellPx * 0.16,
-              center - cellPx * 0.18,
-              cellPx * 0.22
-            );
-            const glint = Math.min(0.65, intensity * 0.55);
-            specular.addColorStop(0, `rgba(255, 255, 255, ${glint})`);
-            specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = specular;
-            ctx.beginPath();
-            ctx.arc(center, center, cellPx / 2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-        lit.push(sprite);
+        return sprite;
+      };
+
+      // Emission factor: relative luminance of the dot color, slightly
+      // gamma-lifted so mid-tone phosphors still bloom. Near-black ink → 0.
+      const luminance = rgb
+        ? Math.pow(Math.min(1, (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255), 0.8)
+        : 0;
+      // Bloom at unit intensity, additive: the stamp scales alpha by
+      // intensity^1.7 · HALO_STRENGTH · luminance, so bloom dies fast as
+      // cells dim and an ink dot emits nothing.
+      const halo = rgb && luminance > 0.02 ? makeCanvas() : null;
+      const haloCtx = halo?.getContext('2d');
+      if (halo && haloCtx && rgb) {
+        haloCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const haloRadius = stampCss / 2;
+        const gradient = haloCtx.createRadialGradient(
+          center,
+          center,
+          0,
+          center,
+          center,
+          haloRadius
+        );
+        gradient.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 1)`);
+        gradient.addColorStop(0.55, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.45)`);
+        gradient.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`);
+        haloCtx.fillStyle = gradient;
+        haloCtx.fillRect(0, 0, stampCss, stampCss);
       }
+
+      // Dot body at unit intensity: the stamp scales alpha by
+      // max(floor, intensity^0.55) — the gamma shape that makes intensity
+      // read evenly spaced to the eye.
+      const body = makeCanvas();
+      const bodyCtx = body.getContext('2d');
+      if (bodyCtx) {
+        bodyCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        bodyCtx.fillStyle = color;
+        bodyCtx.beginPath();
+        bodyCtx.arc(center, center, cellPx / 2, 0, Math.PI * 2);
+        bodyCtx.fill();
+      }
+
+      // The lens glint, baked at GLINT_BAKE_ALPHA and inverse-scaled per
+      // stamp: exact strength at every intensity. Physically fixed top-left —
+      // light direction does not flip in RTL, like sunlight.
+      const glint = makeCanvas();
+      const glintCtx = glint.getContext('2d');
+      if (glintCtx) {
+        glintCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const specular = glintCtx.createRadialGradient(
+          center - cellPx * 0.16,
+          center - cellPx * 0.18,
+          0,
+          center - cellPx * 0.16,
+          center - cellPx * 0.18,
+          cellPx * 0.22
+        );
+        specular.addColorStop(0, `rgba(255, 255, 255, ${GLINT_BAKE_ALPHA})`);
+        specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        glintCtx.fillStyle = specular;
+        glintCtx.beginPath();
+        glintCtx.arc(center, center, cellPx / 2, 0, Math.PI * 2);
+        glintCtx.fill();
+      }
+
       // Unlit: a hollow ring. Inactive hardware, not a faint dot — lit cells
       // read as emitted light against empty positions, and silence is
       // visually distinct from dim speech.
-      const off = document.createElement('canvas');
-      off.width = spritePx;
-      off.height = spritePx;
+      const off = makeCanvas();
       const offCtx = off.getContext('2d');
       if (offCtx) {
         offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -401,9 +513,21 @@ export function Matrix({
         offCtx.arc(center, center, cellPx / 2 - offCtx.lineWidth / 2, 0, Math.PI * 2);
         offCtx.stroke();
       }
-      spritesRef.current = { key: spriteKey, pad, lit, off };
+      spritesRef.current = {
+        color,
+        dpr,
+        cellPx,
+        pad,
+        halo,
+        haloScale: luminance,
+        stampCss,
+        body,
+        glint,
+        off
+      };
     }
     const table = spritesRef.current;
+    if (!table) return;
 
     /* ---- playback: wall-clock accumulator, capped catch-up ------------------
        Advancing in wall time means the sequence never depends on frame rate:
@@ -482,6 +606,16 @@ export function Matrix({
           }
         }
         frame = sequence[playback.index] ?? sequence[0] ?? null;
+        // Reduced motion with autoplay on: the static frame should be the
+        // sequence's most legible moment, not frame zero — a resting pulse
+        // or a pre-launch snake would otherwise render as an empty or
+        // anemic display. An explicit pause (autoplay=false) still owns its
+        // frozen pose. The representative index is cached per sequence —
+        // computed once ever, never per frame.
+        if (reduced && inputs.autoplay && sequence.length > 1) {
+          const representative = representativeFrameIndex(sequence);
+          frame = sequence[representative] ?? frame;
+        }
         playbackLive =
           inputs.autoplay &&
           !reduced &&
@@ -551,7 +685,6 @@ export function Matrix({
     const releaseRetain = Math.exp(-dt / releaseSeconds);
     const targets = vuTargetRef.current;
     const peaks = vuPeakRef.current;
-    const spriteCss = cellPx + pad * 2;
 
     for (let row = 0; row < rowsN; row += 1) {
       const rowFromBottom = rowsN - 1 - row;
@@ -590,34 +723,74 @@ export function Matrix({
           }
         }
         env[index] = next;
+      }
+    }
 
-        const x = col * (cellPx + gapPx) - pad;
-        const y = row * (cellPx + gapPx) - pad;
-        if (next <= 0.012) {
-          if (table.off) context.drawImage(table.off, x, y, spriteCss, spriteCss);
-        } else {
-          // Crossfade the two adjacent sprite steps: the fractional position
-          // inside the step is honored, so quantization never visibly bands.
-          const scaled = clamp01(next) * STEPS;
-          const lowIndex = Math.min(STEPS, Math.floor(scaled));
-          const highIndex = Math.min(STEPS, lowIndex + 1);
-          const mix = scaled - lowIndex;
-          const low = table.lit[lowIndex];
-          const high = table.lit[highIndex];
-          if (low && highIndex === lowIndex) {
-            context.drawImage(low, x, y, spriteCss, spriteCss);
-          } else {
-            if (low) {
-              context.globalAlpha = 1 - mix;
-              context.drawImage(low, x, y, spriteCss, spriteCss);
-            }
-            if (high) {
-              context.globalAlpha = mix;
-              context.drawImage(high, x, y, spriteCss, spriteCss);
-            }
-            context.globalAlpha = 1;
-          }
+    /* ---- stamp: two compositing passes -------------------------------------
+       Halos first, additively ('lighter'): bloom is light emission, so it
+       ADDS to whatever is below — including a neighboring cell's bloom,
+       exactly like real phosphor. Bodies second, source-over: the dot is the
+       physical emitter surface, crisp above its own glow. Ink dots never
+       enter this pass at all (their emission factor is ~0), so light-theme
+       matrices pay zero halo cost. The glint rides the body pass for cells
+       past its gate. Sprites are whole device pixels and positions land on
+       integer CSS coordinates, so at integral dpr every stamp is an
+       unfiltered blit instead of a resample. globalAlpha is reset after
+       every scaled stamp, never trusted across cells. */
+    const spriteCss = cellPx + pad * 2;
+    const stampCss = table.stampCss || spriteCss;
+    // The pixel-snapped sprite is centered where the unsnapped one was, and
+    // positions are rounded to whole CSS pixels: at integral dpr every stamp
+    // then lands on exact device pixels — an unfiltered copy instead of a
+    // resample (3× throughput in software rasterization), and crisper dots.
+    const originShift = pad + (stampCss - spriteCss) / 2;
+    if (table.halo) {
+      context.globalCompositeOperation = 'lighter';
+      const haloGain = HALO_STRENGTH * table.haloScale;
+      for (let row = 0; row < rowsN; row += 1) {
+        const y = Math.round(row * (cellPx + gapPx) - originShift);
+        for (let col = 0; col < colsN; col += 1) {
+          const intensity = clamp01(env[row * colsN + col] ?? 0);
+          if (intensity <= 0.012) continue;
+          // Bloom dies with intensity^1.7: below this threshold the stamp is
+          // under 2% alpha — imperceptible even in aggregate, and skipping it
+          // halves the draw count of dim displays.
+          if (intensity < 0.18) continue;
+          const haloAlpha = Math.pow(intensity, HALO_GAMMA) * haloGain;
+          context.globalAlpha = haloAlpha;
+          context.drawImage(
+            table.halo,
+            Math.round(col * (cellPx + gapPx) - originShift),
+            y,
+            stampCss,
+            stampCss
+          );
         }
+      }
+      context.globalAlpha = 1;
+      context.globalCompositeOperation = 'source-over';
+    }
+    for (let row = 0; row < rowsN; row += 1) {
+      const y = Math.round(row * (cellPx + gapPx) - originShift);
+      for (let col = 0; col < colsN; col += 1) {
+        const intensity = clamp01(env[row * colsN + col] ?? 0);
+        const x = Math.round(col * (cellPx + gapPx) - originShift);
+        if (intensity <= 0.012) {
+          if (table.off) context.drawImage(table.off, x, y, stampCss, stampCss);
+          continue;
+        }
+        if (table.body) {
+          context.globalAlpha = Math.max(BODY_ALPHA_FLOOR, Math.pow(intensity, BODY_GAMMA));
+          context.drawImage(table.body, x, y, stampCss, stampCss);
+        }
+        // The lens glint: gated like the hardware it imitates (dim cells
+        // show no specular), inverse-scaled against its bake alpha so the
+        // strength is exact at every intensity.
+        if (table.glint && intensity > 0.3) {
+          context.globalAlpha = Math.min(1, (intensity * GLINT_STRENGTH) / GLINT_BAKE_ALPHA);
+          context.drawImage(table.glint, x, y, stampCss, stampCss);
+        }
+        context.globalAlpha = 1;
       }
     }
 

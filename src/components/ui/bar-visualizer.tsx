@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react
 import { cn } from '@/lib/utils';
 import { clamp01, seededRandom, smoothToward } from '@/lib/voice-core';
 import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
-import { useCanvasLoop } from '@/components/ui/live-waveform';
+import { useCanvasLoop, type LoopControl } from '@/components/ui/live-waveform';
 
 /**
  * Spectrum-bar visualizer with agent-state awareness.
@@ -51,7 +51,10 @@ import { useCanvasLoop } from '@/components/ui/live-waveform';
  * The animation loop is the shared useCanvasLoop (live-waveform): it tracks
  * prefers-reduced-motion live, pauses hidden/offscreen, and its resume()
  * repaints a parked loop — so static frames never freeze stale when props
- * or sizes change.
+ * or sizes change. Explicit band arrays are snapshots, so once the followers
+ * settle on them the loop self-parks entirely: a static spectrum costs zero
+ * CPU until the next render, resize, theme flip or scroll into view. Colors
+ * re-resolve through the loop's theme epoch the frame after any theme flip.
  */
 
 export type VisualizerAgentState =
@@ -105,8 +108,11 @@ const RELEASE_SECONDS = 0.28;
  */
 const SPECTRUM_LO = 0.01;
 const SPECTRUM_HI = 0.42;
-/** Colors re-resolve from CSS at most this often — never per frame. */
-const COLOR_RESOLVE_FRAMES = 30;
+/** Colors re-resolve from CSS at most this often — never per frame.
+    Wall-clock and window-aligned: multiplexed canvases resolve in the same
+    frame, paying the forced style recalculation once per composition (the
+    measured dominant cost). The epoch remains the real invalidation. */
+const COLOR_RESOLVE_SECONDS = 4;
 
 function clampNumber(
   value: number | undefined,
@@ -280,8 +286,9 @@ export function BarVisualizer({
   const frequencyRef = useRef<Uint8Array<ArrayBuffer>>(
     new Uint8Array(2048) as Uint8Array<ArrayBuffer>
   );
-  const colorRef = useRef({ frames: 0, value: '' });
+  const colorRef = useRef({ lastResolve: -1, value: '', epoch: -1 });
   const lastFrameRef = useRef(0);
+  const loopBox = useRef<LoopControl>({ pause: () => {}, resume: () => {}, epoch: 0 });
 
   const paint = () => {
     const canvas = canvasRef.current;
@@ -310,11 +317,20 @@ export function BarVisualizer({
 
     const inputs = inputsRef.current;
 
-    // Colors resolve from CSS at most every COLOR_RESOLVE_FRAMES frames:
-    // currentColor and theme flips are picked up cheaply, never per frame.
+    // Colors resolve from CSS: the loop's theme epoch invalidates the cache
+    // the instant an ancestor class, the OS scheme or tab visibility changes
+    // — a theme flip costs one frame of staleness, never seconds. The aligned
+    // wall-clock net is only a backstop for exotic CSS-variable writes.
     const colorCache = colorRef.current;
-    colorCache.frames += 1;
-    if (!colorCache.value || colorCache.frames % COLOR_RESOLVE_FRAMES === 0) {
+    const colorNow = performance.now();
+    const netMs = COLOR_RESOLVE_SECONDS * 1000;
+    if (
+      !colorCache.value ||
+      Math.floor(colorNow / netMs) > Math.floor(colorCache.lastResolve / netMs) ||
+      colorCache.epoch !== loopBox.current.epoch
+    ) {
+      colorCache.lastResolve = colorNow;
+      colorCache.epoch = loopBox.current.epoch;
       const computed = getComputedStyle(canvas);
       colorCache.value =
         computed.getPropertyValue('--visualizer-color').trim() ||
@@ -326,14 +342,17 @@ export function BarVisualizer({
 
     /* ---- geometry: edge-to-edge coverage at any width -------------------- */
     // Explicit counts rule; adaptive mode fits as many bars as the rhythm
-    // allows. The stride then stretches so the last bar lands exactly on the
-    // right edge — the gap rhythm stays uniform instead of leaving a ragged
-    // margin. Bars center inside their stride, splitting the gap evenly.
+    // allows. Bars tile their stride from the leading edge — the stride is
+    // measured bar-edge to bar-edge — so lane 0 starts at x=0 and the last
+    // bar ENDS exactly on the right edge: truly edge-to-edge coverage, the
+    // gap rhythm uniform, never a ragged margin. Bars narrower than their
+    // stride leave the rest as gap; wider requests clamp to a touching grid
+    // rather than overlap.
     const gap = inputs.widthGap;
     const fitted = Math.max(1, Math.floor((width + gap) / (inputs.widthBar + gap)));
     const count = inputs.explicitCount ?? fitted;
-    const stride = width / count;
-    const drawnWidth = Math.max(0.5, Math.min(inputs.widthBar, stride - gap));
+    const stride = count > 1 ? (width - Math.min(inputs.widthBar, width)) / (count - 1) : width;
+    const drawnWidth = Math.max(0.5, Math.min(inputs.widthBar, stride, width));
 
     /* ---- count changes resample heights, never reset them ---------------- */
     // Resizing mid-stream (or a barCount prop change) must not collapse the
@@ -465,7 +484,13 @@ export function BarVisualizer({
 
       const magnitude = Math.max(inputs.minRatio, next);
       const barHeight = magnitude * height * HEIGHT_FILL;
-      const x = bar * stride + Math.max(0, (stride - drawnWidth) / 2);
+      // Bars tile their lane from its leading edge: the first bar starts at
+      // x=0 and the last ends exactly on the right edge. A lone bar centers
+      // instead — no edge rhythm exists to align to.
+      const x =
+        count === 1
+          ? Math.max(0, (width - drawnWidth) / 2)
+          : Math.min(width - drawnWidth, bar * stride);
       const y = inputs.centerAlign ? (height - barHeight) / 2 : height - barHeight;
       const radius = Math.min(inputs.radiusBar ?? drawnWidth / 2, drawnWidth / 2, barHeight / 2);
       // Alpha carries the energy too: loud bars lift forward, quiet bars sink.
@@ -479,30 +504,40 @@ export function BarVisualizer({
       }
     }
     context.globalAlpha = 1;
+
+    /* ---- self-parking -------------------------------------------------------
+       Explicit band arrays are snapshots: once the followers land on them the
+       frame is exact forever, and repainting it sixty times a second buys
+       nothing. The loop then stops entirely — zero paints, zero CPU — until
+       resume() re-wakes it (every React render, every resize, every theme
+       flip, every scroll back into view). The matrix sets this precedent:
+       inputs are props, and a prop change IS a render. A live binding or the
+       synthetic state motion never parks by construction — both are owed
+       continuous motion. The final painted frame IS the settled state, so
+       parking never freezes a mid-transition frame. */
+    if (explicit !== undefined && !analyser) {
+      let settled = true;
+      for (let bar = 0; bar < count; bar += 1) {
+        if (Math.abs((targets[bar] ?? 0) - (heights[bar] ?? 0)) > 0.0005) {
+          settled = false;
+          break;
+        }
+      }
+      if (settled) loopBox.current.pause();
+    }
   };
 
   const loopControl = useCanvasLoop(canvasRef, paint);
+  loopBox.current = loopControl;
 
   // Discrete prop changes repaint the parked frame: under reduced motion (or
-  // any parked loop) a state flip must never leave the canvas stale. When the
-  // loop runs this is a no-op — the next frame picks everything up anyway.
+  // any parked loop) a state flip must never leave the canvas stale. This
+  // runs after every render — cheap when the loop is already running,
+  // essential when parked: a new bands array, a state change, a geometry
+  // edit must repaint even though nothing in the canvas knows React happened.
   useEffect(() => {
     loopControl.resume();
-  }, [
-    loopControl,
-    state,
-    bands,
-    binding,
-    explicitCount,
-    widthBar,
-    widthGap,
-    radiusBar,
-    minRatio,
-    gain,
-    resolution,
-    centerAlign,
-    phases
-  ]);
+  });
 
   useEffect(() => {
     const container = containerRef.current;

@@ -1,11 +1,20 @@
 'use client';
 
-import { useMemo, useState, type HTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type HTMLAttributes,
+  type TextareaHTMLAttributes
+} from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { arabicToArabizi, arabiziToArabic, guessConversionDirection } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
+import { Button } from '@/components/ui/button';
 
 /**
  * Arabizi ↔ Arabic script converter field — the Tapra-native primitive.
@@ -30,6 +39,9 @@ function bundledConverter(text: string, direction: ArabiziDirection): string {
   return direction === 'to-arabic' ? arabiziToArabic(text) : arabicToArabizi(text);
 }
 
+/** Typing-idle window before the screenreader announcer speaks a live result. */
+const LIVE_ANNOUNCE_DEBOUNCE_MS = 700;
+
 export interface ArabiziFlipProps extends Omit<
   HTMLAttributes<HTMLDivElement>,
   'onChange' | 'defaultValue'
@@ -39,7 +51,8 @@ export interface ArabiziFlipProps extends Omit<
   /** Uncontrolled initial input text. */
   defaultValue?: string;
   onValueChange?: (value: string) => void;
-  /** Pinned direction; default auto-detects from the input's scripts. */
+  /** Pinned direction; default auto-detects from the input's scripts. Pinning
+   *  hides the flip button: a control that cannot change anything is a lie. */
   direction?: ArabiziDirection;
   /** Custom converter. Default: the bundled offline heuristic. */
   convert?: ArabiziConverter;
@@ -76,6 +89,7 @@ export function ArabiziFlip({
   className,
   ...props
 }: ArabiziFlipProps) {
+  const inputId = useId();
   const [internal, setInternal] = useState(defaultValue ?? '');
   const [directionOverride, setDirectionOverride] = useState<ArabiziDirection | null>(null);
   const text = value !== undefined ? value : internal;
@@ -115,56 +129,102 @@ export function ArabiziFlip({
 
   const outputIsArabic = effective === 'to-arabic';
 
+  // Screenreader announcements live on a separate sr-only region, never on
+  // the output panel itself: an aria-live region that re-renders on every
+  // keystroke reads the whole conversion aloud per character — the typing
+  // storm is worse than silence. Live mode announces once typing pauses;
+  // manual mode announces at the commit press. Mount state is not user
+  // intent: prefilled values stay silent until the user acts.
+  const announcerRef = useRef<HTMLSpanElement>(null);
+  const interactedRef = useRef(false);
+  useEffect(() => {
+    if (!output) {
+      // No answer on screen means no answer for the ear either: clearing the
+      // input (or an empty commit) must not leave the last conversion
+      // speaking to anyone who revisits the region.
+      if (announcerRef.current) announcerRef.current.textContent = '';
+      return;
+    }
+    if (!live) {
+      if (frozen && interactedRef.current && announcerRef.current) {
+        announcerRef.current.textContent = frozen.result;
+      }
+      return;
+    }
+    if (!interactedRef.current) return;
+    const timer = setTimeout(() => {
+      if (announcerRef.current) announcerRef.current.textContent = output;
+    }, LIVE_ANNOUNCE_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [output, live, frozen]);
+
   return (
     <div data-slot='arabizi-flip' className={cn('space-y-2', className)} {...props}>
       <div className='flex items-center justify-between gap-2'>
-        <span className='text-muted-foreground text-xs font-medium'>
+        <label
+          htmlFor={inputId}
+          className='text-muted-foreground min-w-0 flex-1 truncate text-xs font-medium'
+        >
           {labels?.input ?? 'Input'}
           {detected && !direction && !directionOverride && (
-            <span className='ms-1.5 opacity-70'>({labels?.autoDetected ?? 'auto-detected'})</span>
+            // The chip is a nicety, not the contract: below ~380px it yields
+            // to the buttons — the flip control's own label already says
+            // which way conversion runs.
+            <span className='ms-1.5 opacity-70 max-[380px]:hidden'>
+              ({labels?.autoDetected ?? 'auto-detected'})
+            </span>
           )}
-        </span>
-        <div className='flex items-center gap-1.5'>
+        </label>
+        <div className='flex shrink-0 items-center gap-1.5'>
           {canConvert && (
-            <button
+            <Button
               type='button'
-              onClick={() =>
+              size='sm'
+              onClick={() => {
+                interactedRef.current = true;
                 setFrozen({
                   source: text,
                   direction: effective,
                   result: convertStable(text, effective)
-                })
-              }
-              className='bg-primary text-primary-foreground focus-visible:ring-ring/50 inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+                });
+              }}
             >
               {labels?.convert ?? 'Convert'}
-            </button>
+            </Button>
           )}
-          <button
-            type='button'
-            onClick={() =>
-              setDirectionOverride((current) => {
-                const now = current ?? detected ?? 'to-arabic';
-                return now === 'to-arabic' ? 'to-arabizi' : 'to-arabic';
-              })
-            }
-            aria-label={labels?.swap ?? 'Flip conversion direction'}
-            className='border-border hover:bg-muted focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
-          >
-            <ArrowLeftRight className='size-3.5 rtl:-scale-x-100' />
-            {effective === 'to-arabic' ? 'Arabizi → عربي' : 'عربي → Arabizi'}
-          </button>
+          {!direction && (
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              onClick={() => {
+                interactedRef.current = true;
+                setDirectionOverride((current) => {
+                  const now = current ?? detected ?? 'to-arabic';
+                  return now === 'to-arabic' ? 'to-arabizi' : 'to-arabic';
+                });
+              }}
+              aria-label={labels?.swap ?? 'Flip conversion direction'}
+            >
+              <ArrowLeftRight className='rtl:-scale-x-100' />
+              {effective === 'to-arabic' ? 'Arabizi → عربي' : 'عربي → Arabizi'}
+            </Button>
+          )}
         </div>
       </div>
 
       <div className='grid gap-2 sm:grid-cols-2'>
         <textarea
+          id={inputId}
           data-slot='arabizi-flip-input'
           value={text}
           onChange={(event) => {
+            interactedRef.current = true;
             setText(event.target.value);
-            // Fresh text resets the manual flip: auto-detection leads again.
-            if (!direction) setDirectionOverride(null);
+            // The manual flip is a decision about THIS draft, not the next
+            // one: it persists while the user keeps typing, and only a full
+            // clear hands direction back to auto-detection.
+            if (event.target.value === '' && !direction) setDirectionOverride(null);
           }}
           rows={rows}
           dir='auto'
@@ -178,9 +238,8 @@ export function ArabiziFlip({
         <div
           data-slot='arabizi-flip-output'
           dir={outputIsArabic ? 'rtl' : 'ltr'}
-          aria-live='polite'
           className={cn(
-            'min-h-24 w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap transition-colors',
+            'min-h-24 w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap transition-[color,background-color,border-color,opacity]',
             outputIsArabic && 'text-base leading-8',
             // Frozen output gone stale (input edited after the manual commit)
             // must not read as a current answer.
@@ -196,6 +255,13 @@ export function ArabiziFlip({
           )}
         </div>
       </div>
+      <span
+        ref={announcerRef}
+        role='status'
+        aria-live='polite'
+        data-slot='arabizi-flip-announcer'
+        className='sr-only'
+      />
     </div>
   );
 }

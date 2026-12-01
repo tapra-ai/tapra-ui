@@ -32,8 +32,8 @@ import { clampValue } from '@/lib/voice-core';
  *   by specificity wherever both match, so modern browsers never inherit
  *   a wrong direction from the page chrome.
  *
- * - The band is a cosine lobe, not a triangle. Nine color-mix stops
- *   approximate a raised-cosine intensity curve, so the light swells and
+ * - The band is a cosine lobe, not a triangle. A seven-stop color-mix
+ *   ramp approximates a raised-cosine intensity curve, so the light swells and
  *   fades instead of scanning like a barcode. The lobe is centered at
  *   25% of the background tile — dead center of the first half — so the
  *   rest state (positions 100% and -100%) carries no lobe inside the
@@ -231,6 +231,31 @@ const SHIMMER_CSS = `
       -webkit-text-fill-color: var(--shimmer-base-color, var(--muted-foreground));
     }
   }
+  /* Print drops background images (print-color-adjust: economy is the
+   * default), which leaves the transparent fill painting nothing at all —
+   * the text would vanish from every printed conversation. Fall back to
+   * solid base-color text, same as reduced motion. */
+  @media print {
+    [data-slot='shimmering-text'] {
+      animation: none;
+      background-image: none;
+      color: var(--shimmer-base-color, var(--muted-foreground));
+      -webkit-text-fill-color: var(--shimmer-base-color, var(--muted-foreground));
+    }
+  }
+  /* Forced colors: the system palette owns the page, custom colors are
+   * noise, and -webkit-text-fill-color: transparent is not consistently
+   * overridden across engines — a transparent fill over a stripped
+   * background renders invisible text. CanvasText is the only correct
+   * ink. */
+  @media (forced-colors: active) {
+    [data-slot='shimmering-text'] {
+      animation: none;
+      background-image: none;
+      color: CanvasText;
+      -webkit-text-fill-color: CanvasText;
+    }
+  }
 }
 `;
 
@@ -252,11 +277,15 @@ export function ShimmeringText({
 
   /**
    * The first moment the lobe edge touches the text, as a fraction of one
-   * pass. The full travel is 200 position units; the lobe's leading edge
-   * reaches the text only after (50 - 20·spread) of them, so the rest of
-   * the range is dead air — wider bands waste less. Skipping exactly the
-   * dead air with a negative delay makes the shine visible on the first
-   * painted frame without truncating the pass.
+   * pass. The full travel is 200 position units and the lobe edge reaches
+   * the text after (25 - 10·spread) of them, so the geometric dead air is
+   * (25 - 10·spread)/200 of the pass — wider bands waste less. The skip
+   * below is TWICE that: the band starts not at the door but a few
+   * percent inside the text, so the very first painted frame already
+   * carries visible light — instant feedback for a thinking state — at
+   * the price of an imperceptibly earlier entrance. (Skipping exactly
+   * the dead air would park the lobe edge at zero intensity on frame
+   * zero, which reads as static text for a beat.)
    */
   const deadAir = Math.max(0, (50 - 20 * band) / 200);
   const initialDelay = extraDelay - deadAir * seconds;

@@ -1,27 +1,38 @@
+export type BidiDirection = 'rtl' | 'ltr';
+
 /**
  * voice-core — the pure logic every Tapra UI voice component shares.
  *
  * Nothing in this file touches the DOM, React or the network: it is the
- * unit-testable core. Three areas:
+ * unit-testable core. The sections, in file order:
  *
- * 1. Unicode-bidi resolution for code-switched text. Voice transcripts mix
- *    scripts inside one line ("je veux نروح tomorrow"); naive rendering lets
- *    punctuation and short inserts jump to the wrong edge. The helpers here
- *    approximate UAX#9 rules N1/N2/W5/W6 with a first-strong heuristic —
- *    the same logic battle-tested in Tapra's own subtitles renderer.
- * 2. Time and transcript math: formatting, word grouping, playback lookup.
- * 3. Scrub physics: pointer → ratio/time conversions. Media time is a
- *    physical quantity and always runs left-to-right; these functions take
- *    physical coordinates only, and scrub surfaces force dir="ltr".
- * 4. Small numeric helpers for the audio-visual components: seeded randomness
- *    (deterministic visuals), smoothing, band extraction.
+ * - Unicode-bidi resolution for code-switched text. Voice transcripts mix
+ *   scripts inside one line ("je veux نروح tomorrow"); naive rendering lets
+ *   punctuation and short inserts jump to the wrong edge. The helpers here
+ *   approximate UAX#9 rules N1/N2/W5/W6 with a first-strong heuristic —
+ *   the same logic battle-tested in Tapra's own subtitles renderer.
+ * - Transcript math: speaker-turn grouping, sentence-aware line splitting.
+ * - Time formatting: physical, Latin-digit, dir="ltr" quantities.
+ * - Scrub physics: pointer → ratio/time conversions. Media time is a
+ *   physical quantity and always runs left-to-right; these functions take
+ *   physical coordinates only, and scrub surfaces force dir="ltr".
+ * - Numeric helpers for the audio-visual components: seeded randomness
+ *   (deterministic visuals), smoothing, band extraction, peak decay.
+ * - Streaming sentence segmentation for screenreader announcement.
+ * - Peak downsampling for recorded waveforms.
+ * - Heuristic Arabizi ↔ Arabic conversion (honest scope: editing UX,
+ *   never a substitute for a model).
+ *
+ * Note the placement: this header sits AFTER the first statement because
+ * the shadcn install CLI strips everything before a file's first statement
+ * — a module-leading comment would silently vanish from the copy consumers
+ * receive. The type export above is load-bearing punctuation for the
+ * documentation, not decoration.
  */
 
 /* ------------------------------------------------------------------------ */
 /* Bidi                                                                      */
 /* ------------------------------------------------------------------------ */
-
-export type BidiDirection = 'rtl' | 'ltr';
 
 /**
  * Strong-direction detection, letter-gated by design. UAX#9 classifies
@@ -166,10 +177,13 @@ export function buildSpeakerTurns(words: TranscriptWord[]): TranscriptTurn[] {
 }
 
 /**
- * Split a long turn into visual lines at natural boundaries. Lines target
- * `maxWordsPerLine` but break early at sentence ends, so a line never starts
- * mid-clause when it can start at a sentence. Purely vertical windowing —
- * lines carry their own direction; no horizontal assumptions.
+ * Split a long turn into visual lines at natural boundaries. Lines fill past
+ * `maxWordsPerLine` waiting for a sentence end (a line never starts
+ * mid-clause when it can start at a sentence), with a hard cap at
+ * 1.5× the target so a very long sentence cannot grow a line forever.
+ * Purely vertical windowing — lines carry their own direction; no horizontal
+ * assumptions. `maxWordsPerLine` below 1 degenerates to one word per line —
+ * pointless but never lossy.
  */
 export function splitTranscriptLines(
   words: TranscriptWord[],
@@ -217,13 +231,49 @@ export function formatClock(seconds: number): string {
   return `${minutes}:${rest.toString().padStart(2, '0')}`;
 }
 
-/** formatClock with one decimal for precision displays (0:00.0 under an hour). */
+/**
+ * formatClock with one decimal for precision displays (0:00.0 under an hour).
+ * The tenth-of-a-second digit is ROUNDED, not truncated — and the rounding
+ * happens before the minutes/seconds split: 59.96 renders "1:00.0", never
+ * the impossible "0:60.0" a naive modulo-then-toFixed emits.
+ */
 export function formatClockPrecise(seconds: number): string {
   const value = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
-  if (value >= 3600) return formatClock(value);
-  const minutes = Math.floor(value / 60);
-  const rest = value % 60;
-  return `${minutes}:${rest.toFixed(1).padStart(4, '0')}`;
+  // Round once, up front — in INTEGER tenths, immune to binary-float noise
+  // at minute boundaries — because carrying fractional seconds into floor()
+  // splits leaks a rounded-up tenth into the seconds field (the 0:60.0
+  // defect) and can flip a rest of 59.95 up to exactly 60.0.
+  const totalTenths = Math.round(value * 10);
+  if (totalTenths >= 36000) return formatClock(totalTenths / 10);
+  const minutes = Math.floor(totalTenths / 600);
+  const restTenths = totalTenths - minutes * 600;
+  const wholeSeconds = Math.floor(restTenths / 10);
+  const tenth = restTenths % 10;
+  return `${minutes}:${wholeSeconds.toString().padStart(2, '0')}.${tenth}`;
+}
+
+/**
+ * The screen-reader position announcement every media slider in the library
+ * speaks: "0:42 of 2:15" — position first (what changed), total second (the
+ * context a bare clock string never carries). Position clamps into the
+ * duration's range: a slider must never announce itself out of its own
+ * bounds. When no meaningful duration exists (unknown, NaN, zero — live
+ * streams, pre-metadata media) the total would be a lie, so the position
+ * announces alone.
+ *
+ * This is a DEFAULT, not a hard-coded string: surfaces that are not media
+ * positions (a volume slider speaking percent) override it through their
+ * formatValueText props. Localization hooks the same prop — the announcement
+ * is user-facing language, and English is the fallback copy, never the law.
+ */
+export function formatTimePosition(positionSeconds: number, durationSeconds: number): string {
+  const span = Number.isFinite(durationSeconds) ? Math.max(0, durationSeconds) : 0;
+  const raw = Number.isFinite(positionSeconds) ? positionSeconds : 0;
+  // The upper clamp exists only when the range does: without a meaningful
+  // duration there is no range to lie outside of, only the position itself.
+  const position = formatClock(span > 0 ? clampValue(raw, 0, span) : Math.max(0, raw));
+  if (span <= 0) return position;
+  return `${position} of ${formatClock(span)}`;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -252,14 +302,19 @@ export function ratioFromPointer(clientX: number, trackLeft: number, trackWidth:
   return clamp01((clientX - trackLeft) / trackWidth);
 }
 
-/** Pointer x → time in seconds for a 1:1 scrub. */
+/**
+ * Pointer x → time in seconds for a 1:1 scrub. A missing or invalid duration
+ * (NaN, ±Infinity, negative — everything media metadata can produce before
+ * loadedmetadata fires) cannot poison the result: the span falls back to a
+ * 0.01s floor, so the scrubber reports a tiny finite time instead of NaN.
+ */
 export function timeFromPointer(
   clientX: number,
   trackLeft: number,
   trackWidth: number,
   durationSeconds: number
 ): number {
-  const span = Math.max(durationSeconds, 0.01);
+  const span = Number.isFinite(durationSeconds) ? Math.max(durationSeconds, 0.01) : 0.01;
   return ratioFromPointer(clientX, trackLeft, trackWidth) * span;
 }
 
@@ -310,19 +365,21 @@ export function rmsLevel(samples: ArrayLike<number>): number {
  * band b covers [edges[b], edges[b+1]) so every bin lands in exactly one
  * band. Skipping bin 0 or leaving inter-band gaps (the naive pow-per-edge
  * version) silently drops energy; visualizers then under-read bass.
- * Degenerate bands (more bands than bins) yield 0, never NaN.
+ * Degenerate bands (more bands than bins) yield 0, never NaN. `bands` is
+ * floored to an integer — a fractional count means nothing here.
  */
 export function frequencyBands(data: ArrayLike<number>, bands: number): number[] {
   const length = data.length;
-  if (length === 0 || bands <= 0) return [];
+  const count = Math.floor(bands);
+  if (length === 0 || count <= 0) return [];
   const result: number[] = [];
   const edges: number[] = [0];
-  for (let edge = 1; edge <= bands; edge += 1) {
-    const ideal = Math.floor(Math.pow(length, edge / bands));
+  for (let edge = 1; edge <= count; edge += 1) {
+    const ideal = Math.floor(Math.pow(length, edge / count));
     // Force strictly-increasing edges: contiguity + coverage for any input size.
     edges.push(Math.max((edges[edge - 1] ?? 0) + 1, ideal));
   }
-  for (let band = 0; band < bands; band += 1) {
+  for (let band = 0; band < count; band += 1) {
     const from = edges[band] ?? 0;
     const to = Math.min(edges[band + 1] ?? length, length);
     let sum = 0;
@@ -336,9 +393,25 @@ export function frequencyBands(data: ArrayLike<number>, bands: number): number[]
   return result;
 }
 
-/** Peak-tracing decay: values rise instantly, fall at `decay` per tick. */
-export function peakDecay(current: number, target: number, decay: number): number {
-  return target >= current ? target : Math.max(target, current - decay);
+/**
+ * Peak-tracing decay: values rise instantly, fall at `decay` per tick.
+ *
+ * Contract on the tick: `decay` is per-tick, NOT per-second — the function
+ * knows nothing about wall time. Frame-rate independence is therefore the
+ * caller's responsibility, and the honest way to get it is the optional
+ * `dtMs` argument (milliseconds since the previous frame, e.g. from the
+ * rAF timestamp): decay scales as `decay * dtMs / (1000/60)`, so the
+ * reference decay tuned for 60fps reads identically at 30Hz and 144Hz.
+ * Pass it directly instead of pre-scaling `decay` yourself — both forms
+ * converge, but the explicit parameter documents intent at the call site.
+ * Absent or non-finite `dtMs` means one nominal 60fps tick, the historical
+ * behavior.
+ */
+export function peakDecay(current: number, target: number, decay: number, dtMs?: number): number {
+  if (target >= current) return target;
+  const tickFraction =
+    dtMs !== undefined && Number.isFinite(dtMs) && dtMs > 0 ? dtMs / (1000 / 60) : 1;
+  return Math.max(target, current - decay * tickFraction);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -370,15 +443,33 @@ export interface SentenceExtraction {
  * never split mid-token. The remainder (the sentence still being written)
  * stays unconsumed; callers track `consumed` and re-run as text grows.
  *
+ * `streaming` selects the end-of-input rule:
+ *
+ * - COMPLETE text (default, streaming false/absent): end-of-input closes the
+ *   final sentence — "First. Second." yields both.
+ * - A LIVE stream (streaming true): end-of-input NEVER closes anything. The
+ *   input's tail is by definition mid-write: a stream paused after "…at 3."
+ *   is seconds away from its ".5 minutes" continuation, and closing there
+ *   announces "…at 3." followed by the mangled remainder — the exact garbage
+ *   the whitespace rule exists to prevent. Sentences leave the buffer only
+ *   behind real whitespace, and the remainder is delivered by whatever the
+ *   stream does next (or by an explicit end-of-stream flush the consumer
+ *   performs in its own copy of the text). Use this for any input that is
+ *   still growing.
+ *
  * Choppy by design: abbreviations ("M. Ben Ali") split early rather than
  * late. For screenreader announcement — the primary consumer — an early
  * chunk is a pause, a late merge is a runaway monotone; the pause is the
  * honest failure. A sentence with no whitespace at all beyond SENTENCE_CAP
  * characters is flushed whole rather than grown forever: an unbounded
  * sentence (a pathological URL run, a token cascade) must not stall the
- * announcement queue indefinitely.
+ * announcement queue indefinitely. The cap applies in both modes — bounded
+ * latency is a hard guarantee, not a courtesy.
  */
-export function extractCompleteSentences(text: string): SentenceExtraction {
+export function extractCompleteSentences(
+  text: string,
+  { streaming = false }: { streaming?: boolean } = {}
+): SentenceExtraction {
   const sentences: string[] = [];
   let cursor = 0;
   const length = text.length;
@@ -398,7 +489,9 @@ export function extractCompleteSentences(text: string): SentenceExtraction {
         boundary += 1;
       }
       const next = text[boundary];
-      if (next === undefined || /\s/.test(next)) {
+      // End-of-input counts as a boundary in complete text only. Streaming
+      // input never ends at a sentence: its tail is mid-write.
+      if ((next === undefined && !streaming) || (next !== undefined && /\s/.test(next))) {
         // Consume the boundary's trailing whitespace too: `consumed` is a
         // clean restart offset, and the next sentence never begins mid-gap.
         while (boundary < length && /\s/.test(text[boundary] as string)) boundary += 1;
@@ -406,7 +499,8 @@ export function extractCompleteSentences(text: string): SentenceExtraction {
         break;
       }
       // No whitespace after the punctuation: this is a mid-token dot
-      // ("3.5", "api.md"). Keep scanning — do not treat it as a boundary.
+      // ("3.5", "api.md") or a streaming pause. Keep scanning — do not
+      // treat it as a boundary.
     }
     if (end === -1) {
       // No complete boundary. Honest cap: flush a whitespace-less runaway
@@ -434,12 +528,18 @@ export function extractCompleteSentences(text: string): SentenceExtraction {
  * needs at most a few hundred bars, and the loud moments — the reason the
  * waveform exists — must survive the compression. Max-abs per bucket: the
  * same honesty rule the canvas waveform applies at paint time.
+ *
+ * Passthrough contract: input at or under `maxLength` — or any non-positive
+ * `maxLength` — returns an uncompressed COPY (never the input array itself,
+ * never an empty array): "0 bars" is a rendering decision for the caller,
+ * not data loss the resampler is allowed to invent.
  */
 export function downsamplePeaks(peaks: readonly number[], maxLength: number): number[] {
-  if (peaks.length <= maxLength || maxLength <= 0) return [...peaks];
+  const target = Math.floor(maxLength);
+  if (peaks.length <= target || target <= 0) return [...peaks];
   const output: number[] = [];
-  const bucket = peaks.length / maxLength;
-  for (let index = 0; index < maxLength; index += 1) {
+  const bucket = peaks.length / target;
+  for (let index = 0; index < target; index += 1) {
     const from = Math.floor(index * bucket);
     const to = Math.min(peaks.length, Math.max(from + 1, Math.floor((index + 1) * bucket)));
     let max = 0;
@@ -467,7 +567,32 @@ export function downsamplePeaks(peaks: readonly number[], maxLength: number): nu
  * this implementation exists so the component works with zero backend.
  *
  * Digit letters follow the Tunisian conventions: 2=ء 3=ع 5=خ 7=ح 8=غ 9=ق,
- * with digraphs ch=ش gh=غ kh=خ dh=ذ th=ث.
+ * with digraphs ch=ش gh=غ kh=خ dh=ذ th=ث and ou/ow=و.
+ *
+ * KNOWN LIMITATIONS — read these before trusting the output:
+ *
+ * 1. Doubled consonants never collapse. Real Arabizi gemination is
+ *    inconsistent: writers double for shadda ("yalli" = يليّ) but just as
+ *    often don't, and Latin loanwords carry doubled letters that are NOT
+ *    geminates. "tickets" therefore converts to تيككيتس, not the correct
+ *    تيكيتس. Collapsing mechanically would destroy true shadda the other
+ *    way — a model with vocabulary knowledge is the only correct arbiter.
+ * 2. Digit corruption in numbers. The phoneme digits 2/3/5/7/8/9 fire inside
+ *    numeric runs too: "2024" converts to ء0ء4, and "7" meaning seven is
+ *    indistinguishable from its letter sense (ح). There is no context-free
+ *    rule — the same digit is a number in "7 keys" and a letter in "7bib".
+ *    Phone numbers, prices and dates in input need human or model review.
+ * 3. Vowel mapping is positional noise. e/i/o/u map to ي/و by letter shape,
+ *    not phonology: correct in much of Derja, wrong wherever a genuine short
+ *    vowel or a different long vowel was meant. ة vs ا, final ي vs ا, and
+ *    tanwin are grammatical knowledge the table cannot carry.
+ * 4. The 'ow' digraph is a judgment call: right for core vocabulary
+ *    ("chnowa" → شنوا), wrong in the rare Latin loanword where ow is two
+ *    sounds ("window" → ويندو, missing the second و).
+ *
+ * None of these make the heuristic useless — interactive conversion is
+ * supervised by definition, and the user edits what looks wrong — but an
+ * unsupervised pipeline over this output WILL ship the artifacts above.
  */
 
 /** Multi-character patterns first: longest-match tokenization. */
@@ -478,6 +603,11 @@ const ARABIZI_TOKENS: Array<[pattern: string, arabic: string]> = [
   ['dh', 'ذ'],
   ['th', 'ث'],
   ['ou', 'و'],
+  // 'ow' is the other spelling of و in Derja Latin ("chnowa", "3lechow"):
+  // without it the trailing w tokenizes as a SECOND و and core vocabulary
+  // comes out doubled ("شنووا"). Loanwords where ow is genuinely two sounds
+  // ("window") pay one و — the documented cost of a letter-table heuristic.
+  ['ow', 'و'],
   ['aa', 'ا'],
   ['ii', 'ي'],
   ['9', 'ق'],

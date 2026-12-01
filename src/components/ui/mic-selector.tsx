@@ -205,9 +205,13 @@ export function useAudioInputDevices(): {
     refresh();
 
     // Plugging in a headset mid-session must re-list. devicechange is the
-    // only signal — there is no per-device event.
+    // only signal — there is no per-device event. The object is captured:
+    // cleanup must detach from the SAME instance the listener was added to,
+    // and that instance can outlive `navigator.mediaDevices` itself in a
+    // context transition.
+    const mediaDevices = navigator.mediaDevices;
     const onDeviceChange = () => refresh();
-    navigator.mediaDevices.addEventListener?.('devicechange', onDeviceChange);
+    mediaDevices.addEventListener?.('devicechange', onDeviceChange);
 
     // Watch permission where the API exists. Absent (Firefox), permission
     // stays 'unknown' and the open-time unlock still does its job — the
@@ -236,7 +240,15 @@ export function useAudioInputDevices(): {
 
     return () => {
       cancelled = true;
-      navigator.mediaDevices.removeEventListener?.('devicechange', onDeviceChange);
+      // `navigator.mediaDevices` itself may be GONE by cleanup time: the
+      // object only exists in secure contexts, and a permissions-policy or
+      // context transition can remove it mid-lifecycle. Unconditional access
+      // here throws inside React's effect teardown — and an error in a
+      // cleanup function propagates as an unmount crash that takes the whole
+      // picker tree down with it. The mediaDevices the listener was attached
+      // to is also the honest capture target, not whatever the current
+      // lookup would return.
+      mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       permissionStatus?.removeEventListener('change', onPermissionChange);
     };
   }, [refresh]);
@@ -468,9 +480,14 @@ function MicLevelMeter({
     >
       {/* The fill anchors to the inline-start edge — a meter filling toward
           the reading direction is correct bidi behavior: loudness has no
-          physical direction (unlike media time), so logical it is. Clipping
-          recolors fill and tick through the data attribute: state is data,
-          CSS does the reacting. */}
+          physical direction (unlike media time), so logical it is. The ink
+          is --voice-ring, the canonical user-input signal color across the
+          registry (speech-input's level bars, voice-button's reactive ring):
+          --voice-user is a BUBBLE LANE surface token and reads as meter
+          background on themes where both lanes are muted — a meter whose
+          fill matches its track is no meter at all. Clipping recolors fill
+          and tick through the data attribute: state is data, CSS does the
+          reacting. */}
       <div
         data-slot='mic-selector-meter-clip'
         className='absolute inset-0 overflow-hidden rounded-full'
@@ -478,7 +495,7 @@ function MicLevelMeter({
         <div
           data-slot='mic-selector-meter-fill'
           ref={fillRef}
-          className='group-data-[clipping]/meter:bg-destructive h-full rounded-full bg-[var(--voice-user,var(--primary))] transition-colors duration-150'
+          className='group-data-[clipping]/meter:bg-destructive h-full rounded-full bg-[var(--voice-ring,var(--primary))] transition-colors duration-150'
           style={{ width: '0%' }}
         />
       </div>
@@ -508,6 +525,9 @@ export interface MicSelectorLabels {
   /** Fallback name for a device with an empty (pre-permission) label.
       Receives the 1-based enumeration index. Default `Microphone ${index}`. */
   unnamedDevice?: (index: number) => string;
+  /** Disambiguation suffix appended when two distinct inputs share one
+      cleaned label. Receives the 1-based occurrence index. Default ` (${index})`. */
+  duplicateSuffix?: (index: number) => string;
   /** Trigger text when no input devices exist. Default "No microphone". */
   noMicrophone?: string;
   /** Trigger text in unsupported/insecure contexts. Default "Microphone unavailable". */
@@ -524,8 +544,14 @@ export interface MicSelectorLabels {
   meter?: string;
   /** Denied-state heading. Default "Microphone access blocked". */
   permissionDenied?: string;
-  /** Denied-state recovery instructions. Default "Re-enable microphone access in your browser's site settings, then try again." */
+  /** Denied-state recovery instructions when the denial is sticky (permissions
+      API says 'denied' — the browser will never re-prompt). Default "Re-enable
+      microphone access in your browser's site settings, then try again." */
   permissionDeniedHint?: string;
+  /** Denied-state recovery instructions when the denial is a transient prompt
+      dismissal (Firefox-style — 'Try again' re-prompts for real). Default
+      "The prompt was dismissed — use Try again to allow microphone access." */
+  permissionRetryHint?: string;
   /** Retry button in the denied state. Default "Try again". */
   tryAgain?: string;
   /** Footer note while labels are still locked. Default "Device names appear once microphone access is allowed." */
@@ -594,6 +620,18 @@ export function MicSelector({
   const [open, setOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [unlockDenied, setUnlockDenied] = useState(false);
+  // Two latches for the unlock dance:
+  // - unlockAttempted: the dance runs ONCE per permission lifecycle. Without
+  //   this latch, hardware whose labels stay empty even when granted (some
+  //   virtual drivers report empty strings forever) keeps labelsLocked true
+  //   forever, and every re-open of the picker re-fires getUserMedia — the
+  //   mic indicator flashing on every open for zero benefit.
+  // - captureSucceeded: any successful capture (the dance's throwaway stream
+  //   OR the meter stream) is positive proof that access is not denied. It
+  //   clears a stale denial — the leak that stranded the picker in the
+  //   recovery panel after permission came back.
+  const [unlockAttempted, setUnlockAttempted] = useState(false);
+  const [captureSucceeded, setCaptureSucceeded] = useState(false);
   const [internal, setInternal] = useState(() => canonicalDeviceId(defaultValue));
 
   useEffect(() => setMounted(true), []);
@@ -621,10 +659,26 @@ export function MicSelector({
   }, [devices, selected, commit]);
 
   const defaultDevice = devices.find((device) => device.deviceId === 'default');
-  const hardware = useMemo(
-    () => dedupeByHardware(devices.filter((device) => device.deviceId !== 'default')),
-    [devices]
-  );
+  // Duplicate labels disambiguated: two identical headsets enumerate with
+  // the same cleaned label (and the dedupe above keeps both — different
+  // groupIds). Identical rows are indistinguishable in a list and in the
+  // closed trigger, so duplicates carry an occurrence suffix: the label is
+  // DATA flowing through every consumer, not a render-time tweak that the
+  // trigger would miss.
+  const hardware = useMemo(() => {
+    const list = dedupeByHardware(devices.filter((device) => device.deviceId !== 'default'));
+    const counts = new Map<string, number>();
+    for (const device of list) counts.set(device.label, (counts.get(device.label) ?? 0) + 1);
+    if (![...counts.values()].some((count) => count > 1)) return list;
+    const seen = new Map<string, number>();
+    return list.map((device) => {
+      if (!device.label || (counts.get(device.label) ?? 0) < 2) return device;
+      const occurrence = (seen.get(device.label) ?? 0) + 1;
+      seen.set(device.label, occurrence);
+      const suffix = labels?.duplicateSuffix?.(occurrence) ?? ` (${occurrence})`;
+      return { ...device, label: `${device.label}${suffix}` };
+    });
+  }, [devices, labels]);
 
   // Locked-label detection beyond the hardware list: Firefox pre-permission
   // exposes ONLY a 'default' entry (empty hardware), and a single-mic machine
@@ -640,14 +694,18 @@ export function MicSelector({
   // own right: it is the ONLY denial signal where the permissions API is
   // absent (Firefox) or the flag lags. Concurrent with the meter's own
   // stream, both getUserMedia calls merge into the browser's single prompt.
-  // The labelsLocked gate matters most where the permissions API is absent
-  // entirely (Firefox): once labels exist, re-opening must not prompt again.
+  // The labelsLocked + unlockAttempted gates matter most where the
+  // permissions API is absent entirely (Firefox): once labels exist, or once
+  // the dance ran, re-opening must not prompt again.
   const attemptUnlock = useStableCallback(() => {
     if (!mediaDevicesSupported()) return;
+    setUnlockAttempted(true);
     navigator.mediaDevices
       .getUserMedia({ audio: true })
       .then((stream) => {
         stream.getTracks().forEach((track) => track.stop());
+        setCaptureSucceeded(true);
+        setUnlockDenied(false);
       })
       .catch((cause: unknown) => {
         if ((cause as DOMException | null)?.name === 'NotAllowedError') setUnlockDenied(true);
@@ -659,7 +717,7 @@ export function MicSelector({
     if (!open || !mounted || !supported) return;
     if (!devices.length) return;
     if (permission === 'granted' || permission === 'denied' || unlockDenied) return;
-    if (!labelsLocked) return;
+    if (!labelsLocked || unlockAttempted) return;
     attemptUnlock();
   }, [
     open,
@@ -669,17 +727,27 @@ export function MicSelector({
     permission,
     unlockDenied,
     labelsLocked,
+    unlockAttempted,
     attemptUnlock
   ]);
 
-  // A fresh grant clears the remembered denial — and the retry button
-  // re-arms the dance explicitly.
+  // A fresh grant clears the remembered denial. Revocation flips the
+  // lifecycle: the dance latch resets so the next open re-runs it exactly
+  // once. The retry button re-arms both latches explicitly.
   useEffect(() => {
-    if (permission === 'granted') setUnlockDenied(false);
+    if (permission === 'granted') {
+      setUnlockDenied(false);
+      setCaptureSucceeded(true);
+    }
+    if (permission === 'prompt' || permission === 'denied') {
+      setUnlockAttempted(false);
+    }
+    if (permission === 'denied') setCaptureSucceeded(false);
   }, [permission]);
 
   const retryUnlock = useCallback(() => {
     setUnlockDenied(false);
+    setUnlockAttempted(false);
     attemptUnlock();
   }, [attemptUnlock]);
 
@@ -723,14 +791,34 @@ export function MicSelector({
   // or the RMS reads as noise-level jitter between phonemes.
   const { binding } = useStreamAnalyser(stream, { fftSize: 2048 });
 
+  // Positive proof beats negative inference: a captured stream means access
+  // is NOT denied, whatever an earlier rejection or a lagging permissions
+  // flag said. Without this, a denial in one permission lifecycle leaks
+  // into the next — the picker strands in the recovery panel forever.
+  useEffect(() => {
+    if (meterPermission === 'granted') {
+      setCaptureSucceeded(true);
+      setUnlockDenied(false);
+    }
+  }, [meterPermission]);
+
   // Denial is a three-way merge: the permissions API where it exists, the
   // unlock dance's rejection, and the meter stream's rejection — each catches
   // cases the others miss. Generic meter errors (a device vanishing
-  // mid-open) are NOT denials: only NotAllowedError is.
+  // mid-open) are NOT denials: only NotAllowedError is. And every negative
+  // signal yields to positive proof of capture.
   const accessDenied =
-    permission === 'denied' ||
-    unlockDenied ||
-    (meterPermission === 'denied' && meterError?.name === 'NotAllowedError');
+    !captureSucceeded &&
+    (permission === 'denied' ||
+      unlockDenied ||
+      (meterPermission === 'denied' && meterError?.name === 'NotAllowedError'));
+
+  // Two denial shapes need two different hints: a Firefox prompt dismissal
+  // (or any denial where the permissions API cannot tell) is transient —
+  // 'Try again' re-prompts for real. A sticky 'denied' in the permissions
+  // API (Chrome) will NEVER re-prompt; the only honest recovery is site
+  // settings, and the button still re-tries in case the user just fixed it.
+  const stickyDenied = permission === 'denied';
 
   const labelFor = useCallback(
     (device: AudioInputDevice | undefined, position: number): string => {
@@ -743,12 +831,13 @@ export function MicSelector({
 
   const showGroupLabels = Boolean(defaultDevice) && hardware.length > 0;
 
-  // An empty machine is not a dead control: the popup stays openable so it
-  // can explain itself ("no microphone detected — connect one") — a disabled
+  // No dead ends anywhere: the popup stays openable in every degraded state
+  // so it can explain itself — "no microphone detected — connect one" on an
+  // empty machine, "needs a secure context" when unsupported. A disabled
   // trigger with that same copy answers nothing. Pre-mount the control looks
-  // enabled: the pessimistic initial state must not dim the SSR paint, since
-  // hydration corrects within a frame or two.
-  const effectiveDisabled = disabled || (mounted && !supported);
+  // enabled either way: the pessimistic initial state must not dim the SSR
+  // paint, since hydration corrects within a frame or two.
+  const effectiveDisabled = disabled;
 
   // Trigger copy is a state machine of its own: pre-hydration it must not
   // guess (the server cannot enumerate microphones), pre-first-enumeration
@@ -776,6 +865,15 @@ export function MicSelector({
       value={device.deviceId}
       data-slot='mic-selector-item'
       label={labelFor(device, position)}
+      // [&>*]:min-w-0 is load-bearing and deliberately not a fix in the
+      // select primitive: `select` is a BARE registry dependency — at install
+      // time it resolves to the CONSUMER'S own shadcn select, whose ItemText
+      // flex wrapper may or may not carry min-w-0 (stock shadcn does not).
+      // Without a zero minimum on that middle link, one long device label
+      // blows the row out to its max-content width and truncation never
+      // engages, whatever the popup cap says. Zeroing every direct child is
+      // safe: the absolutely-positioned check indicator is out of flow.
+      className='pointer-coarse:py-2.5 [&>*]:min-w-0'
     >
       <span
         dir='auto'
@@ -805,7 +903,7 @@ export function MicSelector({
           data-slot='mic-selector-trigger'
           aria-label={labels?.trigger ?? 'Select microphone'}
           title={triggerText}
-          className='w-full max-w-full min-w-48'
+          className='w-full max-w-full min-w-48 pointer-coarse:h-10'
         >
           <span className='flex min-w-0 flex-1 items-center gap-1.5'>
             {accessDenied ? (
@@ -813,19 +911,51 @@ export function MicSelector({
             ) : (
               <Mic aria-hidden='true' className='text-muted-foreground size-3.5 shrink-0' />
             )}
-            <SelectValue className='min-w-0 flex-1 truncate text-start'>
-              {() => triggerText}
+            <SelectValue className='min-w-0 flex-1 truncate text-start [unicode-bidi:isolate]'>
+              {() => (
+                // dir='auto' matches the item rows exactly: a device label is
+                // content in the machine's own language, and the trigger must
+                // resolve its direction and alignment the same way the open
+                // list does — never reorder or re-anchor on selection.
+                <span dir='auto' className='[unicode-bidi:isolate]'>
+                  {triggerText}
+                </span>
+              )}
             </SelectValue>
           </span>
         </SelectTrigger>
-        <SelectContent data-slot='mic-selector-content' className='min-w-64'>
+        {/*
+          Width is a contract, not a suggestion. Base UI's positioner
+          publishes --available-width (the collision-free space beside the
+          trigger); without capping, one pathologically long device name —
+          they exist: think ninety-character Windows driver strings —
+          stretches the popup to its max-content width, overflows small
+          viewports entirely, and truncation never engages because nothing
+          constrains the row. The cap chain: available space first, a
+          comfortable 24rem ceiling second, so ordinary labels size
+          naturally and monster labels truncate with their full text one
+          hover-tooltip away.
+        */}
+        <SelectContent
+          data-slot='mic-selector-content'
+          className='max-w-[min(24rem,var(--available-width,calc(100vw-1rem)))] min-w-64'
+        >
           {mounted && !supported ? (
             <div data-slot='mic-selector-unsupported' className='flex items-start gap-2 px-2 py-2'>
               <MicOff
                 aria-hidden='true'
                 className='text-muted-foreground mt-0.5 size-3.5 shrink-0'
               />
-              <p className='text-muted-foreground m-0 text-xs leading-5'>
+              {/* dir='auto' on every hint: the copy is a user-supplied prop
+                  and the popup inherits the page direction. Without it, an
+                  English sentence inside an RTL page resolves its terminal
+                  punctuation against the PARAGRAPH direction — the period
+                  jumps to the wrong edge, the exact bidi defect this
+                  registry exists to prevent. */}
+              <p
+                dir='auto'
+                className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+              >
                 {labels?.unsupportedHint ??
                   'Microphone access needs a secure (HTTPS) context and browser media support.'}
               </p>
@@ -834,7 +964,10 @@ export function MicSelector({
             // Pre-first-answer the popup mirrors the trigger's patience: an
             // empty flash of the wrong panel is worse than one honest word.
             <div data-slot='mic-selector-enumerating' className='px-2 py-2'>
-              <p className='text-muted-foreground m-0 text-xs leading-5'>
+              <p
+                dir='auto'
+                className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+              >
                 {labels?.loading ?? 'Microphone…'}
               </p>
             </div>
@@ -846,12 +979,18 @@ export function MicSelector({
                   className='text-muted-foreground mt-0.5 size-3.5 shrink-0'
                 />
                 <div className='min-w-0 flex-1'>
-                  <p className='m-0 text-xs font-medium'>
+                  <p dir='auto' className='m-0 text-xs font-medium [unicode-bidi:isolate]'>
                     {labels?.permissionDenied ?? 'Microphone access blocked'}
                   </p>
-                  <p className='text-muted-foreground m-0 mt-0.5 text-xs leading-5'>
-                    {labels?.permissionDeniedHint ??
-                      'Re-enable microphone access in your browser’s site settings, then try again.'}
+                  <p
+                    dir='auto'
+                    className='text-muted-foreground m-0 mt-0.5 text-xs leading-5 [unicode-bidi:isolate]'
+                  >
+                    {stickyDenied
+                      ? (labels?.permissionDeniedHint ??
+                        'Re-enable microphone access in your browser’s site settings, then try again.')
+                      : (labels?.permissionRetryHint ??
+                        'The prompt was dismissed — use Try again to allow microphone access.')}
                   </p>
                 </div>
               </div>
@@ -859,7 +998,7 @@ export function MicSelector({
                 type='button'
                 data-slot='mic-selector-retry'
                 onClick={retryUnlock}
-                className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-7 items-center self-start rounded-md border bg-transparent px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97]'
+                className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-8 items-center self-start rounded-md border bg-transparent px-2.5 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97] pointer-coarse:h-10 pointer-coarse:px-3 pointer-coarse:text-sm'
               >
                 {labels?.tryAgain ?? 'Try again'}
               </button>
@@ -867,7 +1006,10 @@ export function MicSelector({
           ) : devices.length === 0 ? (
             <div data-slot='mic-selector-empty' className='flex items-start gap-2 px-2 py-2'>
               <Mic aria-hidden='true' className='text-muted-foreground mt-0.5 size-3.5 shrink-0' />
-              <p className='text-muted-foreground m-0 text-xs leading-5'>
+              <p
+                dir='auto'
+                className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+              >
                 {labels?.emptyHint ??
                   'No microphone detected — connect one and it appears here automatically.'}
               </p>
@@ -903,12 +1045,15 @@ export function MicSelector({
                   {hardware.map((device, index) => renderItem(device, index + 1))}
                 </SelectGroup>
               )}
-              {labelsLocked && (
+              {labelsLocked && !captureSucceeded && permission !== 'granted' && (
                 <div
                   data-slot='mic-selector-locked'
                   className='border-border mt-1 border-t px-2 pt-1.5 pb-1'
                 >
-                  <p className='text-muted-foreground m-0 text-xs leading-5'>
+                  <p
+                    dir='auto'
+                    className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+                  >
                     {labels?.labelsLockedHint ??
                       'Device names appear once microphone access is allowed.'}
                   </p>

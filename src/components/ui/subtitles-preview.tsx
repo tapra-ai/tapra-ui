@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Fragment,
   memo,
   useEffect,
   useMemo,
@@ -30,12 +31,20 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  * Caption typography follows broadcast practice, not chat practice:
  * - Cues resolve their own direction from script weight — a French caption
  *   line and a Derja caption line in the same video each shape correctly.
- * - Words group into directional isolates, same as the transcript viewer:
- *   code-switched dialogue never reorders.
- * - The text container is centered but each line resolves internally, so
- *   alignment matches reading direction, not player chrome.
+ * - Lines center horizontally (the broadcast convention for captions) while
+ *   each word carries its own directional isolate, so code-switched dialogue
+ *   never reorders and punctuation never jumps edges. Inter-word spaces are
+ *   plain text in the paragraph's own direction: a space owned by an
+ *   opposite-direction isolate migrates to the wrong edge of that isolate,
+ *   which glues words on one side of a language switch and double-spaces the
+ *   other. This is THE classic mixed-script caption bug.
  * - Cues hard-cut in and out — broadcast captions never fade; a crossfade
  *   makes two captions readable as one, which is a wrong answer.
+ * - Overlapping cues stack in chronological order, all of them visible:
+ *   broadcast pipelines overlap cues constantly (speaker changes, crowd
+ *   noise over dialogue) and dropping the earlier cue is data loss.
+ * - Input order is irrelevant: cues are re-sorted by start time internally,
+ *   because caption files in the wild are not guaranteed sorted.
  *
  * Karaoke is a three-state machine per word, recomputed from the clock every
  * frame (so seeking backward un-lights correctly): `data-current` on the word
@@ -45,7 +54,9 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  * Words without timing stay unlit: guessing is lying.
  *
  * Styling is tokens all the way down: --subtitle-color / --subtitle-bg /
- * --subtitle-active-word, each with use-site fallbacks. Font size scales
+ * --subtitle-active-word, each with use-site fallbacks. The backing is inked
+ * on the text itself with box-decoration-break, so each line of a wrapped
+ * caption hugs its own width instead of one rigid rectangle. Font size scales
  * with the container via cqw (container query units), so captions look right
  * at any player size without a resize observer.
  */
@@ -85,7 +96,7 @@ interface CueView {
   wordCount: number;
 }
 
-function cueView(cue: SubtitleCue, cueIndex: number): CueView {
+function cueView(cue: SubtitleCue, key: string): CueView {
   const words: TranscriptWord[] = cue.words?.length
     ? cue.words
     : cue.text
@@ -99,43 +110,80 @@ function cueView(cue: SubtitleCue, cueIndex: number): CueView {
     dir: run.dir,
     words: run.tokens.map((word, index) => ({ word, index: run.startIndex + index }))
   }));
-  return { key: `${cueIndex}-${cue.t0Ms}`, text: cue.text, base, runs, wordCount: words.length };
+  return { key, text: cue.text, base, runs, wordCount: words.length };
 }
 
-/** One cue's text. Memoized: cues never change during playback. */
+/**
+ * One cue's text. Memoized: cues never change during playback.
+ *
+ * Structure is flat on purpose: every word is its own directional isolate
+ * (dir resolved per run), and inter-word spaces are plain text nodes BETWEEN
+ * the isolates in the paragraph's own bidi context. A space that lives inside
+ * an opposite-direction isolate migrates to that isolate's far edge (UAX#9
+ * neutral resolution): words glue on one side of a language switch and
+ * double-space on the other — THE classic mixed-script caption bug. Spaces
+ * owned by the base paragraph stay where they were written.
+ * Per-word spans yes (Arabic joining is a per-character problem only),
+ * per-character never.
+ */
 const CueBody = memo(function CueBody({ view, karaoke }: { view: CueView; karaoke: boolean }) {
+  let flatIndex = -1;
   return (
     <p dir={view.base} className='m-0 inline'>
-      {view.runs.map((run, runIndex) => (
-        <span key={runIndex} dir={run.dir} className='[unicode-bidi:isolate]'>
-          {run.words.map(({ word, index }) => (
-            <span
-              key={index}
-              data-word-index={index}
-              className={cn(
-                '[unicode-bidi:isolate] transition-[color,opacity] duration-100',
-                karaoke && [
-                  // Unspoken words sit at 85% opacity: the eye keeps the whole
-                  // line readable while the frontier is legible at a glance.
-                  'opacity-85',
-                  // Spoken words return to full strength in the base color.
-                  'data-[lit]:opacity-100',
-                  // The word being spoken right now carries the accent: karaoke
-                  // emphasis belongs to the present, not the past.
-                  'data-[current]:text-[var(--subtitle-active-word,var(--primary-foreground))] data-[current]:opacity-100 data-[current]:font-semibold'
-                ]
-              )}
-            >
-              {word.text}{' '}
-            </span>
-          ))}
-        </span>
-      ))}
+      {view.runs.map((run) =>
+        run.words.map(({ word, index }) => {
+          flatIndex += 1;
+          const separator = flatIndex < view.wordCount - 1 ? ' ' : null;
+          return (
+            <Fragment key={index}>
+              <span
+                dir={run.dir}
+                data-word-index={index}
+                className={cn(
+                  '[unicode-bidi:isolate] transition-[color,opacity] duration-100 motion-reduce:transition-none',
+                  // Karaoke states apply ONLY to words with timing. A plain-text
+                  // cue (or an untimed word inside a timed one) never dims: it
+                  // renders as plain committed text, because playback knows
+                  // nothing about it and the UI must claim nothing either.
+                  karaoke &&
+                    word.t0Ms !== undefined && [
+                      // Unspoken words sit at 85% opacity: the eye keeps the whole
+                      // line readable while the frontier is legible at a glance.
+                      'opacity-85',
+                      // Spoken words return to full strength in the base color.
+                      'data-[lit]:opacity-100',
+                      // The word being spoken right now carries the accent: karaoke
+                      // emphasis belongs to the present, not the past. The
+                      // fallback is the caption color itself, never a theme
+                      // foreground token: primary-foreground is dark-on-dark over
+                      // the black backing in dark themes — emphasis must never
+                      // cost legibility, so weight carries it by default.
+                      'data-[current]:text-[var(--subtitle-active-word,var(--subtitle-color,#ffffff))] data-[current]:opacity-100 data-[current]:font-semibold'
+                    ]
+                )}
+              >
+                {word.text}
+              </span>
+              {separator}
+            </Fragment>
+          );
+        })
+      )}
     </p>
   );
 });
 
-export function SubtitlesPreview({
+/**
+ * Sort a copy of the cues by start time. Caption files in the wild are not
+ * guaranteed sorted (editors append, retime, re-export), and binary search
+ * over unsorted input silently drops cues. Sorting is stable, so equal
+ * starts keep author order.
+ */
+function sortedCues(cues: SubtitleCue[]): SubtitleCue[] {
+  return cues.toSorted((a, b) => a.t0Ms - b.t0Ms);
+}
+
+export const SubtitlesPreview = memo(function SubtitlesPreview({
   cues,
   positionRef,
   currentTimeMs,
@@ -149,9 +197,17 @@ export function SubtitlesPreview({
 }: SubtitlesPreviewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  const views = useMemo(() => cues.map((cue, index) => cueView(cue, index)), [cues]);
-  const cuesRef = useRef(cues);
-  cuesRef.current = cues;
+  const timeline = useMemo(() => sortedCues(cues), [cues]);
+  const views = useMemo(
+    () => timeline.map((cue, index) => cueView(cue, `${index}-${cue.t0Ms}`)),
+    [timeline]
+  );
+  /* The longest cue bounds the backward scan for overlapping actives: a cue
+     that started earlier than (ms - maxDuration) cannot still be running. */
+  const maxDurationMs = useMemo(
+    () => timeline.reduce((max, cue) => Math.max(max, cue.t1Ms - cue.t0Ms), 0),
+    [timeline]
+  );
 
   const positionFor = useStableCallback((): number | null => {
     if (positionRef) return positionRef.current;
@@ -160,7 +216,6 @@ export function SubtitlesPreview({
   });
 
   const timed = Boolean(positionRef) || currentTimeMs !== undefined;
-  const activeRef = useRef(-1);
 
   useEffect(() => {
     if (!timed) return;
@@ -173,25 +228,54 @@ export function SubtitlesPreview({
        and re-engages rAF the moment the clock moves again. Playback and
        scrubbing never see this path — their clock changes every frame. */
     const IDLE_POLL_MS = 250;
+    /* Effect-owned playback truth. Restarting the effect (new cue set) reverts
+       to empty — but React may REUSE cue divs whose keys survived the swap,
+       and those can carry a stale data-active the diff would never clear.
+       The first frame therefore sweeps every leftover attribute before
+       writing the current ones. */
+    let activeNow = new Set<number>();
+    let firstFrame = true;
+    /* Per-cue word-span cache: querySelectorAll every frame is a per-frame
+       allocation the performance contract bans. Keyed by cue index into the
+       CURRENT timeline — the cache dies with the effect, so a new cue set
+       can never paint stale spans. */
+    const spanCache = new Map<number, HTMLElement[]>();
 
-    /** Binary search: the cue containing ms, or -1 in gaps. */
-    const cueAt = (ms: number): number => {
-      const timeline = cuesRef.current;
+    /** Every cue index live at ms, sorted ascending — overlaps stack. */
+    const activeAt = (ms: number): number[] => {
+      const count = timeline.length;
+      if (!count) return [];
+      // Binary search: the latest cue starting at or before ms.
       let low = 0;
-      let high = timeline.length - 1;
-      let answer = -1;
+      let high = count - 1;
+      let latestStart = -1;
       while (low <= high) {
         const middle = (low + high) >> 1;
         if ((timeline[middle]?.t0Ms ?? 0) <= ms) {
-          answer = middle;
+          latestStart = middle;
           low = middle + 1;
         } else {
           high = middle - 1;
         }
       }
-      if (answer < 0) return -1;
-      const cue = timeline[answer];
-      return cue && ms < cue.t1Ms ? answer : -1;
+      if (latestStart < 0) return [];
+      const answer: number[] = [];
+      const cutoff = ms - maxDurationMs;
+      for (let index = latestStart; index >= 0; index -= 1) {
+        const cue = timeline[index];
+        if (!cue) break;
+        if (cue.t0Ms < cutoff) break;
+        if (ms < cue.t1Ms) answer.push(index);
+      }
+      return answer.toReversed();
+    };
+
+    const spansFor = (cueIndex: number, container: ParentNode): HTMLElement[] => {
+      const cached = spanCache.get(cueIndex);
+      if (cached) return cached;
+      const spans = Array.from(container.querySelectorAll<HTMLElement>('[data-word-index]'));
+      spanCache.set(cueIndex, spans);
+      return spans;
     };
 
     const paint = () => {
@@ -209,22 +293,30 @@ export function SubtitlesPreview({
         return;
       }
 
-      const index = cueAt(ms);
+      const next = new Set(activeAt(ms));
       let activeChanged = false;
-      if (index !== activeRef.current) {
+      if (firstFrame) {
+        firstFrame = false;
         activeChanged = true;
-        if (activeRef.current >= 0) {
-          root
-            .querySelector(`[data-cue-index="${activeRef.current}"]`)
-            ?.removeAttribute('data-active');
+        for (const stale of root.querySelectorAll('[data-cue-index][data-active]')) {
+          stale.removeAttribute('data-active');
         }
-        activeRef.current = index;
-        if (index >= 0) {
+      }
+      for (const index of activeNow) {
+        if (!next.has(index)) {
+          activeChanged = true;
+          root.querySelector(`[data-cue-index="${index}"]`)?.removeAttribute('data-active');
+        }
+      }
+      for (const index of next) {
+        if (!activeNow.has(index)) {
+          activeChanged = true;
           root.querySelector(`[data-cue-index="${index}"]`)?.setAttribute('data-active', '');
         }
       }
+      activeNow = next;
 
-      if (!karaoke || index < 0) {
+      if (!karaoke || next.size === 0) {
         /* Even without karaoke the frontier cannot change while the clock is
            frozen — hibernate the same way. */
         if (!clockMoved && !activeChanged) {
@@ -234,42 +326,40 @@ export function SubtitlesPreview({
         }
         return;
       }
-      // Karaoke frontier inside the active cue, three states per word:
+      // Karaoke frontier inside every active cue, three states per word:
       //   current  — the word being spoken right now (t0 <= ms < t1)
       //   lit      — already spoken (ms >= t1)
       //   neither  — still ahead
       // Seeking backward un-lights correctly because everything is recomputed
       // from the clock each frame. Words without timing stay unlit — guessing
-      // is lying.
-      const cue = cuesRef.current[index];
-      const container = root.querySelector(`[data-cue-index="${index}"]`);
-      if (!cue?.words?.length || !container) {
-        raf = requestAnimationFrame(paint);
-        return;
-      }
+      // is lying; words with a start but no end light when spoken but never
+      // carry "current", because nothing is known about their duration.
       let frontierMoving = activeChanged;
-      const spans = container.querySelectorAll<HTMLElement>('[data-word-index]');
-      spans.forEach((span) => {
-        const wordIndex = Number(span.dataset.wordIndex);
-        const word = cue.words?.[wordIndex];
-        const start = word?.t0Ms;
-        const end = word?.t1Ms ?? start;
-        const isCurrent =
-          start !== undefined && ms >= start && ms < (end ?? Number.POSITIVE_INFINITY);
-        const isLit = start !== undefined && ms >= (end ?? start);
-        const lit = span.hasAttribute('data-lit');
-        const current = span.hasAttribute('data-current');
-        if (isLit !== lit) {
-          frontierMoving = true;
-          if (isLit) span.setAttribute('data-lit', '');
-          else span.removeAttribute('data-lit');
+      for (const index of next) {
+        const cue = timeline[index];
+        const container = root.querySelector(`[data-cue-index="${index}"]`);
+        if (!cue?.words?.length || !container) continue;
+        for (const span of spansFor(index, container)) {
+          const wordIndex = Number(span.dataset.wordIndex);
+          const word = cue.words[wordIndex];
+          const start = word?.t0Ms;
+          const end = word?.t1Ms;
+          const isCurrent = start !== undefined && end !== undefined && ms >= start && ms < end;
+          const isLit = start !== undefined && ms >= (end ?? start);
+          const lit = span.hasAttribute('data-lit');
+          const current = span.hasAttribute('data-current');
+          if (isLit !== lit) {
+            frontierMoving = true;
+            if (isLit) span.setAttribute('data-lit', '');
+            else span.removeAttribute('data-lit');
+          }
+          if (isCurrent !== current) {
+            frontierMoving = true;
+            if (isCurrent) span.setAttribute('data-current', '');
+            else span.removeAttribute('data-current');
+          }
         }
-        if (isCurrent !== current) {
-          frontierMoving = true;
-          if (isCurrent) span.setAttribute('data-current', '');
-          else span.removeAttribute('data-current');
-        }
-      });
+      }
       /* Hibernation: the clock did not move and nothing repainted — no state
          can change before the clock advances, so poll cheaply instead of
          beating the compositor. The first poll tick that sees the clock move
@@ -285,7 +375,7 @@ export function SubtitlesPreview({
       cancelAnimationFrame(raf);
       window.clearTimeout(idleTimer);
     };
-  }, [timed, karaoke, positionFor]);
+  }, [timed, karaoke, positionFor, timeline, maxDurationMs]);
 
   if (!cues.length) return null;
 
@@ -299,7 +389,7 @@ export function SubtitlesPreview({
       role='group'
       aria-label={label}
       className={cn(
-        'pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center px-[8%]',
+        'pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-1.5 px-[8%]',
         // The track itself never intercepts clicks: captions sit over media controls.
         className
       )}
@@ -316,15 +406,11 @@ export function SubtitlesPreview({
         <div
           key={view.key}
           data-cue-index={index}
-          className={cn(
-            'hidden max-w-full rounded-md px-3 py-1 text-center',
-            'data-[active]:block',
-            'bg-[var(--subtitle-bg,rgba(0,0,0,0.72))] text-[var(--subtitle-color,#ffffff)]'
-          )}
+          className={cn('hidden max-w-full text-center', 'data-[active]:block')}
         >
           <span
-            className='leading-snug font-medium [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]'
-            style={{ fontSize: 'clamp(0.9rem, 3.2cqw, 1.6rem)' }}
+            className='inline rounded-md bg-[var(--subtitle-bg,rgba(0,0,0,0.72))] [box-decoration-break:clone] px-3 py-1 leading-snug font-medium text-[var(--subtitle-color,#ffffff)] [-webkit-box-decoration-break:clone] [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]'
+            style={{ fontSize: 'clamp(0.875rem, 2.6cqw, 3rem)' }}
           >
             <CueBody view={view} karaoke={karaoke} />
           </span>
@@ -332,4 +418,4 @@ export function SubtitlesPreview({
       ))}
     </div>
   );
-}
+});

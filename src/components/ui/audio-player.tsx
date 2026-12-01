@@ -14,7 +14,7 @@ import {
 import { Pause, Play } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { clamp01, clampValue, formatClock } from '@/lib/voice-core';
+import { clamp01, clampValue, formatClock, formatTimePosition } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 import {
   ScrubBar,
@@ -473,12 +473,22 @@ export function AudioPlayer({
  * immediately from the LIVE media time. The bar's own key handler reads its
  * rendered value, which is intentionally stale — letting it answer would
  * jump the playhead backwards on the first arrow of every playback.
+ *
+ * The position announcement is the bar's own contract: aria-valuetext goes
+ * through the same formatValueText the ScrubBar speaks ("0:42 of 2:15" by
+ * default), mirrored through a ref because the pump's ticker subscribed
+ * once — a stale formatter closure would quietly fork the contract.
  */
-function useImperativePlayhead(step: number) {
+function useImperativePlayhead(
+  step: number,
+  formatValueText: (time: number, duration: number) => string
+) {
   const player = useAudioPlayer('AudioPlayerProgress');
   const rootRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const timeRef = useRef(0);
+  const formatRef = useRef(formatValueText);
+  formatRef.current = formatValueText;
   const slotsRef = useRef<{
     progress: HTMLElement | null;
     thumb: HTMLElement | null;
@@ -507,7 +517,7 @@ function useImperativePlayhead(step: number) {
     if (slots.thumb) slots.thumb.style.left = percent;
     if (slots.track) {
       slots.track.setAttribute('aria-valuenow', now.toFixed(2));
-      slots.track.setAttribute('aria-valuetext', formatClock(now));
+      slots.track.setAttribute('aria-valuetext', formatRef.current(now, durationValue));
     }
   };
 
@@ -525,9 +535,14 @@ function useImperativePlayhead(step: number) {
    * All key handling for the scrub surface, attached to the track in capture
    * phase. Same-element capture listeners run before the track's own bubble
    * keydown, so seek keys can be intercepted and suppressed: the bar's own
-   * handler reads its rendered value, which is intentionally stale — letting
+   * handler reads its rendered position, which is intentionally stale — letting
    * it answer would jump the playhead backwards on the first arrow of every
    * playback. Space is inert on the bar, so it passes through unsuppressed.
+   *
+   * The step baseline is the element's LIVE currentTime, not a tick-fed ref:
+   * key auto-repeat outruns the pump's settling frames, so a ref baseline
+   * collapses rapid arrows into one step — while audio.currentTime is
+   * synchronous truth, already advanced by the seek of the previous press.
    */
   const handleTrackKeyCapture = (event: React.KeyboardEvent<HTMLDivElement>) => {
     // Space on the scrub surface toggles playback — the native media control
@@ -541,7 +556,9 @@ function useImperativePlayhead(step: number) {
     if (track.getAttribute('aria-disabled') === 'true') return;
     const stride = event.shiftKey ? step * 5 : step;
     const durationValue = Math.max(player.duration, 0.01);
-    const current = timeRef.current;
+    const element = player.audio;
+    const current =
+      element && Number.isFinite(element.currentTime) ? element.currentTime : timeRef.current;
     let next: number | null = null;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
       next = Math.max(0, current - stride);
@@ -616,6 +633,12 @@ export function AudioPlayerButton({
       aria-busy={loading || undefined}
       className={cn(
         'relative inline-flex size-9 items-center justify-center rounded-full transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50',
+        // A 36px circle is the right visual size for a transport, but a finger
+        // is not 36px: the hit area extends 2px past the box in every direction
+        // (40px effective) via the pseudo-element — the same invisible-growth
+        // idiom ScrubBarTrack uses for its rail. Layout and the focus ring
+        // keep the tight box; only the press zone grows.
+        'before:absolute before:-inset-0.5 before:rounded-full before:content-[""]',
         className
       )}
       onClick={(event) => {
@@ -656,6 +679,12 @@ export interface AudioPlayerProgressProps extends HTMLAttributes<HTMLDivElement>
   step?: number;
   /** Accessible label. Default "Seek". */
   label?: string;
+  /**
+   * Screen-reader phrasing of the position — "0:42 of 2:15" by default
+   * (voice-core formatTimePosition). Shared by pump ticks, drags and key
+   * commits alike; override to localize or rephrase.
+   */
+  formatValueText?: (time: number, duration: number) => string;
   children?: ReactNode;
 }
 
@@ -670,6 +699,7 @@ export interface AudioPlayerProgressProps extends HTMLAttributes<HTMLDivElement>
 export function AudioPlayerProgress({
   step = 1,
   label = 'Seek',
+  formatValueText = formatTimePosition,
   className,
   children,
   ...props
@@ -682,7 +712,7 @@ export function AudioPlayerProgress({
     setCommitted,
     writePlayhead,
     handleTrackKeyCapture
-  } = useImperativePlayhead(step);
+  } = useImperativePlayhead(step, formatValueText);
   const disabled = !Number.isFinite(player.duration) || player.duration <= 0;
 
   return (
@@ -696,6 +726,7 @@ export function AudioPlayerProgress({
         duration={Math.max(player.duration, 0.01)}
         value={committed}
         disabled={disabled}
+        formatValueText={formatValueText}
         onScrub={(next) => {
           // The element follows the finger: precision feel, zero React cost.
           player.seekTo(next);
@@ -737,6 +768,8 @@ export interface AudioPlayerWaveformProgressProps extends HTMLAttributes<HTMLDiv
   step?: number;
   /** Accessible label. Default "Seek". */
   label?: string;
+  /** Position phrasing for aria-valuetext. Default "0:42 of 2:15" (voice-core formatTimePosition). */
+  formatValueText?: (time: number, duration: number) => string;
   height?: number | string;
 }
 
@@ -744,6 +777,7 @@ export function AudioPlayerWaveformProgress({
   peaks,
   step = 1,
   label = 'Seek',
+  formatValueText = formatTimePosition,
   height = 64,
   className,
   ...props
@@ -756,7 +790,7 @@ export function AudioPlayerWaveformProgress({
     setCommitted,
     writePlayhead,
     handleTrackKeyCapture
-  } = useImperativePlayhead(step);
+  } = useImperativePlayhead(step, formatValueText);
   const disabled = !Number.isFinite(player.duration) || player.duration <= 0;
 
   return (
@@ -770,6 +804,7 @@ export function AudioPlayerWaveformProgress({
         duration={Math.max(player.duration, 0.01)}
         value={committed}
         disabled={disabled}
+        formatValueText={formatValueText}
         onScrub={(next) => player.seekTo(next)}
         onScrubStart={() => {
           draggingRef.current = true;
@@ -899,7 +934,12 @@ export function AudioPlayerSpeed({
       aria-label={`Playback speed: ${playbackRate}x. Activate to change.`}
       dir='ltr'
       className={cn(
-        'inline-flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium tabular-nums transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        'relative inline-flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium tabular-nums transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        // The pill reads compact at 28px tall, but the press zone is not: the
+        // hit area extends past the box (≥40px tall, ≥37px wide at the default
+        // one-digit label) via the pseudo-element — see ScrubBarTrack's rail
+        // for the same invisible-growth idiom. Only the grab zone grows.
+        'before:absolute before:inset-x-[-4px] before:inset-y-[-6px] before:rounded-lg before:content-[""]',
         className
       )}
       onClick={(event) => {
@@ -958,7 +998,12 @@ export function AudioPlayerMuteButton({
       aria-label={silent ? 'Unmute' : 'Mute'}
       aria-pressed={silent}
       className={cn(
-        'inline-flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        'relative inline-flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        // 32px is the right visual weight beside a slim volume rail; the press
+        // zone is not: the hit area extends 4px past the box in every direction
+        // (40px effective) via the pseudo-element — the invisible-growth idiom
+        // ScrubBarTrack uses for its rail. Only the grab zone grows.
+        'before:absolute before:-inset-1 before:rounded-lg before:content-[""]',
         className
       )}
       onClick={(event) => {
@@ -1005,6 +1050,10 @@ export function AudioPlayerVolumeSlider({
       <ScrubBar
         duration={1}
         value={effective}
+        // Volume is a fraction, not a media time — the bar re-phrases at its
+        // own level through the formatValueText contract, so drags, key
+        // presses and React commits all speak percent, in every write path.
+        formatValueText={(fraction) => `${Math.round(clamp01(fraction) * 100)}%`}
         onScrub={(next) => {
           // Live gain per move without a React render: the element is the
           // truth during the gesture; the mirror syncs on release.
@@ -1013,12 +1062,13 @@ export function AudioPlayerVolumeSlider({
           element.volume = clamp01(next);
           if (element.volume > 0) element.muted = false;
         }}
-        onScrubEnd={(final) => setVolume(final)}
+        onScrubEnd={(final) => {
+          setVolume(final);
+        }}
       >
         <ScrubBarTrack
           step={step}
           label={label}
-          aria-valuetext={`${Math.round(effective * 100)}%`}
           onKeyDownCapture={(event) => {
             // Space is inert on a slider; on media surfaces it toggles
             // playback instead of scrolling the page.

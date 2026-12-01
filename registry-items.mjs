@@ -65,8 +65,11 @@ export const REGISTRY_ITEMS = {
     // The semantic values are aliases only — no dark section needed: every
     // value references the consumer's own tokens, which already carry their
     // light/dark pairing. They mirror each component's documented fallback
-    // chain, so installing this item changes nothing visually until the
-    // consumer re-points a token — installation is a no-op by design.
+    // chain EXACTLY, so installing this item changes nothing visually until
+    // the consumer re-points a token — installation is a no-op by design.
+    // (--orb-color-a/b included: the component's un-themed chain already
+    // resolves --primary/--chart-2 before its neutral hard floor, which is
+    // exactly what these aliases restate — installation stays a visual no-op.)
     cssVars: {
       theme: {
         // Utility registration: bg-voice-user, text-voice-agent-foreground …
@@ -75,13 +78,23 @@ export const REGISTRY_ITEMS = {
         '--color-voice-user-foreground': 'var(--voice-user-foreground)',
         '--color-voice-agent': 'var(--voice-agent)',
         '--color-voice-agent-foreground': 'var(--voice-agent-foreground)',
+        '--color-voice-ring': 'var(--voice-ring)',
+        '--color-voice-read': 'var(--voice-read)',
         '--color-voice-accent': 'var(--voice-accent)',
         '--color-voice-accent-foreground': 'var(--voice-accent-foreground)',
         '--color-transcript-active': 'var(--transcript-active)',
         '--color-transcript-tentative': 'var(--transcript-tentative)',
         '--color-transcript-match': 'var(--transcript-match)',
         '--color-transcript-corrected': 'var(--transcript-corrected)',
-        '--color-transcript-confidence-low': 'var(--transcript-confidence-low)'
+        '--color-transcript-confidence-low': 'var(--transcript-confidence-low)',
+        '--color-transcript-speaker-1': 'var(--transcript-speaker-1)',
+        '--color-transcript-speaker-2': 'var(--transcript-speaker-2)',
+        '--color-transcript-speaker-3': 'var(--transcript-speaker-3)',
+        '--color-transcript-speaker-4': 'var(--transcript-speaker-4)',
+        '--color-transcript-speaker-5': 'var(--transcript-speaker-5)'
+        // No orb utilities by design: orb colors are canvas-resolved inputs,
+        // not CSS surfaces — a bg-orb-color-a utility would paint a meaning
+        // the token does not have.
       }
     },
     css: {
@@ -97,9 +110,16 @@ export const REGISTRY_ITEMS = {
           '--voice-accent-foreground': 'var(--primary-foreground)',
           '--transcript-active': 'var(--primary)',
           '--transcript-tentative': 'var(--muted-foreground)',
-          '--transcript-match': 'var(--chart-3, var(--primary))',
-          '--transcript-corrected': 'var(--chart-2, var(--primary))',
-          '--transcript-confidence-low': 'var(--destructive)',
+          // These two chain through --transcript-active because that IS the
+          // component fallback chain: match/corrected default to the active
+          // color, which itself defaults to primary. Mirroring the chain
+          // keeps installation a visual no-op; pointing them at chart colors
+          // (the earlier mistake) silently re-tinted every transcript.
+          '--transcript-match': 'var(--transcript-active)',
+          '--transcript-corrected': 'var(--transcript-active)',
+          // Mirrors the component chain: --warning when the consumer's theme
+          // has one, --destructive otherwise.
+          '--transcript-confidence-low': 'var(--warning, var(--destructive))',
           '--transcript-speaker-1': 'var(--chart-1, var(--muted-foreground))',
           '--transcript-speaker-2': 'var(--chart-2, var(--muted-foreground))',
           '--transcript-speaker-3': 'var(--chart-3, var(--muted-foreground))',
@@ -233,17 +253,16 @@ export const REGISTRY_ITEMS = {
     files: [UI('conversation-bar')],
     dependencies: ['lucide-react'],
     registryDependencies: [
-      'input',
       'button',
       dep('voice-button'),
-      dep('use-stable-callback'),
+      dep('voice-core'),
       dep('use-audio-analyser')
     ]
   },
   response: {
     type: 'registry:ui',
     files: [UI('response')],
-    dependencies: ['streamdown'],
+    dependencies: ['streamdown', '@streamdown/code'],
     registryDependencies: []
   },
   'shimmering-text': {
@@ -297,7 +316,7 @@ export const REGISTRY_ITEMS = {
     type: 'registry:ui',
     files: [UI('emotion-tag-editor')],
     dependencies: [],
-    registryDependencies: [dep('voice-core'), 'badge']
+    registryDependencies: [dep('voice-core')]
   },
   'voice-call': {
     type: 'registry:block',
@@ -311,7 +330,6 @@ export const REGISTRY_ITEMS = {
     dependencies: ['lucide-react'],
     registryDependencies: [
       dep('orb'),
-      dep('conversation'),
       dep('conversation-bar'),
       dep('transcript-viewer'),
       dep('voice-core'),

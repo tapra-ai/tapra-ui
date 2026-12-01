@@ -11,7 +11,7 @@ import {
 } from 'react';
 
 import { cn } from '@/lib/utils';
-import { formatClock, timeFromPointer, clampValue } from '@/lib/voice-core';
+import { formatClock, formatTimePosition, timeFromPointer, clampValue } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 
 /**
@@ -23,6 +23,11 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  *   React learns the position once, on release, through onScrubEnd. `onScrub`
  *   fires per move for consumers that need live positions — wiring it to
  *   setState is the consumer's choice, not this component's cost.
+ * - The slider speaks TIME in human units: aria-valuetext announces
+ *   "0:42 of 2:15" — position with context — through one formatter shared
+ *   by every write path (drag, keys, pump ticks, React commits). Bars whose
+ *   value is not media time re-phrase through `formatValueText` (the volume
+ *   slider speaks percent) — never by patching the attribute afterwards.
  * - Scrub is 1:1 with the pointer and stops dead on release. No momentum:
  *   a scrub is a precision gesture; every pro editor pins the playhead to
  *   the finger.
@@ -47,6 +52,13 @@ interface ScrubBarContextValue {
   onScrubStart?: (time: number) => void;
   onScrubEnd?: (time: number) => void;
   disabled: boolean;
+  /**
+   * Position announcement for aria-valuetext: receives the time written and
+   * the bar's duration. The default speaks media time in human units —
+   * "0:42 of 2:15" — and every imperative write and static render goes
+   * through it, so drags, keypresses and pump ticks can never disagree.
+   */
+  formatValueText: (time: number, duration: number) => string;
   /** Track element registry: the track writes geometry here for siblings. */
   progressRef: React.RefObject<HTMLDivElement | null>;
   thumbRef: React.RefObject<HTMLDivElement | null>;
@@ -54,6 +66,13 @@ interface ScrubBarContextValue {
   writeRatio: (ratio: number) => void;
   trackRef: React.RefObject<HTMLDivElement | null>;
   dragTimeRef: React.MutableRefObject<number | null>;
+  /**
+   * Last position actually written to the DOM. Keyboard stepping reads this,
+   * never the `value` prop: auto-repeat keydowns can land faster than React
+   * flushes the parent's commit, and a stale `value` collapses repeated
+   * arrows into a single step. The imperative writer owns the truth.
+   */
+  positionRef: React.MutableRefObject<number>;
   /** Auto-bound time labels (no explicit `time` prop) updated imperatively. */
   labelsRef: React.MutableRefObject<Map<HTMLElement, (seconds: number) => string>>;
 }
@@ -78,6 +97,13 @@ export interface ScrubBarProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onC
   /** Fired once when a drag ends, with the final position — the commit point. */
   onScrubEnd?: (time: number) => void;
   disabled?: boolean;
+  /**
+   * Screen-reader phrasing of a position, fed to aria-valuetext on every
+   * write. Default "0:42 of 2:15" (voice-core formatTimePosition). Surfaces
+   * whose value is not a media time override it — the volume slider speaks
+   * percent through this prop rather than re-phrasing behind the bar's back.
+   */
+  formatValueText?: (time: number, duration: number) => string;
   children?: ReactNode;
 }
 
@@ -88,6 +114,7 @@ export function ScrubBar({
   onScrubStart,
   onScrubEnd,
   disabled = false,
+  formatValueText = formatTimePosition,
   className,
   children,
   ...props
@@ -99,6 +126,7 @@ export function ScrubBar({
   const labelsRef = useRef(new Map<HTMLElement, (seconds: number) => string>());
 
   const span = Math.max(Number.isFinite(duration) ? duration : 0, 0.01);
+  const positionRef = useRef(clampValue(value, 0, span));
 
   const writeRatio = useMemo<ScrubBarContextValue['writeRatio']>(
     () => (rawRatio) => {
@@ -107,9 +135,10 @@ export function ScrubBar({
       if (progressRef.current) progressRef.current.style.width = percent;
       if (thumbRef.current) thumbRef.current.style.left = percent;
       const time = ratio * span;
+      positionRef.current = time;
       if (trackRef.current) {
         trackRef.current.setAttribute('aria-valuenow', time.toFixed(2));
-        trackRef.current.setAttribute('aria-valuetext', formatClock(time));
+        trackRef.current.setAttribute('aria-valuetext', formatValueText(time, span));
       }
       // Time labels bound to the position repaint imperatively, so the
       // readout keeps up with the finger without a single React render.
@@ -117,7 +146,7 @@ export function ScrubBar({
         node.textContent = format(time);
       });
     },
-    [span]
+    [span, formatValueText]
   );
 
   const scrubStable = useStableCallback((time: number) => onScrub?.(time));
@@ -132,14 +161,16 @@ export function ScrubBar({
       onScrubStart: startStable,
       onScrubEnd: endStable,
       disabled,
+      formatValueText,
       progressRef,
       thumbRef,
       trackRef,
       writeRatio,
       dragTimeRef,
+      positionRef,
       labelsRef
     }),
-    [span, value, scrubStable, startStable, endStable, disabled, writeRatio]
+    [span, value, scrubStable, startStable, endStable, disabled, formatValueText, writeRatio]
   );
 
   // A value prop update while NOT dragging repaints the position; mid-drag it
@@ -184,9 +215,11 @@ export function ScrubBarTrack({
     onScrubStart,
     onScrubEnd,
     disabled,
+    formatValueText,
     trackRef,
     writeRatio,
-    dragTimeRef
+    dragTimeRef,
+    positionRef
   } = useScrubBar('ScrubBarTrack');
 
   const draggingRef = useRef(false);
@@ -226,6 +259,13 @@ export function ScrubBarTrack({
     const track = trackRef.current;
     if (!track) return;
     event.preventDefault();
+    // preventDefault above keeps the press from selecting text mid-drag, but
+    // it also suppresses the browser's default click-to-focus — so focus is
+    // imposed explicitly. A mouse scrub that cannot be continued with the
+    // arrow keys is a broken transport: native sliders and every pro editor
+    // hand keyboard control to the pointer user without a Tab detour.
+    // preventScroll: focusing must never yank the page to the playhead.
+    track.focus({ preventScroll: true });
     // Pointer capture keeps the drag alive when the pointer leaves the track
     // mid-scrub. Guarded: re-dispatched or synthetic events have no active
     // pointer to capture, and losing the drag there is worse than losing capture.
@@ -260,7 +300,10 @@ export function ScrubBarTrack({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (disabled) return;
     const stride = event.shiftKey ? step * 5 : step;
-    const current = dragTimeRef.current ?? value;
+    // The position truth is what was last written to the DOM, not the value
+    // prop: key auto-repeat fires faster than the parent's commit can flush
+    // back down, and reading the prop collapses rapid arrows into one step.
+    const current = dragTimeRef.current ?? positionRef.current;
     let next: number | null = null;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
       next = Math.max(0, current - stride);
@@ -293,10 +336,17 @@ export function ScrubBarTrack({
       aria-valuemin={0}
       aria-valuemax={duration}
       aria-valuenow={ariaNow}
-      aria-valuetext={formatClock(ariaNow)}
+      aria-valuetext={formatValueText(ariaNow, duration)}
       aria-disabled={disabled || undefined}
       className={cn(
         'group/track relative h-6 w-full cursor-pointer touch-pan-y rounded-full select-none',
+        // The visible rail is slim by design, but a finger is not: the hit
+        // area extends an invisible 8px past the box top and bottom (40px
+        // total) via the pseudo-element, which hit-tests as this element.
+        // Layout and the focus ring keep the tight 24px box — only the
+        // grab zone grows. Horizontal stays at the box edges: end-to-end
+        // extension would eat the controls sitting beside the track.
+        'before:absolute before:inset-x-0 before:-inset-y-2 before:content-[""]',
         'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         disabled && 'pointer-events-none opacity-50',
         className
@@ -333,6 +383,7 @@ export function ScrubBarRail({ className, ...props }: HTMLAttributes<HTMLDivElem
   return (
     <div
       data-slot='scrub-bar-rail'
+      aria-hidden='true'
       className={cn(
         'pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted',
         'transition-transform duration-150 ease-out motion-reduce:transition-none',
@@ -352,6 +403,7 @@ export function ScrubBarProgress({ className, ...props }: HTMLAttributes<HTMLDiv
     <div
       data-slot='scrub-bar-progress'
       ref={progressRef}
+      aria-hidden='true'
       className={cn(
         'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-primary',
         'transition-transform duration-150 ease-out motion-reduce:transition-none',

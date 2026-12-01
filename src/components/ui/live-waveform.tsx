@@ -41,8 +41,11 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  * Performance contract: one rAF loop, zero React renders per frame, zero
  * allocations per frame (ring buffer, reused typed arrays, cached gradients
  * and colors), pauses when hidden/offscreen, freezes to a static frame under
- * prefers-reduced-motion. State transitions (active/processing) are the only
- * React writes.
+ * prefers-reduced-motion — and self-parks entirely once the idle fade-out
+ * lands, because a silent flat baseline is exact forever until input returns.
+ * Colors re-resolve through the loop's theme epoch the frame after any
+ * theme flip, parked or running. State transitions (active/processing) are
+ * the only React writes.
  */
 
 export interface LiveWaveformProps extends HTMLAttributes<HTMLDivElement> {
@@ -100,12 +103,34 @@ const LOUDNESS_EXPONENT = 0.35;
 const LOUDNESS_SCALE = 1.5;
 /** Spectrum bucket spacing: gamma < 2 keeps bass resolution fine, highs coarse. */
 const SPECTRUM_GAMMA = 1.6;
-/** Colors re-resolve from CSS at most this often (frames) — never per frame. */
-const COLOR_RESOLVE_FRAMES = 30;
+/** Colors re-resolve from CSS at most this often (seconds) — never per frame.
+    The net is wall-clock, not frame-count: frame-rate independent, and aligned
+    to absolute windows so every live-waveform in a composition resolves in the
+    same frame — the forced style recalculation (the dominant cost when playback
+    paint keeps style perpetually dirty) is paid once per composition, not once
+    per canvas. Tradeoff measured and accepted with the orb: sources invisible
+    to every event channel (CSSOM insertRule, @property-animated tokens) can go
+    stale up to this long; everything else invalidates through the epoch. */
+const COLOR_RESOLVE_SECONDS = 4;
 /** Vertical headroom: peaks never quite touch the container edge. */
 const HEIGHT_FILL = 0.92;
 
-type LoopControl = { pause: () => void; resume: () => void };
+export type LoopControl = {
+  pause: () => void;
+  resume: () => void;
+  /**
+   * Theme epoch: increments whenever CSS inputs can have changed — class or
+   * style mutations anywhere on the ancestor chain (every class-scoped theme
+   * system: next-themes, shadcn `.dark`, per-instance wrappers), OS
+   * dark-scheme flips, and tab re-visibility. Canvas painters key their color
+   * caches to it, so a flipped theme re-resolves on the next frame instead of
+   * whenever a frame counter happens to roll over — and a PARKED loop gets
+   * its frozen frame repainted too, because a static frame painted in the
+   * wrong theme is wrong forever. The epoch never re-reads colors itself:
+   * resolution still happens at paint time from computed CSS.
+   */
+  epoch: number;
+};
 
 /**
  * One requestAnimationFrame loop that yields to visibility and viewport:
@@ -120,7 +145,7 @@ export function useCanvasLoop(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   tick: () => void
 ): LoopControl {
-  const controlRef = useRef<LoopControl>({ pause: () => {}, resume: () => {} });
+  const controlRef = useRef<LoopControl>({ pause: () => {}, resume: () => {}, epoch: 0 });
   const tickRef = useRef(tick);
   tickRef.current = tick;
 
@@ -180,11 +205,45 @@ export function useCanvasLoop(
       if (!running) tickRef.current();
     };
 
+    // Theme invalidation: colors are read from computed CSS at paint time,
+    // but a cached color is only as fresh as its last resolution. Any signal
+    // that CSS inputs can have changed bumps the epoch so the next frame
+    // re-resolves — and a parked loop, which has no next frame, is repainted
+    // once on the spot. Watching a handful of ancestor attributes plus two
+    // media features costs nothing per frame; a missed repaint costs
+    // invisible bars on a flipped theme, so the cost choice is one-sided.
+    const invalidate = () => {
+      controlRef.current.epoch += 1;
+      if (!running && !document.hidden) tickRef.current();
+    };
+    const themeObserver = new MutationObserver(invalidate);
+    let ancestor: HTMLElement | null = canvas.parentElement;
+    while (ancestor) {
+      themeObserver.observe(ancestor, { attributes: true, attributeFilter: ['class', 'style'] });
+      ancestor = ancestor.parentElement;
+    }
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style']
+    });
+    // Media-driven themes (bare `@media (prefers-color-scheme)` stylesheets
+    // with no class flip) mutate no attributes at all — only this listener
+    // sees them.
+    const scheme = window.matchMedia('(prefers-color-scheme: dark)');
+    scheme.addEventListener('change', invalidate);
+    const invalidateOnVisible = () => {
+      if (!document.hidden) invalidate();
+    };
+    document.addEventListener('visibilitychange', invalidateOnVisible);
+
     return () => {
       running = false;
       cancelAnimationFrame(raf);
       observer.disconnect();
+      themeObserver.disconnect();
+      scheme.removeEventListener('change', invalidate);
       document.removeEventListener('visibilitychange', evaluate);
+      document.removeEventListener('visibilitychange', invalidateOnVisible);
       media.removeEventListener('change', onMotionPreference);
     };
   }, [canvasRef]);
@@ -314,9 +373,10 @@ export function LiveWaveform({
     edgesKey: string;
     presence: number;
     processMix: number;
-    frames: number;
+    lastColorResolve: number;
     color: string;
     colorExplicit: string | undefined;
+    colorEpoch: number;
     gradient: CanvasGradient | null;
     gradientKey: string;
   } | null>(null);
@@ -335,9 +395,10 @@ export function LiveWaveform({
       edgesKey: '',
       presence: 0,
       processMix: processing ? 1 : 0,
-      frames: 0,
+      lastColorResolve: -1,
       color: '',
       colorExplicit: undefined,
+      colorEpoch: -1,
       gradient: null,
       gradientKey: ''
     };
@@ -383,26 +444,41 @@ export function LiveWaveform({
     const analyser = inputs.binding?.node ? inputs.binding : null;
     const active = Boolean(analyser);
 
-    /* ---- colors: resolve rarely, cache always --------------------------- */
-    brain.frames += 1;
+    /* ---- colors: resolve rarely, cache always ---------------------------
+       The wall-clock net is only a backstop for sources no event channel can
+       see: real invalidation is the loop's theme epoch, which flips the
+       instant an ancestor class, the OS scheme or tab visibility changes — a
+       theme flip costs one frame of staleness, never seconds. Windows are
+       absolute so multiplexed canvases resolve in the same frame. */
+    const colorNow = performance.now();
+    const netMs = COLOR_RESOLVE_SECONDS * 1000;
     if (
       !brain.color ||
-      brain.frames % COLOR_RESOLVE_FRAMES === 0 ||
+      Math.floor(colorNow / netMs) > Math.floor(brain.lastColorResolve / netMs) ||
+      brain.colorEpoch !== controlBox.current.epoch ||
       inputs.barColor !== brain.colorExplicit
     ) {
+      brain.lastColorResolve = colorNow;
       brain.colorExplicit = inputs.barColor;
+      brain.colorEpoch = controlBox.current.epoch;
       brain.color = resolveBarColor(canvas, inputs.barColor);
     }
     const color = brain.color;
 
     // Coverage-first lane geometry, computed once per frame and shared by the
-    // spectrum analysis above and the drawing below — one source of truth.
+    // spectrum analysis and the lane-fixed drawing below — one source of
+    // truth. Bars tile their stride from the leading edge: lane 0 starts at
+    // x=0 and the last bar ENDS exactly on the right edge — edge-to-edge
+    // coverage at any width, the same contract the static waveform keeps.
     const stride = inputs.widthBar + inputs.widthGap;
     const fitted = Math.max(1, Math.floor((width + inputs.widthGap) / stride));
-    const strideCover = width / fitted;
-    const drawnWidth = Math.min(inputs.widthBar, strideCover);
+    const strideCover =
+      fitted > 1 ? (width - Math.min(inputs.widthBar, width)) / (fitted - 1) : width;
+    const drawnWidth = Math.min(inputs.widthBar, strideCover, width);
     const laneX = (bar: number) =>
-      bar * strideCover + Math.max(0, (strideCover - inputs.widthBar) / 2);
+      fitted === 1
+        ? Math.max(0, (width - drawnWidth) / 2)
+        : Math.min(width - drawnWidth, bar * strideCover);
 
     /* ---- audio read: once per frame, both domains -------------------------
        Reading both regardless of the visible mode costs two small copies and
@@ -455,6 +531,13 @@ export function LiveWaveform({
           brain.pairEnv = nextEnv;
           brain.pairMax = new Float32Array(pairCount);
         }
+        // The same noise gate the tape uses, but scaled by the overall
+        // loudness: byte-frequency data has no honest per-bin floor (the
+        // analyser's dB window compresses room tone into visible noise), so
+        // the spectrum keys off the time-domain RMS instead. Silence then
+        // reads as the same calm flat baseline in both modes, and the gate
+        // never flaps — it fades linearly across half a decade.
+        const loudnessWeight = clamp01((rms - NOISE_GATE) / (NOISE_GATE * 4));
         if (bins > 0) {
           const from = Math.floor(bins * 0.05);
           const to = Math.max(from + 2, Math.floor(bins * 0.4));
@@ -479,7 +562,7 @@ export function LiveWaveform({
             for (let bin = a; bin < b; bin += 1) {
               loudest = Math.max(loudest, frequency[bin] ?? 0);
             }
-            brain.pairMax[pair] = clamp01((loudest / 255) * inputs.gain);
+            brain.pairMax[pair] = clamp01((loudest / 255) * inputs.gain) * loudnessWeight;
           }
         } else {
           brain.pairMax.fill(0);
@@ -510,12 +593,14 @@ export function LiveWaveform({
     }
 
     /* ---- crossfades ------------------------------------------------------- */
+    const presenceBefore = brain.presence;
     const presenceTarget = active ? 1 : 0;
     brain.presence = smoothToward(
       brain.presence,
       presenceTarget,
       Math.exp(-dt / (presenceTarget > brain.presence ? PRESENCE_IN_SECONDS : PRESENCE_OUT_SECONDS))
     );
+    const processBefore = brain.processMix;
     const processTarget = inputs.processing ? 1 : 0;
     brain.processMix = smoothToward(
       brain.processMix,
@@ -560,19 +645,27 @@ export function LiveWaveform({
       // The fraction never resets: when input leaves, accumulation stops with
       // it, so the tape freezes mid-slide instead of snapping back one lane.
       const fraction = clamp01(brain.sampleAccum / SAMPLE_SECONDS);
-      const visible = Math.min(brain.sampleCount, inputs.historyLength, laneCount);
-      for (let age = active ? -1 : 0; age < visible; age += 1) {
+      const committed = Math.min(brain.sampleCount, inputs.historyLength, laneCount);
+      // The tape never paints blank: lanes beyond the committed history draw
+      // at zero — minimum-height bars — so a silent or never-connected input
+      // reads as a calm flat baseline, not an empty void. Baselines are the
+      // tape's zero state and stay constant across the presence crossfade;
+      // only real sample lanes fade in and out with input.
+      for (let age = active ? -1 : 0; age < laneCount; age += 1) {
         // age -1 is the in-flight sample: the live envelope slides in from
         // offscreen-right and lands exactly on the lane its commit will
         // occupy — no pop-in, no seam, a true tape machine.
-        const value =
-          age < 0
-            ? brain.envelope
-            : (brain.ring[(brain.writeIndex - 1 - age + HISTORY_CAP * 2) % HISTORY_CAP] ?? 0);
+        const isSample = age < committed;
+        const value = isSample
+          ? age < 0
+            ? brain.envelope * presence
+            : (brain.ring[(brain.writeIndex - 1 - age + HISTORY_CAP * 2) % HISTORY_CAP] ?? 0) *
+              presence
+          : 0;
         const x = width - stride * (age + fraction) - inputs.widthBar;
         if (x + inputs.widthBar < 0) break;
         if (x >= width) continue;
-        drawBar(x, inputs.widthBar, value * presence * (1 - processMix));
+        drawBar(x, inputs.widthBar, value * (1 - processMix));
       }
       if (processMix > 0) {
         for (let bar = 0; bar < fitted; bar += 1) {
@@ -622,12 +715,32 @@ export function LiveWaveform({
       context.fillRect(0, 0, width, heightCss);
       context.globalCompositeOperation = 'source-over';
     }
+
+    /* ---- self-parking -------------------------------------------------------
+       With no input connected and nothing processing, the frame is pure
+       baseline the moment the fade-outs land. From then on the loop costs
+       zero — no paints, no audio reads — until resume() re-wakes it (every
+       React render, every resize, every theme flip, every scroll back into
+       view). A live binding never parks by construction: the tape always
+       owes motion. The final frame IS the settled state, so parking never
+       freezes a mid-fade frame. */
+    const fadeDelta = Math.max(
+      Math.abs(brain.presence - presenceBefore),
+      Math.abs(brain.processMix - processBefore)
+    );
+    if (!active && !inputs.processing && fadeDelta < 0.0005) {
+      controlBox.current.pause();
+    }
   };
 
+  const controlBox = useRef<LoopControl>({ pause: () => {}, resume: () => {}, epoch: 0 });
   const control = useCanvasLoop(canvasRef, paint);
+  controlBox.current = control;
 
-  // Prop edits never restart the loop — but under prefers-reduced-motion the
-  // loop isn't running, so every render nudges one repaint of the new state.
+  // Discrete prop changes re-wake the parked loop. Runs after every render —
+  // cheap when the loop is already running, essential when parked or frozen
+  // under reduced motion: a binding connecting, a processing flip, a geometry
+  // edit must repaint even though nothing in the canvas knows React happened.
   useEffect(() => {
     control.resume();
   });

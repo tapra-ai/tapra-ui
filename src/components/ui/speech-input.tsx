@@ -13,7 +13,7 @@ import {
 import { Mic } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { clamp01 } from '@/lib/voice-core';
+import { clamp01, firstStrongDirection } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
 import { Input } from '@/components/ui/input';
@@ -381,7 +381,7 @@ function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; 
           ref={(element) => {
             barRefs.current[index] = element;
           }}
-          className='h-full w-[3px] origin-center rounded-full bg-[var(--voice-user,var(--primary))]'
+          className='h-full w-[3px] origin-center rounded-full bg-[var(--voice-ring,var(--primary))]'
           style={{ transform: 'scaleY(0.25)' }}
         />
       ))}
@@ -469,6 +469,28 @@ export function SpeechInput({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
 
+  // Selection snapshot across programmatic value writes. Reading the DOM
+  // during render is what makes this possible at all: at render time the
+  // input element still holds the PRE-write text, so a mismatch with the
+  // incoming value means React is about to write — and Chrome collapses any
+  // user selection to the end of the string on programmatic writes (baseline
+  // behavior of every controlled input, verified against a bare one). The
+  // pinning effect below restores a non-collapsed selection exactly, so
+  // selecting-to-copy survives final commits, not just partial updates.
+  // Collapsed carets are deliberately NOT restored: dictation appends at the
+  // end, and the end is where the caret belongs while it grows.
+  const selectionSnapshotRef = useRef<[number, number] | null>(null);
+  if (
+    inputRef.current &&
+    inputRef.current.value !== dictation.value &&
+    typeof inputRef.current.selectionStart === 'number'
+  ) {
+    selectionSnapshotRef.current = [
+      inputRef.current.selectionStart,
+      inputRef.current.selectionEnd ?? inputRef.current.selectionStart
+    ];
+  }
+
   // The prop wins when present; otherwise the machine's own mirror (headless wiring).
   const shownTentative = tentative !== undefined ? tentative : dictation.tentative;
   const ghostActive = dictation.dictating && Boolean(shownTentative);
@@ -497,14 +519,24 @@ export function SpeechInput({
   const ghostText = ghostSuffix.slice(ghostJoiner.length);
 
   // Ghost sync: the overlay copies the input's font onto itself (inputs don't
-  // inherit page fonts, so without this the measured width lies), pins its
-  // direction to the input's RESOLVED direction (its own first-strong content
-  // would resolve differently and break alignment), and tracks the input's
-  // horizontal scroll. Runs on text changes only — never per frame. The font
-  // longhands go on after the shorthand: a shorthand the browser declines to
-  // serialize (some longhand it cannot represent) must not lose the copy.
-  // Direction must re-sync per text change: dir='auto' re-resolves as the
-  // content's first strong character changes mid-session.
+  // inherit page fonts, so without this the measured width lies), resolves
+  // its direction the way the input RESOLVES it (never trusting the computed
+  // CSS direction), and tracks the input's horizontal scroll. Runs on text
+  // changes only — never per frame. The font longhands go on after the
+  // shorthand: a shorthand the browser declines to serialize (some longhand
+  // it cannot represent) must not lose the copy.
+  //
+  // Why not getComputedStyle(input).direction: for an EMPTY or neutral-only
+  // dir='auto' input, Chrome reports 'ltr' regardless of the inherited
+  // direction — while committed Arabic text lands right-aligned in an RTL
+  // context regardless. A ghost trusting the computed direction parks the
+  // partial on the wrong side, then the final jumps edges on commit. So the
+  // resolution reproduces the input's own rule instead: first strong
+  // character of the value; when the value is empty or neutral, the first
+  // strong of the tentative — which IS the first strong of the text as it
+  // will commit; and failing both (neutral-only dictation), the direction
+  // the input inherits. Direction re-resolves per text change: dir='auto'
+  // re-resolves as content's first strong character changes mid-session.
   const syncGhost = useCallback(() => {
     const input = inputRef.current;
     const ghost = ghostRef.current;
@@ -516,9 +548,13 @@ export function SpeechInput({
     ghost.style.fontWeight = computed.fontWeight;
     ghost.style.letterSpacing = computed.letterSpacing;
     ghost.style.fontFeatureSettings = computed.fontFeatureSettings;
-    ghost.dir = computed.direction === 'rtl' ? 'rtl' : 'ltr';
+    const resolved =
+      firstStrongDirection(input.value) ??
+      firstStrongDirection(shownTentative) ??
+      (computed.direction === 'rtl' ? 'rtl' : 'ltr');
+    ghost.dir = resolved;
     ghost.scrollLeft = input.scrollLeft;
-  }, []);
+  }, [shownTentative]);
 
   // The first sync happens in the ref callback: refs attach during commit,
   // before paint — so the ghost's very first visible frame is already
@@ -551,6 +587,11 @@ export function SpeechInput({
   // every current engine (Firefox went negative in v97), and clamping makes
   // the write a no-op anywhere it does not apply.
   useEffect(() => {
+    // The snapshot belongs to exactly one write: this run consumes it always,
+    // even when idle, so a selection captured before a write that landed
+    // outside dictation can never replay against a later session.
+    const snapshot = selectionSnapshotRef.current;
+    selectionSnapshotRef.current = null;
     if (!dictation.dictating) return;
     const input = inputRef.current;
     if (!input) return;
@@ -558,11 +599,19 @@ export function SpeechInput({
     try {
       // Non-text input types (number, email…) throw on selection access:
       // the scroll is best-effort chrome, never worth breaking a session.
-      // A non-collapsed selection means the user is selecting text (to copy
-      // it, most likely): hands off — yanking their highlight to the end on
-      // every partial would make copying mid-dictation impossible.
-      if (input.selectionStart !== input.selectionEnd) return;
-      input.setSelectionRange(end, end);
+      if (snapshot && snapshot[0] !== snapshot[1]) {
+        // The user had a non-collapsed selection before this write (selecting
+        // text to copy, most likely). The write collapsed it; restore the
+        // highlight exactly, clamped to the grown text — or copying anything
+        // out of a live dictation becomes a race against the next final.
+        input.setSelectionRange(Math.min(snapshot[0], end), Math.min(snapshot[1], end));
+      } else {
+        // A non-collapsed selection in the DOM means the user STARTED
+        // selecting after the last write: hands off — yanking their highlight
+        // to the end on every partial would make copying impossible.
+        if (input.selectionStart !== input.selectionEnd) return;
+        input.setSelectionRange(end, end);
+      }
     } catch {
       // Selection unsupported on this input type — scrolling still applies.
     }
@@ -587,7 +636,13 @@ export function SpeechInput({
     if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && dictation.dictating) {
       // Escape is the universal "stop listening" — and inside a dictating
-      // field it must not bubble into a dialog close behind the user's back.
+      // field it must not close a dialog behind the user's back. preventDefault
+      // carries the real weight: dialog primitives (Base UI among them,
+      // verified) skip their escape-dismiss on defaultPrevented keydowns.
+      // stopPropagation covers React-tree listeners in the same root. Neither
+      // reaches a NATIVE document-level listener — stopPropagation can never
+      // suppress other listeners on React's own dispatch node — which is why
+      // the prevented default is the honest part of the contract.
       event.preventDefault();
       event.stopPropagation();
       dictation.stop();
@@ -641,14 +696,20 @@ export function SpeechInput({
           ref={attachGhost}
           data-slot='speech-input-ghost'
           aria-hidden='true'
-          className='pointer-events-none absolute inset-y-0 start-px end-9 flex items-center overflow-hidden ps-2.5 whitespace-nowrap'
+          className='pointer-events-none absolute inset-y-0 start-px end-[calc(var(--spacing)*9_+_1px)] flex items-center overflow-hidden ps-2.5 whitespace-nowrap'
         >
           {/* Invisible mirror of the input text: the ghost suffix hangs off its
               end in flow, so alignment is measured, never computed. shrink-0 on
               both: the mirror must never compress below the input's own text
               width, or the suffix parks short of where the text truly ends.
               start-px positions the overlay on the input's content box: the
-              primitive's 1px border plus px-2.5 padding is where text begins. */}
+              primitive's 1px border plus px-2.5 padding is where text begins.
+              The end offset is pe-9 PLUS the same 1px border — so the ghost's
+              scrollable padding box is exactly as wide as the input's content
+              box. A one-pixel mismatch there clamps the copied scrollLeft one
+              pixel short at maximum scroll (negative range in RTL), which is
+              a lateral misalignment precisely at the moment long dictations
+              pin to the end. */}
           <span data-slot='speech-input-mirror' className='invisible shrink-0 whitespace-pre'>
             {dictation.value}
             {ghostText && ghostJoiner}
@@ -690,12 +751,18 @@ export function SpeechInput({
         onMouseDown={(event) => event.preventDefault()}
         className={cn(
           'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md',
+          // A 28px control is the right VISUAL size inside a 32px field, but a
+          // finger is not 28px: the press zone extends 6px past the box in
+          // every direction (40px effective) through the pseudo-element — the
+          // same invisible-growth idiom the audio player uses on its
+          // transport buttons. Layout and the focus ring keep the tight box.
+          'before:absolute before:-inset-1.5 before:content-[""]',
           // Explicit property list only: color/background for the hover tint,
           // scale for the press feedback. transform is untouched — it carries
           // the vertical centering and must never transition.
           'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.96] motion-reduce:transition-none',
           'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-          dictation.dictating && 'text-[var(--voice-user,var(--primary))]'
+          dictation.dictating && 'text-[var(--voice-ring,var(--primary))]'
         )}
       >
         {/* Contextual icon cross-fade: both states persist in the DOM and

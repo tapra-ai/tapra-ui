@@ -34,7 +34,11 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  *   inference: the container's own programmatic snaps interleave with user
  *   scrolls in coalesced event delivery and cannot be told apart by
  *   direction, but they never produce input gestures — so intent is read
- *   where intent exists.
+ *   where intent exists. The one softening: touch intent is scroll-proven
+ *   (a downward finger drag breaks only once the view actually moves up),
+ *   because finger wobble during what the user means as a tap crosses any
+ *   fixed pixel threshold without ever scrolling anything — a tap must
+ *   never kill the stream underneath the user's finger.
  * - Escape is latched: one upward gesture means the user is reading, and
  *   re-engaging just because a stream token nudged them back inside the
  *   near-bottom zone would yank the view away from the text they chose.
@@ -134,6 +138,9 @@ export function Conversation({
   const escapedRef = useRef(false);
   /** True while a jump-button smooth scroll is in flight. */
   const jumpRef = useRef(false);
+  /** Pending upward touch-drag intent: consumes the first upward scroll
+      movement as the actual break, so tap jitter never kills follow. */
+  const touchUpwardIntentRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const lastDistanceRef = useRef(0);
   const lastScrollHeightRef = useRef(0);
@@ -221,6 +228,16 @@ export function Conversation({
       if (inGutter) breakForUpwardIntent();
     };
 
+    // Touch drags are the one gesture family where movement outruns the
+    // browser's own slop discrimination: a finger wobbling 4-8px during what
+    // the user means as a TAP crosses any fixed threshold without ever
+    // scrolling anything. So touch intent is a two-step latch: a downward
+    // finger drag sets the PENDING intent, and the first upward scroll
+    // movement while it pends is what actually breaks follow. A tap that
+    // scrolls nothing can therefore never kill the stream — same rule the
+    // wheel path already keeps (no scrollable overflow, no intent). The cost
+    // on a genuine drag is a handful of pixels of fight against the snaps
+    // before the first upward movement lands — imperceptible at scroll speed.
     let touchStartY: number | null = null;
     const onTouchStart = (event: TouchEvent) => {
       touchStartY = event.touches[0]?.clientY ?? null;
@@ -228,8 +245,12 @@ export function Conversation({
     const onTouchMove = (event: TouchEvent) => {
       // Finger moves DOWN to scroll content UP toward older messages.
       if (touchStartY !== null && (event.touches[0]?.clientY ?? 0) > touchStartY + 4) {
-        breakForUpwardIntent();
+        touchUpwardIntentRef.current = true;
       }
+    };
+    const onTouchEnd = () => {
+      touchStartY = null;
+      touchUpwardIntentRef.current = false;
     };
 
     // scrollend is the backup terminator for a jump flight — the distance
@@ -243,6 +264,8 @@ export function Conversation({
     scroller.addEventListener('pointerdown', onPointerDown, { passive: true });
     scroller.addEventListener('touchstart', onTouchStart, { passive: true });
     scroller.addEventListener('touchmove', onTouchMove, { passive: true });
+    scroller.addEventListener('touchend', onTouchEnd, { passive: true });
+    scroller.addEventListener('touchcancel', onTouchEnd, { passive: true });
     scroller.addEventListener('scrollend', onScrollEnd, { passive: true });
     return () => {
       scroller.removeEventListener('wheel', onWheel);
@@ -250,6 +273,8 @@ export function Conversation({
       scroller.removeEventListener('pointerdown', onPointerDown);
       scroller.removeEventListener('touchstart', onTouchStart);
       scroller.removeEventListener('touchmove', onTouchMove);
+      scroller.removeEventListener('touchend', onTouchEnd);
+      scroller.removeEventListener('touchcancel', onTouchEnd);
       scroller.removeEventListener('scrollend', onScrollEnd);
     };
   }, [breakForUpwardIntent]);
@@ -350,6 +375,19 @@ export function Conversation({
     const scrollTop = scroller.scrollTop;
     const distance = scroller.scrollHeight - scrollTop - scroller.clientHeight;
 
+    // The pending upward touch-drag intent consumes the first real upward
+    // scroll movement: the drag has now demonstrably scrolled the log, so
+    // breaking is honest. Anything that never moves the view — tap jitter,
+    // a drag along content that cannot scroll further up — never gets here.
+    // Consumption is unconditional (not gated on following): a drag that
+    // began while follow was already broken would otherwise leak its intent
+    // into the user's next touch.
+    const scrolledUp = scrollTop < lastScrollTopRef.current - 0.5;
+    if (touchUpwardIntentRef.current && scrolledUp) {
+      touchUpwardIntentRef.current = false;
+      if (followingRef.current) breakForUpwardIntent();
+    }
+
     if (followingRef.current) {
       // The jump is done once the end is actually reached.
       if (jumpRef.current && distance <= 1) jumpRef.current = false;
@@ -448,12 +486,16 @@ export interface ConversationScrollButtonProps extends HTMLAttributes<HTMLDivEle
  * start/translate-X trick — so there is not one physical left/right anywhere
  * in this part.
  *
- * Entrance is a Web Animations API micro-animation (opacity + rise + scale
- * from 0.92 — never from nothing) so it needs no keyframes in the user's
- * stylesheet: copy-paste purity. The positioning translate survives because
- * Tailwind v4's translate/scale utilities are individual CSS properties,
- * independent of the `transform` the animation writes. Reduced motion gets
- * the fade only.
+ * Entrance and exit are Web Animations API micro-animations (opacity + rise
+ * + scale from 0.92 — never from nothing) so they need no keyframes in the
+ * user's stylesheet: copy-paste purity. The entrance runs on mount; the exit
+ * plays out BEFORE unmount — state stays mounted until `animation.finished`
+ * — because a control that vanishes the instant it is clicked reads as a
+ * glitch, not a dismissal. The exit is shorter and drops only 3px: softer
+ * than the entrance, same direction of travel, ease-out both ways. The
+ * positioning translate survives because Tailwind v4's translate/scale
+ * utilities are individual CSS properties, independent of the `transform`
+ * the animations write. Reduced motion gets the fades only.
  */
 export function ConversationScrollButton({
   label = 'Jump to latest',
@@ -463,26 +505,48 @@ export function ConversationScrollButton({
 }: ConversationScrollButtonProps) {
   const { following, scrollToBottom } = useContext(ConversationContext);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  // Mounted-ness lags `following` by exactly the exit animation: the pill
+  // enters when follow breaks, but only unmounts after its exit finishes.
+  const [renderPill, setRenderPill] = useState(!following);
 
-  // The button only exists while follow is broken, so mount IS the entrance.
-  // Layout effect: the animation starts before the first paint of the pill,
-  // no flash of the final state followed by a replay.
   useIsomorphicLayoutEffect(() => {
-    if (following) return;
+    if (!following && !renderPill) {
+      // Break just happened: mount, then the next effect pass animates in.
+      // A layout effect commit lands before paint — no one-frame flash.
+      setRenderPill(true);
+      return;
+    }
     const element = buttonRef.current;
     if (!element) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!following) {
+      // Entrance: rise + settle from 0.92.
+      const animation = element.animate(
+        reduced
+          ? [{ opacity: 0 }, { opacity: 1 }]
+          : [
+              { opacity: 0, transform: 'translateY(6px) scale(0.92)' },
+              { opacity: 1, transform: 'translateY(0px) scale(1)' }
+            ],
+        { duration: reduced ? 120 : 180, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+      );
+      return () => animation.cancel();
+    }
+    // Exit: shorter than the entrance, a smaller fixed drop — dismissals
+    // should be softer than arrivals. The unmount waits for the animation,
+    // and a cancellation (re-break mid-exit) correctly skips it.
     const animation = element.animate(
       reduced
-        ? [{ opacity: 0 }, { opacity: 1 }]
+        ? [{ opacity: 1 }, { opacity: 0 }]
         : [
-            { opacity: 0, transform: 'translateY(6px) scale(0.92)' },
-            { opacity: 1, transform: 'translateY(0px) scale(1)' }
+            { opacity: 1, transform: 'translateY(0px) scale(1)' },
+            { opacity: 0, transform: 'translateY(3px) scale(0.95)' }
           ],
-      { duration: reduced ? 120 : 180, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+      { duration: reduced ? 100 : 140, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
     );
+    animation.finished.then(() => setRenderPill(false)).catch(() => undefined);
     return () => animation.cancel();
-  }, [following]);
+  }, [following, renderPill]);
 
   return (
     <div
@@ -492,13 +556,28 @@ export function ConversationScrollButton({
       className={cn('sticky bottom-3 z-10 flex h-0 justify-center overflow-visible', className)}
       {...props}
     >
-      {!following && (
+      {renderPill && (
         <Button
           ref={buttonRef}
           variant='secondary'
           size='sm'
-          onClick={scrollToBottom}
+          onClick={(event) => {
+            // The pill unmounts as soon as follow re-engages — a keyboard
+            // user who pressed Enter on it would otherwise lose focus to
+            // <body>, stranded mid-page. When focus is inside the pill, hand
+            // it to the log itself: it is focusable, it is the thing the
+            // jump just answered, and the End-key path stays one keystroke
+            // away. Mouse users see nothing: focus-visible never triggers on
+            // pointer input, and pointer focus never lands here to move.
+            const wrapper = event.currentTarget.closest('[data-slot=conversation-scroll-button]');
+            const scroller = event.currentTarget.closest('[data-slot=conversation]');
+            if (wrapper?.contains(document.activeElement) && scroller instanceof HTMLElement) {
+              scroller.focus();
+            }
+            scrollToBottom();
+          }}
           aria-label={label}
+          tabIndex={following ? -1 : undefined}
           className='border-border/60 -translate-y-full gap-1.5 rounded-full border shadow-lg active:scale-[0.96]'
         >
           {children ?? (

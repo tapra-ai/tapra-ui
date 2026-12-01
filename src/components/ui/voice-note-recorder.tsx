@@ -157,11 +157,6 @@ const VOICE_NOTE_RECORDER_CSS = `
 [data-slot='voice-note-recorder'][data-state='arming'] [data-slot='voice-note-cancel-hint'] {
   opacity: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-  [data-slot='voice-note-level-fill'] {
-    transform: scaleX(0.35);
-  }
-}
 `;
 
 export interface VoiceNoteRecorderProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onError'> {
@@ -236,13 +231,17 @@ export function VoiceNoteRecorder({
   const merged = { ...DEFAULT_LABELS, ...labels };
   const [state, setState] = useState<VoiceNoteRecorderState>('idle');
   const stateRef = useRef(state);
-  stateRef.current = state;
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
   const ownerPointerRef = useRef<number | null>(null);
   const gestureStartRef = useRef<{ x: number; y: number } | null>(null);
   const cancelZoneRef = useRef(false);
+  /** Set at the moment a lock transition is initiated while focus sat on the
+      mic button. Cannot be derived after the fact: the mic unmounts in the
+      same commit and activeElement falls back to <body> before any effect
+      runs — the one-frame-old rescue read focus that was already gone. */
+  const focusSendOnLockRef = useRef(false);
 
   // Recording internals — refs, never React state: they mutate per frame.
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -262,12 +261,24 @@ export function VoiceNoteRecorder({
   const { binding: internalBinding } = useStreamAnalyser(injectedBinding ? null : stream);
   const binding = injectedBinding ?? internalBinding;
   const bindingRef = useRef(binding);
-  bindingRef.current = binding;
   const sensitivityRef = useRef(sensitivity);
-  sensitivityRef.current = sensitivity;
-
   const streamRef = useRef(stream);
-  streamRef.current = stream;
+
+  // Ref mirrors sync in effects, never during render: an abandoned concurrent
+  // render would otherwise leak its values into live gesture handlers (the
+  // same rule use-stable-callback documents for closures).
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  useEffect(() => {
+    bindingRef.current = binding;
+  }, [binding]);
+  useEffect(() => {
+    sensitivityRef.current = sensitivity;
+  }, [sensitivity]);
+  useEffect(() => {
+    streamRef.current = stream;
+  }, [stream]);
 
   const writeGesture = useStableCallback((cancelProgress: number, lockProgress: number) => {
     const root = rootRef.current;
@@ -416,6 +427,7 @@ export function VoiceNoteRecorder({
   /** Cancel the recording or pending start, discarding everything. */
   const cancelRecording = useStableCallback(() => {
     if (stateRef.current === 'idle') return;
+    focusSendOnLockRef.current = false; // dead sessions carry no focus intent
     stopRecorderSession(true);
     finishTo('idle', true);
   });
@@ -437,19 +449,25 @@ export function VoiceNoteRecorder({
   }, [stream, state, beginRecording, finishTo]);
 
   // The level meter paint loop: rAF writes --voice-note-level, zero renders.
+  // Deliberately NOT disabled under prefers-reduced-motion: the meter is
+  // measured data (is the microphone hearing me?), not decoration — freezing
+  // it at a fixed fill would print a loudness lie. Reduced motion governs
+  // sweeps and pulses; a truthful instrument is neither.
   useEffect(() => {
     if (state !== 'held' && state !== 'locked') return;
     const root = rootRef.current;
     if (!root) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     let raf = 0;
     let running = false;
     let inView = true;
     let display = 0;
+    let lastNow = 0;
     const scratch = new Float32Array(2048) as Float32Array<ArrayBuffer>;
 
-    const tick = () => {
+    const tick = (now: number) => {
       if (!running) return;
+      const dtMs = lastNow === 0 ? undefined : now - lastNow;
+      lastNow = now;
       const analyser = bindingRef.current;
       let level = 0;
       if (analyser?.node) {
@@ -460,7 +478,10 @@ export function VoiceNoteRecorder({
         }
         level = length ? Math.sqrt(power / length) : 0;
       }
-      display = peakDecay(display, clamp01(level * sensitivityRef.current), 0.06);
+      // dt-aware decay: at 120Hz a per-tick constant decays twice as fast —
+      // an instrument may not lie about time. Degenerate first-frame deltas
+      // fall back to one nominal tick inside peakDecay.
+      display = peakDecay(display, clamp01(level * sensitivityRef.current), 0.06, dtMs);
       root.style.setProperty('--voice-note-level', display.toFixed(3));
       raf = requestAnimationFrame(tick);
     };
@@ -530,6 +551,9 @@ export function VoiceNoteRecorder({
     event.currentTarget.setPointerCapture(event.pointerId);
 
     if (stateRef.current !== 'idle') return;
+    // A fresh pointer session never inherits a previous session's keyboard
+    // focus intent: the slide-to-lock overwrite below re-derives it live.
+    focusSendOnLockRef.current = false;
     if (streamRef.current) {
       beginRecording('held');
     } else {
@@ -554,6 +578,9 @@ export function VoiceNoteRecorder({
 
     if (lockProgress >= 1 && stateRef.current === 'held') {
       // Hands-free: the gesture ends logically — release means nothing now.
+      // Capture focus intent NOW: the mic unmounts in the lock commit and
+      // activeElement collapses to <body> before any effect can check it.
+      focusSendOnLockRef.current = document.activeElement === event.currentTarget;
       ownerPointerRef.current = null;
       gestureStartRef.current = null;
       resetGesturePaint();
@@ -601,6 +628,10 @@ export function VoiceNoteRecorder({
     if (stateRef.current === 'idle') {
       ownerPointerRef.current = null;
       gestureStartRef.current = null;
+      // Keyboard starts are locked (or lock-resolving arming) by definition,
+      // and the keydown's target IS the focused element — capture the focus
+      // intent before the commit, because the unmount erases the evidence.
+      focusSendOnLockRef.current = true;
       if (streamRef.current) {
         beginRecording('locked');
       } else {
@@ -616,15 +647,22 @@ export function VoiceNoteRecorder({
   const micLabel =
     state === 'arming' ? merged.arming : recording ? merged.recording : merged.record;
 
-  // Locking hides the mic button — if it had focus, focus falls to <body> and
-  // keyboard users lose their place. Move focus into the strip's Send button,
-  // the action the lock gesture means.
+  // Locking hides the mic button. If the gesture that locked it started from
+  // focus ON the mic, focus must not collapse to <body>: keyboard users would
+  // lose their place (and their Escape) inside their own recording. The send
+  // button is the action the lock gesture means, so it inherits the focus —
+  // but only when the mic had it; a mouse-driven lock must never steal it.
+  // The intent is captured at transition time (see focusSendOnLockRef): the
+  // mic unmounts in this same commit, so activeElement can no longer testify.
+  // No reset in the non-locked branch: the arming commit passes through this
+  // effect BEFORE the stream resolves the lock, and clearing there would
+  // erase the intent mid-flight (the exact failure this ref exists to fix).
+  // The flag is consumed on use and re-armed at the next gesture start.
   useEffect(() => {
     if (state !== 'locked') return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && active.closest('[data-slot="voice-note-mic"]')) {
-      rootRef.current?.querySelector<HTMLElement>('[data-slot="voice-note-send"]')?.focus();
-    }
+    if (!focusSendOnLockRef.current) return;
+    focusSendOnLockRef.current = false;
+    rootRef.current?.querySelector<HTMLElement>('[data-slot="voice-note-send"]')?.focus();
   }, [state]);
 
   return (
@@ -640,7 +678,12 @@ export function VoiceNoteRecorder({
       onKeyDown={handleKeyDown}
       {...props}
     >
-      <style>{VOICE_NOTE_RECORDER_CSS}</style>
+      {/* React 19 hoists and dedupes <style> only when BOTH href and
+          precedence are present — precedence alone renders inline per
+          instance, once per recorder on the page. */}
+      <style href='tapra-voice-note-recorder' precedence='tapra-registry'>
+        {VOICE_NOTE_RECORDER_CSS}
+      </style>
       {recording ? (
         <>
           {state === 'held' ? (
@@ -719,7 +762,12 @@ export function VoiceNoteRecorder({
             size='icon'
             aria-label={micLabel}
             disabled={disabled}
-            className={cn('size-9 rounded-full', recording && 'rounded-full')}
+            // touch-none is load-bearing, not polish: the hold-and-slide
+            // gestures die the moment the browser claims the touch for
+            // scrolling or overscroll navigation — the finger's moves never
+            // arrive and the release lands as a commit the user meant as a
+            // cancel. The gesture surface owns the touch from pointerdown.
+            className='size-9 touch-none rounded-full'
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerEnd}

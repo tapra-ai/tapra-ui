@@ -1,12 +1,18 @@
 'use client';
 
-import { useEffect, useState, type HTMLAttributes, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type HTMLAttributes,
+  type MutableRefObject
+} from 'react';
 import { PhoneOff } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { formatClock, type TranscriptWord } from '@/lib/voice-core';
 import { Orb, type OrbAgentState } from '@/components/ui/orb';
-import { TranscriptViewer } from '@/components/ui/transcript-viewer';
+import { TranscriptViewer, type TranscriptSpeaker } from '@/components/ui/transcript-viewer';
 import { ConversationBar, type ConversationBarProps } from '@/components/ui/conversation-bar';
 import { Button } from '@/components/ui/button';
 import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
@@ -38,6 +44,8 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  */
 
 export interface VoiceCallLabels {
+  /** aria-label of the call surface landmark. Default "Voice call". */
+  surface?: string;
   /** aria for the end-call button. Default "End call". */
   endCall?: string;
   /** aria label for the elapsed timer. Default "Call duration". */
@@ -51,6 +59,8 @@ export interface VoiceCallProps extends HTMLAttributes<HTMLDivElement> {
   state?: OrbAgentState;
   /** Transcript words (final and tentative interleaved by time). */
   words?: TranscriptWord[];
+  /** Speaker table for transcript lanes and turn headers (agent/user names). */
+  speakers?: TranscriptSpeaker[];
   /**
    * Mutable playback clock in milliseconds — the zero-render path. Write
    * from your audio element's timeupdate or your session clock; the
@@ -80,9 +90,14 @@ export interface VoiceCallProps extends HTMLAttributes<HTMLDivElement> {
 /** Timer pump rate: seconds granularity needs nothing faster. */
 const TIMER_INTERVAL_MS = 500;
 
+/** SSR-safe layout effect: a mid-session mount must paint the correct elapsed
+    time on the very first frame, never a flash of 0:00. */
+const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
+
 export function VoiceCall({
   state = 'idle',
   words = [],
+  speakers,
   positionRef,
   binding = null,
   startedAt,
@@ -96,14 +111,20 @@ export function VoiceCall({
   className,
   ...props
 }: VoiceCallProps) {
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const timerRef = useRef<HTMLSpanElement | null>(null);
 
-  // The timer is the ONLY render-cadence state in the block — a half-second
-  // tick that re-renders one small text node. The transcript's playback paint
-  // rides positionRef imperatively and never enters React.
-  useEffect(() => {
+  // The timer is imperative, never React state: a half-second tick writes one
+  // text node directly. A state-driven clock would re-render the WHOLE block —
+  // orb, transcript tree, composer — twice per second for one digit's sake,
+  // which is exactly the render-discipline contract the library is built on.
+  // The transcript's playback paint rides positionRef imperatively the same way.
+  useIsomorphicLayoutEffect(() => {
     if (!startedAt) return;
-    const tick = () => setElapsedMs(Math.max(0, Date.now() - startedAt));
+    const element = timerRef.current;
+    if (!element) return;
+    const tick = () => {
+      element.textContent = formatClock(Math.max(0, Date.now() - startedAt) / 1000);
+    };
     tick();
     const interval = setInterval(tick, TIMER_INTERVAL_MS);
     return () => clearInterval(interval);
@@ -116,6 +137,8 @@ export function VoiceCall({
     <div
       data-slot='voice-call'
       data-state={state}
+      role='region'
+      aria-label={labels?.surface ?? 'Voice call'}
       className={cn(
         'flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-card',
         className
@@ -129,19 +152,28 @@ export function VoiceCall({
             data-slot='voice-call-status-dot'
             className={cn(
               'size-2 rounded-full bg-muted-foreground/50 transition-colors',
-              active && 'bg-[var(--voice-agent,var(--primary))]',
+              // Ink-level presence, never the lane surface: --voice-agent is a
+              // SURFACE token (bubble lanes) that merges into the card and
+              // renders the live dot invisible — the token semantics contract
+              // reserves glyph-level presence for --voice-ring.
+              active && 'bg-[var(--voice-ring,var(--primary))]',
               state === 'error' && 'bg-destructive'
             )}
             aria-hidden='true'
           />
           {startedAt ? (
             <span
+              ref={timerRef}
               data-slot='voice-call-timer'
+              role='timer'
               aria-label={labels?.timer ?? 'Call duration'}
               dir='ltr'
               className='text-muted-foreground font-mono text-xs tabular-nums'
             >
-              {formatClock(elapsedMs / 1000)}
+              {/* Static '0:00' at render: the tick corrects it imperatively
+                  before the first interval — keeping render pure and
+                  hydration deterministic. */}
+              {formatClock(0)}
             </span>
           ) : null}
         </div>
@@ -151,6 +183,7 @@ export function VoiceCall({
             size='icon-sm'
             aria-label={labels?.endCall ?? 'End call'}
             onClick={onEndCall}
+            className='relative before:absolute before:-inset-1.5 before:content-[""]'
           >
             <PhoneOff aria-hidden='true' />
           </Button>
@@ -172,19 +205,33 @@ export function VoiceCall({
           agentState={state}
           binding={binding}
           className={cn(
-            'transition-[width,height] duration-500 motion-reduce:transition-none',
+            // The merge is load-bearing: the orb's own error-state fade rides
+            // transition-[opacity,filter], and tailwind-merge keeps exactly ONE
+            // transition-property class. Omitting opacity/filter here would
+            // silently strip the error fade the moment this class lands.
+            'transition-[width,height,opacity,filter] duration-500 motion-reduce:transition-none',
             hasTranscript ? 'size-16' : 'size-24'
           )}
         />
       </div>
 
-      {/* Transcript: the conversation so far, bidi-correct, zero-render playback. */}
+      {/* Transcript: the conversation so far, bidi-correct, zero-render playback.
+          Scrolling belongs to the viewer's own region — a second overflow-auto
+          wrapper here would nest two scroll containers (the double-scrollbar
+          trap) and strand the wrapper scrolling pixels of padding instead of
+          content. The viewer fills the region; the region's padding is a fixed
+          frame outside the scroll surface. */}
       {hasTranscript ? (
         <div
           data-slot='voice-call-transcript'
-          className='border-border min-h-0 flex-1 overflow-y-auto border-t px-4 py-3'
+          className='border-border min-h-0 flex-1 border-t px-4 py-3'
         >
-          <TranscriptViewer words={words} positionRef={positionRef} windowed={false} />
+          <TranscriptViewer
+            words={words}
+            speakers={speakers}
+            positionRef={positionRef}
+            windowed={false}
+          />
         </div>
       ) : null}
 

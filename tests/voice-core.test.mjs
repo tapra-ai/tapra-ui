@@ -19,6 +19,7 @@ import {
   firstStrongDirection,
   formatClock,
   formatClockPrecise,
+  formatTimePosition,
   frequencyBands,
   guessConversionDirection,
   isolateRuns,
@@ -238,12 +239,47 @@ test('formatClock: hostile input clamps', () => {
 
 test('formatClockPrecise: decimal under an hour', () => {
   assert.equal(formatClockPrecise(0), '0:00.0');
-  assert.equal(formatClockPrecise(5.25), '0:05.3'); // toFixed rounds
+  assert.equal(formatClockPrecise(5.25), '0:05.3'); // rounded, not truncated
   assert.equal(formatClockPrecise(65.5), '1:05.5');
+});
+
+test('formatClockPrecise: rounding never emits the impossible 0:60.0', () => {
+  // The rollover defect: modulo-then-round leaks a rounded-up tenth into
+  // the seconds field. Rounding must happen before the minutes split.
+  assert.equal(formatClockPrecise(59.96), '1:00.0');
+  assert.equal(formatClockPrecise(59.9499), '0:59.9');
+  // Rounding across the hour boundary promotes to the hour format, never
+  // to a minutes value that contradicts the exact hours representation.
+  assert.equal(formatClockPrecise(3599.95), '1:00:00');
 });
 
 test('formatClockPrecise: hours fall back to formatClock', () => {
   assert.equal(formatClockPrecise(3600), '1:00:00');
+});
+
+test('formatTimePosition: position of duration, in clock units', () => {
+  assert.equal(formatTimePosition(42, 135), '0:42 of 2:15');
+  assert.equal(formatTimePosition(0, 135), '0:00 of 2:15');
+  assert.equal(formatTimePosition(3661, 3661), '1:01:01 of 1:01:01');
+});
+
+test('formatTimePosition: position never announces out of range', () => {
+  // A slider must not speak past its own valuemax: overshoot clamps.
+  assert.equal(formatTimePosition(200, 135), '2:15 of 2:15');
+  assert.equal(formatTimePosition(-5, 135), '0:00 of 2:15');
+});
+
+test('formatTimePosition: no meaningful duration means no fake context', () => {
+  // Unknown, NaN and zero durations would announce "of 0:00" — a lie about
+  // the media's length. The position speaks alone instead.
+  assert.equal(formatTimePosition(42, 0), '0:42');
+  assert.equal(formatTimePosition(42, NaN), '0:42');
+  assert.equal(formatTimePosition(42, -10), '0:42');
+  assert.equal(formatTimePosition(42, Infinity), '0:42');
+});
+
+test('formatTimePosition: hostile position input clamps', () => {
+  assert.equal(formatTimePosition(NaN, 135), '0:00 of 2:15');
 });
 
 /* ------------------------------ scrub physics ---------------------------- */
@@ -279,6 +315,16 @@ test('timeFromPointer scales ratio by duration', () => {
   assert.equal(timeFromPointer(100, 0, 100, 200), 200);
   // Zero duration still returns a finite non-negative time.
   assert.ok(Number.isFinite(timeFromPointer(50, 0, 100, 0)));
+});
+
+test('timeFromPointer: hostile durations cannot poison the result', () => {
+  // NaN/±Infinity durations (media metadata before loadedmetadata) must not
+  // propagate into the scrubber: the fallback span keeps output finite.
+  for (const duration of [NaN, Infinity, -Infinity, -50]) {
+    const time = timeFromPointer(50, 0, 100, duration);
+    assert.ok(Number.isFinite(time), `duration ${duration} must not yield ${time}`);
+    assert.ok(time >= 0);
+  }
 });
 
 /* ------------------------------ numeric helpers -------------------------- */
@@ -371,6 +417,19 @@ test('peakDecay: rises instantly, falls at decay rate', () => {
   assert.equal(peakDecay(0.25, 0.2, 0.1), 0.2); // never below target
 });
 
+test('peakDecay: dtMs scales the decay for frame-rate independence', () => {
+  // A 120Hz frame (half the reference tick) decays half as much per frame;
+  // a 30Hz frame decays twice as much. Absent or degenerate dtMs falls back
+  // to one nominal 60fps tick — the historical behavior.
+  assert.ok(Math.abs(peakDecay(0.9, 0.2, 0.06, 1000 / 120) - 0.87) < 1e-9);
+  assert.ok(Math.abs(peakDecay(0.9, 0.2, 0.06, 1000 / 30) - 0.78) < 1e-9);
+  assert.equal(peakDecay(0.9, 0.2, 0.1, NaN), peakDecay(0.9, 0.2, 0.1));
+  assert.equal(peakDecay(0.9, 0.2, 0.1, 0), peakDecay(0.9, 0.2, 0.1));
+  assert.equal(peakDecay(0.9, 0.2, 0.1, -5), peakDecay(0.9, 0.2, 0.1));
+  // Attack is always instant regardless of dtMs.
+  assert.equal(peakDecay(0.2, 0.9, 0.1, 33), 0.9);
+});
+
 /* ------------------------------ sentence extraction ---------------------- */
 
 test('extractCompleteSentences: complete sentences extract, tail stays unconsumed', () => {
@@ -416,6 +475,60 @@ test('extractCompleteSentences: whitespace-less runaway flushes whole past the c
   assert.equal(consumed, 700);
   // But a capped-length sentence WITH whitespace keeps waiting for its end.
   assert.deepEqual(extractCompleteSentences('word '.repeat(200).trim()).sentences, []);
+});
+
+/* --------------------------- streaming mode ------------------------------ */
+
+test('extractCompleteSentences streaming: end-of-input never closes the tail', () => {
+  // The canonical stream-corruption case: a pause after "at 3." is mid-token
+  // ("3.5 minutes"), not a sentence end. Complete mode closes it; streaming
+  // must not.
+  const paused = 'The bus arrives at 3.';
+  assert.deepEqual(extractCompleteSentences(paused).sentences, ['The bus arrives at 3.']);
+  assert.deepEqual(extractCompleteSentences(paused, { streaming: true }).sentences, []);
+  // And when the rest of the token arrives, no boundary ever splits inside it.
+  assert.deepEqual(
+    extractCompleteSentences('The bus arrives at 3.5 minutes', { streaming: true }).sentences,
+    []
+  );
+});
+
+test('extractCompleteSentences streaming: whitespace boundaries still close', () => {
+  // Real whitespace means the writer moved past the token — the sentence is
+  // genuinely complete even mid-stream.
+  const { sentences, consumed } = extractCompleteSentences('First done. Second sti', {
+    streaming: true
+  });
+  assert.deepEqual(sentences, ['First done.']);
+  assert.equal(consumed, 'First done. '.length);
+});
+
+test('extractCompleteSentences streaming: end-of-stream closure is the caller flush', () => {
+  // The streaming contract composes with growth: once the text has moved
+  // past the pause, extraction catches up exactly as complete mode would.
+  const early = extractCompleteSentences('The bus arrives at 3.', { streaming: true });
+  assert.equal(early.consumed, 0);
+  const late = extractCompleteSentences('The bus arrives at 3.5 minutes. Next', {
+    streaming: true
+  });
+  assert.deepEqual(late.sentences, ['The bus arrives at 3.5 minutes.']);
+});
+
+test('extractCompleteSentences streaming: the runaway cap still applies', () => {
+  // Bounded latency is a hard guarantee in both modes: a whitespace-less
+  // cascade never grows the announcement queue forever.
+  const runaway = 'x'.repeat(700);
+  assert.deepEqual(extractCompleteSentences(runaway, { streaming: true }).sentences, [runaway]);
+});
+
+test('extractCompleteSentences streaming: Arabic and quoting rules unchanged', () => {
+  assert.deepEqual(extractCompleteSentences('شنوة؟ ماشي. باهي', { streaming: true }).sentences, [
+    'شنوة؟',
+    'ماشي.'
+  ]);
+  assert.deepEqual(extractCompleteSentences('قال "مرحبا." ثم', { streaming: true }).sentences, [
+    'قال "مرحبا."'
+  ]);
 });
 
 /* ------------------------------ peak downsampling ------------------------ */
@@ -467,6 +580,24 @@ test('arabiziToArabic: longest-match wins over single letters', () => {
   assert.equal(arabiziToArabic('ch'), 'ش');
   assert.equal(arabiziToArabic('kh'), 'خ');
   assert.equal(arabiziToArabic('gh'), 'غ');
+});
+
+test('arabiziToArabic: the ow digraph reads و in core vocabulary', () => {
+  // "chnowa" is the canonical Derja word for this failure mode: without the
+  // digraph the trailing w becomes a second و and core vocabulary doubles.
+  assert.equal(arabiziToArabic('chnowa'), 'شنوا');
+  assert.equal(arabiziToArabic('ou'), 'و');
+  assert.equal(arabiziToArabic('ow'), 'و');
+});
+
+test('arabiziToArabic: documented limitations are the honest contract', () => {
+  // These assertions pin the KNOWN-BAD outputs documented in the module
+  // header — not because they are correct language, but because silent
+  // improvement of the heuristic would invalidate every consumer's cached
+  // drafts. If the heuristic ever gains model knowledge, update these.
+  assert.equal(arabiziToArabic('tickets'), 'تيككيتس'); // gemination never collapses
+  assert.equal(arabiziToArabic('2024'), 'ء0ء4'); // digits corrupt inside numbers
+  assert.equal(arabiziToArabic('window'), 'ويندو'); // ow digraph fires in loanwords
 });
 
 test('arabiziToArabic: case-insensitive and mixed-script passthrough', () => {

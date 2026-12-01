@@ -1,3 +1,11 @@
+// Avatar is client-only and the directive is honest about it: Base UI's
+// Avatar tracks image loading status in React state and context
+// (useState/useEffect inside AvatarRoot, AvatarImage and AvatarFallback),
+// so the primitive can never server-render its meaningful behavior — an
+// image that swaps for a fallback after decode. The wrapper carries its own
+// 'use client' (matching upstream shadcn) rather than relying on the
+// library's internal directives: it keeps the client boundary explicit at
+// the file consumers actually own and edit.
 'use client';
 
 import { Avatar as AvatarPrimitive } from '@base-ui/react/avatar';

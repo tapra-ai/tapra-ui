@@ -1,6 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from 'react';
 import { AudioLines, Ellipsis, Loader2, Mic, MicOff } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -45,8 +52,9 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  * - The media slot's width glides between its icon width and its waveform
  *   width (never auto, so the transition actually runs): the button grows
  *   organically instead of jumping 80px the moment audio starts, and on exit
- *   the closing slot wipes the waveform away — a visible outro with zero
- *   mount-window bookkeeping.
+ *   the waveform stays mounted for exactly the width transition's duration,
+ *   so the closing slot visibly wipes it away — re-entering a wave state
+ *   mid-wipe cancels the unmount, so the reversal is continuous.
  * - The ring enters with a one-shot keyframe that animates outline-width
  *   FROM zero-width/transparent TOWARD the live calc() values — keyframes
  *   run once and hand control back to the per-frame custom property, so the
@@ -102,6 +110,30 @@ type VoiceButtonSize = 'default' | 'sm' | 'lg' | 'icon';
 const VOICE_BUTTON_CSS = `
 [data-slot='voice-button'] {
   --voice-level: 0;
+  position: relative;
+}
+/* Hit-area floor: at least 40px in both axes without inflating the visual
+   chrome — the pseudo-element extends the clickable region invisibly, and
+   the expansion stays inside the standard 12px layout gap so neighbors are
+   never overlapped. lg is 40px tall and wider than 40 already. The values
+   carry a +1px compensation: the pseudo resolves against the padding box,
+   so the 1px border eats into the expansion otherwise. */
+[data-slot='voice-button'][data-size='default']::before {
+  content: '';
+  position: absolute;
+  inset-block: -3px;
+  inset-inline: 0;
+}
+[data-slot='voice-button'][data-size='sm']::before {
+  content: '';
+  position: absolute;
+  inset-block: -7px;
+  inset-inline: -4px;
+}
+[data-slot='voice-button'][data-size='icon']::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
 }
 @keyframes tapra-voice-button-ring-in {
   from {
@@ -122,7 +154,32 @@ const VOICE_BUTTON_CSS = `
   transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 [data-slot='voice-button'][data-state='speaking'] [data-slot='live-waveform'] {
-  --waveform-color: var(--voice-agent, var(--primary));
+  /* Ink-level presence chains --voice-ring, never --voice-agent: the agent
+     token is a SURFACE color (lane backgrounds) that merges into the very
+     fills it would paint on — meter bars are ink and must stay legible on
+     every variant, saturated fills included. */
+  --waveform-color: var(--voice-ring, var(--primary));
+}
+/* The resting-listening affordance. While the state is listening but the
+   input is silent, the slot's flat baseline bars alone read as dead space —
+   worst in a ghost-variant composer strip, where nothing else signals a live
+   voice control. The mic glyph (the button's own resting icon) rides the
+   slot until real speech arrives: --voice-level is written imperatively by
+   the ring loop at rAF rate (zero React renders), so the glyph crossfades
+   out the instant the user's voice lands and resurfaces gently in longer
+   pauses — the honest "still listening" read, never dead space. The 5x
+   multiplier puts the fade-out well inside speech levels, and the 240ms
+   transition smooths the calc so speech-pause resurfacing breathes instead
+   of flickering. Under reduced motion there is no level loop, the glyph
+   simply stays — matching the waveform's own frozen frame. */
+[data-slot='voice-button-resting-mic'] {
+  opacity: calc(1 - (var(--voice-level, 0) * 5));
+  transition: opacity 240ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='voice-button-resting-mic'] {
+    transition: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   [data-slot='voice-button'][data-state='listening'] {
@@ -238,9 +295,19 @@ function stateIconKey(state: VoiceButtonState): IconKey {
 function IconGlyph({ iconKey, sizeClass }: { iconKey: IconKey; sizeClass: string }) {
   switch (iconKey) {
     case 'connecting':
-      return <Loader2 aria-hidden='true' className={cn(sizeClass, 'animate-spin')} />;
+      return (
+        <Loader2
+          aria-hidden='true'
+          className={cn(sizeClass, 'animate-spin motion-reduce:animate-none')}
+        />
+      );
     case 'thinking':
-      return <Ellipsis aria-hidden='true' className={cn(sizeClass, 'animate-pulse')} />;
+      return (
+        <Ellipsis
+          aria-hidden='true'
+          className={cn(sizeClass, 'animate-pulse motion-reduce:animate-none')}
+        />
+      );
     case 'speaking':
       return <AudioLines aria-hidden='true' className={sizeClass} />;
     case 'error':
@@ -305,13 +372,19 @@ export function VoiceButton({
     let running = false;
     let inView = true;
     let display = 0;
+    let lastTime = 0;
     // Reusable scratch frame — the ring reads the analyser itself because in
     // icon size there is no waveform consuming the stream, and level() only
     // updates when SOMETHING reads. No allocation per frame.
     const scratch = new Float32Array(2048) as Float32Array<ArrayBuffer>;
 
-    const tick = () => {
+    const tick = (time: number) => {
       if (!running) return;
+      // Frame-rate compensation: the reference decay of 0.06 is tuned for
+      // 60fps; at 120Hz an unscaled decay releases twice as fast. Attack is
+      // already instant (peak-tracing), only release needs the dt scaling.
+      const dt = lastTime ? Math.min(100, time - lastTime) : 1000 / 60;
+      lastTime = time;
       const analyser = bindingRef.current;
       let level = 0;
       if (analyser?.node) {
@@ -324,7 +397,9 @@ export function VoiceButton({
       }
       const target = clamp01(level * LEVEL_GAIN);
       // Peak-tracing decay: speech onset swells instantly, release falls gently.
-      display = peakDecay(display, target, 0.06);
+      // dt is the exact frame interval, so the 60fps reference decay reads
+      // identically at 30Hz and 144Hz.
+      display = peakDecay(display, target, 0.06, dt);
       element.style.setProperty('--voice-level', display.toFixed(3));
       raf = requestAnimationFrame(tick);
     };
@@ -359,13 +434,39 @@ export function VoiceButton({
 
   const waveformActive =
     size !== 'icon' && (state === 'listening' || state === 'thinking' || state === 'speaking');
+
+  // The outro mount-hold: when the wave states end, the waveform stays
+  // mounted for exactly the width transition's duration, so the closing slot
+  // visibly wipes it away instead of the bars vanishing the same frame the
+  // state flips. Re-entering a wave state mid-wipe cancels the unmount, so
+  // the reversal is continuous. Under reduced motion there is no wipe to
+  // show (the width snaps), so the wave unmounts immediately.
+  const [waveMounted, setWaveMounted] = useState(waveformActive);
+  useEffect(() => {
+    if (waveformActive) {
+      setWaveMounted(true);
+      return;
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setWaveMounted(false);
+      return;
+    }
+    const timeout = window.setTimeout(() => setWaveMounted(false), 340);
+    return () => window.clearTimeout(timeout);
+  }, [waveformActive]);
+
   const activeIcon = stateIconKey(state);
   // Icon layers yield to the waveform in bar sizes: same slot, one surface.
   const iconsActive = !waveformActive;
 
   return (
     <>
-      <style>{VOICE_BUTTON_CSS}</style>
+      {/* React 19 hoists and dedupes <style> only when BOTH href and
+          precedence are present — without them every mounted VoiceButton
+          inlines a duplicate copy of the stylesheet. */}
+      <style href='tapra-voice-button' precedence='tapra-registry'>
+        {VOICE_BUTTON_CSS}
+      </style>
       <Button
         data-slot='voice-button'
         data-state={state}
@@ -391,7 +492,14 @@ export function VoiceButton({
           aria-hidden='true'
           className={cn('relative grid place-items-center overflow-hidden', SLOT_HEIGHT[size])}
           style={{
-            width: `${size === 'icon' ? SLOT_REST_WIDTH[size] : waveformActive ? SLOT_OPEN_WIDTH[size] : SLOT_REST_WIDTH[size]}px`
+            width: `${size === 'icon' ? SLOT_REST_WIDTH[size] : waveformActive ? SLOT_OPEN_WIDTH[size] : SLOT_REST_WIDTH[size]}px`,
+            // Compression floor: when a parent flex row squeezes the button
+            // (the conversation-bar at phone widths), this slot yields BEFORE
+            // the sibling text input does — but never below the icon's own
+            // rest width, so a compressed button always still reads as a
+            // working mic control. The width animation interpolates within
+            // [rest, open] anyway, so the floor never disturbs the glide.
+            minWidth: `${SLOT_REST_WIDTH[size]}px`
           }}
         >
           {ICON_KEYS.map((iconKey) => (
@@ -409,7 +517,7 @@ export function VoiceButton({
               <IconGlyph iconKey={iconKey} sizeClass={ICON_SIZE_CLASS[size]} />
             </span>
           ))}
-          {waveformActive ? (
+          {waveMounted ? (
             <LiveWaveform
               binding={binding}
               processing={state === 'thinking'}
@@ -424,6 +532,23 @@ export function VoiceButton({
               className={cn('absolute inset-0 text-current', waveformClassName)}
             />
           ) : null}
+          {/* The resting-listening mic: while the waveform is live but the
+              input is silent, the flat baseline alone reads as dead space in
+              the slot. This overlay keeps the mic glyph present, painted
+              over the canvas and crossfaded out by the rAF --voice-level
+              the moment real speech arrives — the visual answer to "did it
+              hear me?" before the first word. listening only: thinking and
+              speaking have their own busy semantics and want no mic. Must be
+              positioned (absolute) to paint over the absolutely-positioned
+              waveform canvas. */}
+          {state === 'listening' && size !== 'icon' ? (
+            <span
+              data-slot='voice-button-resting-mic'
+              className='absolute inset-0 flex items-center justify-center'
+            >
+              <Mic aria-hidden='true' className={ICON_SIZE_CLASS[size]} />
+            </span>
+          ) : null}
         </span>
         {label ? (
           <span data-slot='voice-button-label' className='min-w-0 truncate'>
@@ -433,7 +558,10 @@ export function VoiceButton({
         {trailing && !waveformActive ? (
           <span data-slot='voice-button-trailing' className='min-w-0 shrink-0'>
             {typeof trailing === 'string' ? (
-              <kbd className='text-muted-foreground font-mono text-[10px] font-medium select-none'>
+              // Opacity, never a surface token: the hint must read on EVERY
+              // variant — muted-foreground assumes a neutral surface and is
+              // illegible on a primary fill.
+              <kbd className='font-mono text-[10px] font-medium opacity-70 select-none'>
                 {trailing}
               </kbd>
             ) : (
