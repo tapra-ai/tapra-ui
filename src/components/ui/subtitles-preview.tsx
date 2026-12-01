@@ -165,6 +165,14 @@ export function SubtitlesPreview({
   useEffect(() => {
     if (!timed) return;
     let raf = 0;
+    let idleTimer = 0;
+    let lastClockMs = Number.NaN;
+    /* A frozen clock (paused transport, static freeze demos) must not spin a
+       compositor beat forever: when time has not advanced since the last
+       paint and nothing is pending, the loop hibernates into a cheap poll
+       and re-engages rAF the moment the clock moves again. Playback and
+       scrubbing never see this path — their clock changes every frame. */
+    const IDLE_POLL_MS = 250;
 
     /** Binary search: the cue containing ms, or -1 in gaps. */
     const cueAt = (ms: number): number => {
@@ -187,14 +195,24 @@ export function SubtitlesPreview({
     };
 
     const paint = () => {
-      raf = requestAnimationFrame(paint);
       const ms = positionFor();
-      if (ms === null) return;
+      if (ms === null) {
+        raf = requestAnimationFrame(paint);
+        return;
+      }
+      const previousMs = lastClockMs;
+      lastClockMs = ms;
+      const clockMoved = ms !== previousMs;
       const root = rootRef.current;
-      if (!root) return;
+      if (!root) {
+        raf = requestAnimationFrame(paint);
+        return;
+      }
 
       const index = cueAt(ms);
+      let activeChanged = false;
       if (index !== activeRef.current) {
+        activeChanged = true;
         if (activeRef.current >= 0) {
           root
             .querySelector(`[data-cue-index="${activeRef.current}"]`)
@@ -206,7 +224,16 @@ export function SubtitlesPreview({
         }
       }
 
-      if (!karaoke || index < 0) return;
+      if (!karaoke || index < 0) {
+        /* Even without karaoke the frontier cannot change while the clock is
+           frozen — hibernate the same way. */
+        if (!clockMoved && !activeChanged) {
+          idleTimer = window.setTimeout(paint, IDLE_POLL_MS);
+        } else {
+          raf = requestAnimationFrame(paint);
+        }
+        return;
+      }
       // Karaoke frontier inside the active cue, three states per word:
       //   current  — the word being spoken right now (t0 <= ms < t1)
       //   lit      — already spoken (ms >= t1)
@@ -216,7 +243,11 @@ export function SubtitlesPreview({
       // is lying.
       const cue = cuesRef.current[index];
       const container = root.querySelector(`[data-cue-index="${index}"]`);
-      if (!cue?.words?.length || !container) return;
+      if (!cue?.words?.length || !container) {
+        raf = requestAnimationFrame(paint);
+        return;
+      }
+      let frontierMoving = activeChanged;
       const spans = container.querySelectorAll<HTMLElement>('[data-word-index]');
       spans.forEach((span) => {
         const wordIndex = Number(span.dataset.wordIndex);
@@ -229,17 +260,31 @@ export function SubtitlesPreview({
         const lit = span.hasAttribute('data-lit');
         const current = span.hasAttribute('data-current');
         if (isLit !== lit) {
+          frontierMoving = true;
           if (isLit) span.setAttribute('data-lit', '');
           else span.removeAttribute('data-lit');
         }
         if (isCurrent !== current) {
+          frontierMoving = true;
           if (isCurrent) span.setAttribute('data-current', '');
           else span.removeAttribute('data-current');
         }
       });
+      /* Hibernation: the clock did not move and nothing repainted — no state
+         can change before the clock advances, so poll cheaply instead of
+         beating the compositor. The first poll tick that sees the clock move
+         re-engages rAF; worst-case added latency is one poll interval. */
+      if (!clockMoved && !frontierMoving) {
+        idleTimer = window.setTimeout(paint, IDLE_POLL_MS);
+      } else {
+        raf = requestAnimationFrame(paint);
+      }
     };
     raf = requestAnimationFrame(paint);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(idleTimer);
+    };
   }, [timed, karaoke, positionFor]);
 
   if (!cues.length) return null;
@@ -272,7 +317,7 @@ export function SubtitlesPreview({
           key={view.key}
           data-cue-index={index}
           className={cn(
-            'hidden max-w-full rounded-none px-3 py-1 text-center',
+            'hidden max-w-full rounded-md px-3 py-1 text-center',
             'data-[active]:block',
             'bg-[var(--subtitle-bg,rgba(0,0,0,0.72))] text-[var(--subtitle-color,#ffffff)]'
           )}

@@ -1,0 +1,280 @@
+{
+  "generatedAt": "2026-12-01T13:01:46.765Z",
+  "canonical": false,
+  "base": "http://localhost:4200",
+  "durationMs": 45556,
+  "budgetsFile": "/root/work/personal/tapra-website/ui/perf/budgets.json",
+  "cells": ["cheap-android", "baseline"],
+  "routes": ["/", "/personas", "/orb", "/response"],
+  "results": [
+    {
+      "cell": "baseline",
+      "route": "/",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 45,
+        "load": 245,
+        "responseEnd": 11,
+        "firstContentfulPaint": 204,
+        "largestContentfulPaint": 204
+      },
+      "tbtMs": 56,
+      "longTaskCount": 2,
+      "jsBytes": 388492,
+      "jsPostLoadBytes": 55140,
+      "jsDecodedBytes": 439732,
+      "jsCount": 13,
+      "totalBytes": 779687,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 619,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 4836
+    },
+    {
+      "cell": "baseline",
+      "route": "/orb",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 32,
+        "load": 140,
+        "responseEnd": 8,
+        "firstContentfulPaint": 92,
+        "largestContentfulPaint": 92
+      },
+      "tbtMs": 0,
+      "longTaskCount": 1,
+      "jsBytes": 439538,
+      "jsPostLoadBytes": 4094,
+      "jsDecodedBytes": 439732,
+      "jsCount": 13,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 1267,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 4690
+    },
+    {
+      "cell": "baseline",
+      "route": "/personas",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 96,
+        "load": 149,
+        "responseEnd": 12,
+        "firstContentfulPaint": 132,
+        "largestContentfulPaint": 132
+      },
+      "tbtMs": 1,
+      "longTaskCount": 1,
+      "jsBytes": 156932,
+      "jsPostLoadBytes": 286700,
+      "jsDecodedBytes": 439732,
+      "jsCount": 13,
+      "totalBytes": 826656,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4752
+    },
+    {
+      "cell": "baseline",
+      "route": "/response",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 84,
+        "load": 165,
+        "responseEnd": 7,
+        "firstContentfulPaint": 108,
+        "largestContentfulPaint": 108
+      },
+      "tbtMs": 5,
+      "longTaskCount": 1,
+      "jsBytes": 439538,
+      "jsPostLoadBytes": 4094,
+      "jsDecodedBytes": 439732,
+      "jsCount": 13,
+      "totalBytes": 978116,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 36,
+      "callbacksInWindow": 36,
+      "fps": 12,
+      "animated": true,
+      "error": null,
+      "durationMs": 4726
+    },
+    {
+      "cell": "cheap-android",
+      "route": "/",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2622,
+        "load": 15033,
+        "responseEnd": 1375,
+        "firstContentfulPaint": 2412,
+        "largestContentfulPaint": 2412
+      },
+      "tbtMs": 975,
+      "longTaskCount": 5,
+      "jsBytes": 388492,
+      "jsPostLoadBytes": 0,
+      "jsDecodedBytes": 385492,
+      "jsCount": 10,
+      "totalBytes": 703577,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 90,
+      "callbacksInWindow": 305,
+      "fps": 30,
+      "animated": true,
+      "error": null,
+      "durationMs": 20138
+    },
+    {
+      "cell": "cheap-android",
+      "route": "/orb",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2390,
+        "load": 12382,
+        "responseEnd": 843,
+        "firstContentfulPaint": 2396,
+        "largestContentfulPaint": 2396
+      },
+      "tbtMs": 419,
+      "longTaskCount": 2,
+      "jsBytes": 439538,
+      "jsPostLoadBytes": 0,
+      "jsDecodedBytes": 435938,
+      "jsCount": 12,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 181,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 17037
+    },
+    {
+      "cell": "cheap-android",
+      "route": "/personas",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2554,
+        "load": 7490,
+        "responseEnd": 1200,
+        "firstContentfulPaint": 2496,
+        "largestContentfulPaint": 2496
+      },
+      "tbtMs": 161,
+      "longTaskCount": 1,
+      "jsBytes": 156932,
+      "jsPostLoadBytes": 0,
+      "jsDecodedBytes": 154532,
+      "jsCount": 8,
+      "totalBytes": 318744,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 12118
+    },
+    {
+      "cell": "cheap-android",
+      "route": "/response",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2461,
+        "load": 16019,
+        "responseEnd": 1287,
+        "firstContentfulPaint": 2452,
+        "largestContentfulPaint": 2452
+      },
+      "tbtMs": 450,
+      "longTaskCount": 4,
+      "jsBytes": 439538,
+      "jsPostLoadBytes": 0,
+      "jsDecodedBytes": 435938,
+      "jsCount": 12,
+      "totalBytes": 755087,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 19,
+      "callbacksInWindow": 19,
+      "fps": 6.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 20601
+    }
+  ],
+  "violations": [],
+  "warnings": [
+    "baseline /response: animating at 12fps below floor 30fps (non-canonical run — machine noise possible)",
+    "cheap-android /response: animating at 6.3fps below floor 24fps (non-canonical run — machine noise possible)"
+  ]
+}

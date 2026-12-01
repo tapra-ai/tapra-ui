@@ -1,0 +1,47 @@
+{
+  "_meta": {
+    "about": "Worst-case-matrix performance budgets for the Tapra UI docs app. Enforced by ui/scripts/check-perf.mjs against ui/perf/last-report.json measurements.",
+    "ratchet": "Budgets only TIGHTEN. Loosening any number requires a written justification in the PR that changes this file, and machine-independent budgets (jsKiB, consoleErrors, overflow) may never loosen without removing the regression itself. Machine-dependent numbers (timings, fps, tbt) are calibrated for an idle machine running the canonical pass — they are not license to get slower on fast hardware.",
+    "provisional": "Every budget below is PROVISIONAL: derived from light validation runs (2026-12-01, non-canonical, machine under parallel load, STALE production build missing /studio) plus roughly 25% headroom. The parent agent replaces them with canonical-derived values at final integration. Treat violations of provisional budgets as signal, not proof.",
+    "semantics": {
+      "jsKiB": "First-load JavaScript wire bytes (compressed transferSize, deduped by URL) that arrived before the load event — what initial render and hydration needed — in KiB, per route, in EVERY cell. Wire bytes are machine-independent, so this is one universal budget. Post-load bytes (mostly Link prefetch burn) are measured and reported as +post but not yet budgeted: prefetch tuning is a parent-track decision. Overridable per route in routeOverrides.",
+      "consoleErrors": "Console errors + page errors combined, per route per cell. Always zero — no override, no exception. Failed requests are reported but not budgeted (server/infrastructure noise); a failure count above 2 per route is printed as a warning.",
+      "overflow": "Horizontal overflow at rest or after animation settle, per route per cell. Always zero pixels — no override, no exception. This is the core cheap-phone correctness gate.",
+      "fpsMinWhenAnimating": "Compositing beats per second over a 3s window starting ~1.5s after load, enforced only on pages whose components actually animate in that window. Streaming demos animate mid-window by design — this is the sustained-use cost a weak user sits in. A parked page is healthy and exempt. Not enforced under the reduced-motion variant (correct behavior there is to animate less or not at all — post-fix, paused demos fully hibernate).",
+      "tbtMsMax": "Total blocking time (long-task time beyond 50ms each) accumulated from navigation through the fps window. Machine-dependent: canonical values only.",
+      "loadMsMax / dclMsMax": "Navigation timings in ms. Machine-dependent and network-emulated: canonical values only. domContentLoaded is the tap-response proxy; load includes everything.",
+      "classes": "baseline applies to the baseline profile; weak applies to cheap-android AND old-laptop (the users this matrix exists for)."
+    },
+    "calibration": {
+      "jsKiB 540": "light runs measured 429-433 KiB initial on every component route (uniform — zero per-page splitting, see findings) + 25% headroom",
+      "loadMsMax 45000/weak": "cheap-android slow-3G measured 12.4-16.5s load; heavy pages may be slower canonically; 2.7x headroom over worst measured",
+      "dclMsMax 20000/weak": "measured 2.3-4.1s + huge headroom — dcl misses are catastrophic-UX signals, not marginal ones",
+      "tbtMsMax": "measured 400-1200ms (cheap-android), 130-780ms (old-laptop), 0-180ms (baseline) + ~2x headroom for machine noise",
+      "fps floors": "canvas visualizer pages held 55-60fps under 6x throttle in light runs; streaming-demo pages measured 6-15fps everywhere and are the known-rotten outlier class (see findings — fix is parent's). 24fps floor is the cinematic minimum; provisional violators on the rotten class are expected until the fix lands."
+    }
+  },
+  "universal": {
+    "jsKiB": 540,
+    "consoleErrors": 0,
+    "overflowPx": 0
+  },
+  "classes": {
+    "baseline": {
+      "fpsMinWhenAnimating": 30,
+      "tbtMsMax": 1500,
+      "loadMsMax": 8000,
+      "dclMsMax": 4000
+    },
+    "weak": {
+      "fpsMinWhenAnimating": 24,
+      "tbtMsMax": 12000,
+      "loadMsMax": 45000,
+      "dclMsMax": 20000
+    }
+  },
+  "routeOverrides": {
+    "/": { "jsKiB": 540 },
+    "/personas": { "jsKiB": 540 },
+    "/studio": { "jsKiB": 800 }
+  }
+}

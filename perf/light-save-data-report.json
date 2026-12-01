@@ -1,0 +1,853 @@
+{
+  "generatedAt": "2026-12-01T12:51:08.965Z",
+  "canonical": false,
+  "base": "http://localhost:4200",
+  "durationMs": 239439,
+  "budgetsFile": "/root/work/personal/tapra-website/ui/perf/budgets.json",
+  "cells": ["cheap-android+save-data"],
+  "routes": [
+    "/",
+    "/personas",
+    "/studio",
+    "/voice-core",
+    "/use-audio-analyser",
+    "/waveform",
+    "/live-waveform",
+    "/bar-visualizer",
+    "/matrix",
+    "/orb",
+    "/audio-player",
+    "/scrub-bar",
+    "/voice-button",
+    "/speech-input",
+    "/mic-selector",
+    "/voice-picker",
+    "/message",
+    "/conversation",
+    "/conversation-bar",
+    "/response",
+    "/shimmering-text",
+    "/transcript-viewer",
+    "/subtitles-preview",
+    "/arabizi-flip",
+    "/emotion-tag-editor",
+    "/voice-call"
+  ],
+  "results": [
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2756,
+        "load": 15035,
+        "responseEnd": 1432,
+        "firstContentfulPaint": 2496
+      },
+      "tbtMs": 1069,
+      "longTaskCount": 6,
+      "jsBytes": 404445,
+      "jsDecodedBytes": 401145,
+      "jsCount": 11,
+      "totalBytes": 703577,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 78,
+      "callbacksInWindow": 268,
+      "fps": 26,
+      "animated": true,
+      "error": null,
+      "durationMs": 20179
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/arabizi-flip",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2521,
+        "load": 13916,
+        "responseEnd": 583,
+        "firstContentfulPaint": 2516
+      },
+      "tbtMs": 494,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 659538,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 18504
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/audio-player",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2433,
+        "load": 12441,
+        "responseEnd": 1051,
+        "firstContentfulPaint": 2428
+      },
+      "tbtMs": 1230,
+      "longTaskCount": 4,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 577199,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17065
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/bar-visualizer",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2372,
+        "load": 12793,
+        "responseEnd": 761,
+        "firstContentfulPaint": 2460
+      },
+      "tbtMs": 387,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 601350,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 360,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 17384
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/conversation",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2567,
+        "load": 13942,
+        "responseEnd": 731,
+        "firstContentfulPaint": 2536
+      },
+      "tbtMs": 447,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 659538,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 45,
+      "callbacksInWindow": 45,
+      "fps": 15,
+      "animated": true,
+      "error": null,
+      "durationMs": 18537
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/conversation-bar",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2476,
+        "load": 13939,
+        "responseEnd": 763,
+        "firstContentfulPaint": 2476
+      },
+      "tbtMs": 447,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 659538,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 18521
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/emotion-tag-editor",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2561,
+        "load": 13938,
+        "responseEnd": 644,
+        "firstContentfulPaint": 2556
+      },
+      "tbtMs": 469,
+      "longTaskCount": 3,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 659538,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 18525
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/live-waveform",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2439,
+        "load": 12416,
+        "responseEnd": 879,
+        "firstContentfulPaint": 2444
+      },
+      "tbtMs": 415,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 181,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 17015
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/matrix",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2463,
+        "load": 12909,
+        "responseEnd": 1374,
+        "firstContentfulPaint": 2464
+      },
+      "tbtMs": 659,
+      "longTaskCount": 4,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 601350,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17513
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/message",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2474,
+        "load": 14354,
+        "responseEnd": 701,
+        "firstContentfulPaint": 2480
+      },
+      "tbtMs": 404,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 679426,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 18940
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/mic-selector",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2471,
+        "load": 12941,
+        "responseEnd": 1551,
+        "firstContentfulPaint": 2468
+      },
+      "tbtMs": 416,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 601350,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17526
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/orb",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2446,
+        "load": 12384,
+        "responseEnd": 848,
+        "firstContentfulPaint": 2384
+      },
+      "tbtMs": 451,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 181,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 17038
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/personas",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2626,
+        "load": 7521,
+        "responseEnd": 1046,
+        "firstContentfulPaint": 2548
+      },
+      "tbtMs": 178,
+      "longTaskCount": 1,
+      "jsBytes": 172885,
+      "jsDecodedBytes": 170185,
+      "jsCount": 9,
+      "totalBytes": 318744,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 12146
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/response",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2439,
+        "load": 16024,
+        "responseEnd": 1288,
+        "firstContentfulPaint": 2436
+      },
+      "tbtMs": 491,
+      "longTaskCount": 4,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 755087,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 18,
+      "callbacksInWindow": 18,
+      "fps": 6,
+      "animated": true,
+      "error": null,
+      "durationMs": 20630
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/scrub-bar",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2543,
+        "load": 12795,
+        "responseEnd": 672,
+        "firstContentfulPaint": 2548
+      },
+      "tbtMs": 465,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 601350,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17381
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/shimmering-text",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2551,
+        "load": 14354,
+        "responseEnd": 672,
+        "firstContentfulPaint": 2540
+      },
+      "tbtMs": 465,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 679426,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 18959
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/speech-input",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2426,
+        "load": 12440,
+        "responseEnd": 1083,
+        "firstContentfulPaint": 2420
+      },
+      "tbtMs": 463,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17026
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/studio",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 505,
+        "load": 12044,
+        "responseEnd": 468,
+        "firstContentfulPaint": 10720
+      },
+      "tbtMs": 235,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 501955,
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 16626
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/subtitles-preview",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2511,
+        "load": 12378,
+        "responseEnd": 673,
+        "firstContentfulPaint": 2504
+      },
+      "tbtMs": 475,
+      "longTaskCount": 3,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 577663,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 900,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 16961
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/transcript-viewer",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 4134,
+        "load": 16542,
+        "responseEnd": 4066,
+        "firstContentfulPaint": 2552
+      },
+      "tbtMs": 457,
+      "longTaskCount": 3,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 758886,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 362,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 21156
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/use-audio-analyser",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2490,
+        "load": 12387,
+        "responseEnd": 586,
+        "firstContentfulPaint": 2488
+      },
+      "tbtMs": 412,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 16966
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/voice-button",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2536,
+        "load": 12386,
+        "responseEnd": 732,
+        "firstContentfulPaint": 2504
+      },
+      "tbtMs": 441,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17009
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/voice-call",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2545,
+        "load": 12385,
+        "responseEnd": 613,
+        "firstContentfulPaint": 2548
+      },
+      "tbtMs": 444,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 181,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 16976
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/voice-core",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2513,
+        "load": 12400,
+        "responseEnd": 690,
+        "firstContentfulPaint": 2516
+      },
+      "tbtMs": 426,
+      "longTaskCount": 2,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 17012
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/voice-picker",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2502,
+        "load": 15988,
+        "responseEnd": 1258,
+        "firstContentfulPaint": 2504
+      },
+      "tbtMs": 685,
+      "longTaskCount": 3,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 755087,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 20560
+    },
+    {
+      "cell": "cheap-android+save-data",
+      "route": "/waveform",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 2341,
+        "load": 12351,
+        "responseEnd": 698,
+        "firstContentfulPaint": 2340
+      },
+      "tbtMs": 433,
+      "longTaskCount": 3,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 581462,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 16959
+    }
+  ],
+  "violations": [
+    "cheap-android+save-data /studio: 1 console/page errors — Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "warnings": [
+    "cheap-android+save-data /conversation: animating at 15fps below floor 24fps (non-canonical run — machine noise possible)",
+    "cheap-android+save-data /response: animating at 6fps below floor 24fps (non-canonical run — machine noise possible)"
+  ]
+}

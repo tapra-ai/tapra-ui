@@ -75,7 +75,7 @@ function Transport({
         type='button'
         onClick={onToggle}
         aria-label={playing ? 'Pause' : 'Play'}
-        className='bg-primary text-primary-foreground inline-flex h-8 items-center gap-1.5 rounded-none px-3 text-xs font-semibold transition-transform active:scale-95'
+        className='bg-primary text-primary-foreground inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-transform active:scale-95'
       >
         {playing ? (
           <Pause className='size-3.5' aria-hidden='true' />
@@ -89,7 +89,7 @@ function Transport({
           type='button'
           onClick={onReset}
           aria-label='Restart'
-          className='border-border text-muted-foreground hover:text-foreground inline-flex h-8 items-center gap-1.5 rounded-none border px-2.5 text-xs font-medium transition-colors'
+          className='border-border text-muted-foreground hover:text-foreground inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors'
         >
           <RotateCcw className='size-3.5' aria-hidden='true' />
           Reset
@@ -252,7 +252,7 @@ export function TranscriptPlayback() {
           click any word to seek · scroll to break follow
         </span>
       </Transport>
-      <div className='border-border bg-card h-80 overflow-hidden rounded-none border p-4'>
+      <div className='border-border bg-card h-80 overflow-hidden rounded-lg border p-4'>
         <TranscriptViewer
           words={words}
           speakers={[
@@ -332,7 +332,7 @@ export function TranscriptStreaming() {
 
   return (
     <div className='w-full max-w-2xl space-y-3'>
-      <div className='border-border bg-card h-56 overflow-hidden rounded-none border p-4'>
+      <div className='border-border bg-card h-56 overflow-hidden rounded-lg border p-4'>
         <TranscriptViewer
           words={committedWords}
           tentativeWords={tentative}
@@ -424,7 +424,7 @@ export function TranscriptLong() {
         <button
           type='button'
           onClick={() => setSpeed((value) => (value === 1 ? 6 : 1))}
-          className='border-border text-muted-foreground hover:text-foreground inline-flex h-8 items-center rounded-none border px-2.5 text-xs font-medium transition-colors'
+          className='border-border text-muted-foreground hover:text-foreground inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition-colors'
         >
           {speed}× speed
         </button>
@@ -432,7 +432,7 @@ export function TranscriptLong() {
           {words.length} words
         </span>
       </Transport>
-      <div className='border-border bg-card h-80 overflow-hidden rounded-none border p-4'>
+      <div className='border-border bg-card h-80 overflow-hidden rounded-lg border p-4'>
         <TranscriptViewer
           words={words}
           speakers={[
@@ -487,7 +487,7 @@ export function TranscriptConfidence() {
 
   return (
     <div className='w-full max-w-2xl space-y-3'>
-      <div className='border-border bg-card rounded-none border p-4'>
+      <div className='border-border bg-card rounded-lg border p-4'>
         <TranscriptViewer words={words} showSpeakerHeaders={false} />
       </div>
       <dl className='text-muted-foreground grid grid-cols-1 gap-1.5 text-xs leading-5 sm:grid-cols-2'>
@@ -579,7 +579,7 @@ export function TranscriptBidiStress() {
   return (
     <div className='w-full max-w-2xl space-y-2'>
       {cases.map(({ words, failure }, index) => (
-        <div key={index} className='border-border bg-card rounded-none border p-3.5'>
+        <div key={index} className='border-border bg-card rounded-lg border p-3.5'>
           <TranscriptViewer words={words} windowed={false} showSpeakerHeaders={false} />
           <p className='text-muted-foreground/80 mt-2 border-t border-dashed pt-1.5 text-[11px] leading-4'>
             {failure}
@@ -613,7 +613,7 @@ export function TranscriptSpeakers() {
 
   return (
     <div className='w-full max-w-2xl space-y-3'>
-      <div className='border-border bg-card h-64 overflow-hidden rounded-none border p-4'>
+      <div className='border-border bg-card h-64 overflow-hidden rounded-lg border p-4'>
         <TranscriptViewer
           words={words}
           speakers={[

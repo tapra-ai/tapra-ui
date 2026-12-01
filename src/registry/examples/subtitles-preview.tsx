@@ -83,7 +83,7 @@ export function SubtitlesVideo() {
 
   return (
     <div className='w-full max-w-2xl space-y-3'>
-      <div className='relative aspect-video overflow-hidden rounded-none bg-[linear-gradient(135deg,#1a1a2e,#16213e,#0f3460)]'>
+      <div className='relative aspect-video overflow-hidden rounded-xl bg-[linear-gradient(135deg,#1a1a2e,#16213e,#0f3460)]'>
         <div className='absolute inset-0 flex items-center justify-center text-sm text-white/20'>
           your video element lives here
         </div>
@@ -96,7 +96,8 @@ export function SubtitlesVideo() {
             if (!playing && positionRef.current >= DURATION_MS) positionRef.current = 0;
             setPlaying((current) => !current);
           }}
-          className='bg-primary text-primary-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-none transition-transform active:scale-95'
+          data-slot='demo-transport-play'
+          className='bg-primary text-primary-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95'
           aria-label={playing ? 'Pause' : 'Play'}
         >
           {playing ? <Pause className='size-4' /> : <Play className='size-4' />}
@@ -107,7 +108,8 @@ export function SubtitlesVideo() {
             positionRef.current = 0;
             setClock(0);
           }}
-          className='text-muted-foreground hover:text-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-none transition-colors'
+          data-slot='demo-transport-restart'
+          className='text-muted-foreground hover:text-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors'
           aria-label='Restart'
         >
           <RotateCcw className='size-3.5' />
@@ -154,7 +156,7 @@ export function SubtitlesStates() {
     <div className='w-full max-w-2xl space-y-4'>
       {freezes.map(({ ms, caption }) => (
         <div key={ms}>
-          <div className='relative aspect-video overflow-hidden rounded-none bg-[linear-gradient(135deg,#2d1b2e,#1a1a2e)]'>
+          <div className='relative aspect-video overflow-hidden rounded-xl bg-[linear-gradient(135deg,#2d1b2e,#1a1a2e)]'>
             <SubtitlesPreview cues={cues} currentTimeMs={ms} />
           </div>
           <p className='text-muted-foreground mt-1.5 text-xs'>{caption}</p>
@@ -173,7 +175,7 @@ export function SubtitlesStatic() {
   const cues = demoCues();
   return (
     <div className='w-full max-w-2xl space-y-4'>
-      <div className='relative aspect-video overflow-hidden rounded-none bg-[linear-gradient(135deg,#2d1b2e,#1a1a2e)]'>
+      <div className='relative aspect-video overflow-hidden rounded-xl bg-[linear-gradient(135deg,#2d1b2e,#1a1a2e)]'>
         <SubtitlesPreview cues={cues} currentTimeMs={2500} karaoke={false} />
       </div>
       <p className='text-muted-foreground text-xs'>

@@ -1,0 +1,861 @@
+{
+  "generatedAt": "2026-12-01T12:34:31.873Z",
+  "canonical": false,
+  "base": "http://localhost:4200",
+  "durationMs": 43258,
+  "budgetsFile": "/root/work/personal/tapra-website/ui/perf/budgets.json",
+  "cells": ["baseline"],
+  "routes": [
+    "/",
+    "/personas",
+    "/studio",
+    "/voice-core",
+    "/use-audio-analyser",
+    "/waveform",
+    "/live-waveform",
+    "/bar-visualizer",
+    "/matrix",
+    "/orb",
+    "/audio-player",
+    "/scrub-bar",
+    "/voice-button",
+    "/speech-input",
+    "/mic-selector",
+    "/voice-picker",
+    "/message",
+    "/conversation",
+    "/conversation-bar",
+    "/response",
+    "/shimmering-text",
+    "/transcript-viewer",
+    "/subtitles-preview",
+    "/arabizi-flip",
+    "/emotion-tag-editor",
+    "/voice-call"
+  ],
+  "results": [
+    {
+      "cell": "baseline",
+      "route": "/",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 196,
+        "load": 275,
+        "responseEnd": 40,
+        "firstContentfulPaint": 268
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 779687,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [
+        "blob:http://localhost:4200/71120c9e-983d-435d-b65b-1dbad0476d32 :: net::ERR_ABORTED"
+      ],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 622,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 4891
+    },
+    {
+      "cell": "baseline",
+      "route": "/arabizi-flip",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 104,
+        "load": 226,
+        "responseEnd": 52,
+        "firstContentfulPaint": 168
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 878768,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4848
+    },
+    {
+      "cell": "baseline",
+      "route": "/audio-player",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 102,
+        "load": 216,
+        "responseEnd": 18,
+        "firstContentfulPaint": 144
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [
+        "blob:http://localhost:4200/85ecb46c-b077-4c8f-98f9-8e5be00618d4 :: net::ERR_ABORTED",
+        "blob:http://localhost:4200/57b7f920-0bc0-40e0-81d8-f214fdf58027 :: net::ERR_ABORTED",
+        "blob:http://localhost:4200/50eea3dc-8713-4487-825f-f0e58155d178 :: net::ERR_ABORTED",
+        "blob:http://localhost:4200/a541a4a4-d462-43b7-92d8-21a6d0e0bcf4 :: net::ERR_ABORTED"
+      ],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4778
+    },
+    {
+      "cell": "baseline",
+      "route": "/bar-visualizer",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 104,
+        "load": 272,
+        "responseEnd": 25,
+        "firstContentfulPaint": 184
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 820580,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 1260,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 4888
+    },
+    {
+      "cell": "baseline",
+      "route": "/conversation",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 52,
+        "load": 183,
+        "responseEnd": 31,
+        "firstContentfulPaint": 132
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 878251,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 40,
+      "callbacksInWindow": 40,
+      "fps": 13.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 4787
+    },
+    {
+      "cell": "baseline",
+      "route": "/conversation-bar",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 50,
+        "load": 149,
+        "responseEnd": 23,
+        "firstContentfulPaint": 112
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 878251,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4704
+    },
+    {
+      "cell": "baseline",
+      "route": "/emotion-tag-editor",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 27,
+        "load": 122,
+        "responseEnd": 10,
+        "firstContentfulPaint": 92
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 878768,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4679
+    },
+    {
+      "cell": "baseline",
+      "route": "/live-waveform",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 137,
+        "load": 225,
+        "responseEnd": 10,
+        "firstContentfulPaint": 160
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 362,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 4810
+    },
+    {
+      "cell": "baseline",
+      "route": "/matrix",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 99,
+        "load": 274,
+        "responseEnd": 33,
+        "firstContentfulPaint": 200
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 820580,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4879
+    },
+    {
+      "cell": "baseline",
+      "route": "/message",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 143,
+        "load": 244,
+        "responseEnd": 21,
+        "firstContentfulPaint": 176
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 898656,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4819
+    },
+    {
+      "cell": "baseline",
+      "route": "/mic-selector",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 43,
+        "load": 143,
+        "responseEnd": 10,
+        "firstContentfulPaint": 120
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 820063,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4737
+    },
+    {
+      "cell": "baseline",
+      "route": "/orb",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 66,
+        "load": 114,
+        "responseEnd": 6,
+        "firstContentfulPaint": 84
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 1260,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 4686
+    },
+    {
+      "cell": "baseline",
+      "route": "/personas",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 95,
+        "load": 314,
+        "responseEnd": 28,
+        "firstContentfulPaint": 208
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 826656,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4922
+    },
+    {
+      "cell": "baseline",
+      "route": "/response",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 80,
+        "load": 143,
+        "responseEnd": 6,
+        "firstContentfulPaint": 100
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 978116,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 36,
+      "callbacksInWindow": 36,
+      "fps": 12,
+      "animated": true,
+      "error": null,
+      "durationMs": 4691
+    },
+    {
+      "cell": "baseline",
+      "route": "/scrub-bar",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 107,
+        "load": 249,
+        "responseEnd": 16,
+        "firstContentfulPaint": 128
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 820063,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4847
+    },
+    {
+      "cell": "baseline",
+      "route": "/shimmering-text",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 34,
+        "load": 173,
+        "responseEnd": 4,
+        "firstContentfulPaint": 116
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 898656,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4754
+    },
+    {
+      "cell": "baseline",
+      "route": "/speech-input",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 48,
+        "load": 170,
+        "responseEnd": 12,
+        "firstContentfulPaint": 112
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4725
+    },
+    {
+      "cell": "baseline",
+      "route": "/studio",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 34,
+        "load": 269,
+        "responseEnd": 21,
+        "firstContentfulPaint": 292
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 455491,
+      "jsDecodedBytes": 451591,
+      "jsCount": 13,
+      "totalBytes": 536959,
+      "consoleErrors": [
+        "Failed to load resource: the server responded with a status of 404 (Not Found)"
+      ],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4869
+    },
+    {
+      "cell": "baseline",
+      "route": "/subtitles-preview",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 119,
+        "load": 258,
+        "responseEnd": 44,
+        "firstContentfulPaint": 212
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 958228,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 181,
+      "callbacksInWindow": 905,
+      "fps": 60.3,
+      "animated": true,
+      "error": null,
+      "durationMs": 4856
+    },
+    {
+      "cell": "baseline",
+      "route": "/transcript-viewer",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 246,
+        "load": 247,
+        "responseEnd": 21,
+        "firstContentfulPaint": 160
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 978116,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 360,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 4799
+    },
+    {
+      "cell": "baseline",
+      "route": "/use-audio-analyser",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 56,
+        "load": 272,
+        "responseEnd": 20,
+        "firstContentfulPaint": 108
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800175,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4846
+    },
+    {
+      "cell": "baseline",
+      "route": "/voice-button",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 75,
+        "load": 130,
+        "responseEnd": 5,
+        "firstContentfulPaint": 96
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800175,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4688
+    },
+    {
+      "cell": "baseline",
+      "route": "/voice-call",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 60,
+        "load": 108,
+        "responseEnd": 4,
+        "firstContentfulPaint": 80
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800175,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 180,
+      "callbacksInWindow": 180,
+      "fps": 60,
+      "animated": true,
+      "error": null,
+      "durationMs": 4663
+    },
+    {
+      "cell": "baseline",
+      "route": "/voice-core",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 54,
+        "load": 205,
+        "responseEnd": 6,
+        "firstContentfulPaint": 112
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4800
+    },
+    {
+      "cell": "baseline",
+      "route": "/voice-picker",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 32,
+        "load": 136,
+        "responseEnd": 7,
+        "firstContentfulPaint": 112
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 978116,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4697
+    },
+    {
+      "cell": "baseline",
+      "route": "/waveform",
+      "ok": true,
+      "timings": {
+        "domContentLoaded": 179,
+        "load": 302,
+        "responseEnd": 22,
+        "firstContentfulPaint": 240
+      },
+      "tbtMs": 0,
+      "longTaskCount": 0,
+      "jsBytes": 459585,
+      "jsDecodedBytes": 455385,
+      "jsCount": 14,
+      "totalBytes": 800692,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "overflow": {
+        "overflowing": false,
+        "excessPx": 0,
+        "offenders": []
+      },
+      "framesInWindow": 0,
+      "callbacksInWindow": 0,
+      "fps": 0,
+      "animated": false,
+      "error": null,
+      "durationMs": 4882
+    }
+  ],
+  "violations": [
+    "baseline /studio: 1 console/page errors — Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ],
+  "warnings": [
+    "baseline /audio-player: 4 failed requests — blob:http://localhost:4200/85ecb46c-b077-4c8f-98f9-8e5be00618d4 :: net::ERR_ABORTED",
+    "baseline /conversation: animating at 13.3fps below floor 30fps (non-canonical run — machine noise possible)",
+    "baseline /response: animating at 12fps below floor 30fps (non-canonical run — machine noise possible)"
+  ]
+}
