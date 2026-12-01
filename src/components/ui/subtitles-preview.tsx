@@ -34,6 +34,15 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  *   code-switched dialogue never reorders.
  * - The text container is centered but each line resolves internally, so
  *   alignment matches reading direction, not player chrome.
+ * - Cues hard-cut in and out — broadcast captions never fade; a crossfade
+ *   makes two captions readable as one, which is a wrong answer.
+ *
+ * Karaoke is a three-state machine per word, recomputed from the clock every
+ * frame (so seeking backward un-lights correctly): `data-current` on the word
+ * being spoken (the accent emphasis — karaoke belongs to the present),
+ * `data-lit` on words already spoken (full strength), and unspoken words at
+ * 85% opacity so the frontier is legible without dimming the line away.
+ * Words without timing stay unlit: guessing is lying.
  *
  * Styling is tokens all the way down: --subtitle-color / --subtitle-bg /
  * --subtitle-active-word, each with use-site fallbacks. Font size scales
@@ -104,8 +113,17 @@ const CueBody = memo(function CueBody({ view, karaoke }: { view: CueView; karaok
               key={index}
               data-word-index={index}
               className={cn(
-                '[unicode-bidi:isolate] transition-colors duration-75',
-                karaoke && 'data-[lit]:text-[var(--subtitle-active-word,var(--primary-foreground))]'
+                '[unicode-bidi:isolate] transition-[color,opacity] duration-100',
+                karaoke && [
+                  // Unspoken words sit at 85% opacity: the eye keeps the whole
+                  // line readable while the frontier is legible at a glance.
+                  'opacity-85',
+                  // Spoken words return to full strength in the base color.
+                  'data-[lit]:opacity-100',
+                  // The word being spoken right now carries the accent: karaoke
+                  // emphasis belongs to the present, not the past.
+                  'data-[current]:text-[var(--subtitle-active-word,var(--primary-foreground))] data-[current]:opacity-100 data-[current]:font-semibold'
+                ]
               )}
             >
               {word.text}{' '}
@@ -189,8 +207,13 @@ export function SubtitlesPreview({
       }
 
       if (!karaoke || index < 0) return;
-      // Karaoke frontier inside the active cue: stamp data-lit on words whose
-      // start passed. Words without timing stay unlit — guessing is lying.
+      // Karaoke frontier inside the active cue, three states per word:
+      //   current  — the word being spoken right now (t0 <= ms < t1)
+      //   lit      — already spoken (ms >= t1)
+      //   neither  — still ahead
+      // Seeking backward un-lights correctly because everything is recomputed
+      // from the clock each frame. Words without timing stay unlit — guessing
+      // is lying.
       const cue = cuesRef.current[index];
       const container = root.querySelector(`[data-cue-index="${index}"]`);
       if (!cue?.words?.length || !container) return;
@@ -198,10 +221,20 @@ export function SubtitlesPreview({
       spans.forEach((span) => {
         const wordIndex = Number(span.dataset.wordIndex);
         const word = cue.words?.[wordIndex];
-        if (word?.t0Ms !== undefined && ms >= word.t0Ms) {
-          if (!span.hasAttribute('data-lit')) span.setAttribute('data-lit', '');
-        } else if (span.hasAttribute('data-lit')) {
-          span.removeAttribute('data-lit');
+        const start = word?.t0Ms;
+        const end = word?.t1Ms ?? start;
+        const isCurrent =
+          start !== undefined && ms >= start && ms < (end ?? Number.POSITIVE_INFINITY);
+        const isLit = start !== undefined && ms >= (end ?? start);
+        const lit = span.hasAttribute('data-lit');
+        const current = span.hasAttribute('data-current');
+        if (isLit !== lit) {
+          if (isLit) span.setAttribute('data-lit', '');
+          else span.removeAttribute('data-lit');
+        }
+        if (isCurrent !== current) {
+          if (isCurrent) span.setAttribute('data-current', '');
+          else span.removeAttribute('data-current');
         }
       });
     };

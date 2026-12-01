@@ -6,28 +6,46 @@ import { VoicePicker, type VoicePickerVoice } from '@/components/ui/voice-picker
 
 export const demoMeta = [
   { id: 'grid', title: 'Grid gallery with tone previews', component: 'VoicePickerGrid' },
-  { id: 'list', title: 'List layout', component: 'VoicePickerList' }
+  { id: 'list', title: 'List layout', component: 'VoicePickerList' },
+  { id: 'states', title: 'Loading and empty states', component: 'VoicePickerStates' },
+  { id: 'single', title: 'A single voice', component: 'VoicePickerSingle' }
 ];
 
 /**
  * Zero backend means zero audio files — but a picker demo that can't audition
  * proves nothing. So the previews are synthesized in the browser: short PCM
- * tones encoded as WAV blobs, one pitch per voice. The real catalog ships
- * URLs; the component can't tell the difference, which is exactly the point.
+ * phrases encoded as WAV blobs, one voice print per voice. The real catalog
+ * ships URLs; the component can't tell the difference, which is exactly the
+ * point.
+ *
+ * The synthesis is tuned to read as "a person talking", not a test beep:
+ * syllable pulses (the amplitude swells and decays like speech rhythm), a
+ * gentle vibrato, and harmonics that roll off like a voice rather than a
+ * sine generator. Every voice is one pitch — identity you can hear.
  */
-function encodeToneWav(frequency: number, seconds = 1.1): Blob {
-  const sampleRate = 8000;
+function encodeVoicePhrase(frequency: number, seconds = 1.6): Blob {
+  const sampleRate = 16000;
   const count = Math.floor(sampleRate * seconds);
   const pcm = new Int16Array(count);
+  let phase = 0;
   for (let index = 0; index < count; index += 1) {
     const time = index / sampleRate;
-    // Attack/decay envelope + a soft octave mix: reads as a voice-ish timbre
-    // rather than a test beep.
-    const envelope = Math.min(1, time * 12) * Math.max(0, 1 - Math.pow(time / seconds, 3));
+    // Vibrato: a slow 5.5 Hz wobble, a few cents deep — voices are never steady.
+    const vibrato = 1 + Math.sin(2 * Math.PI * 5.5 * time) * 0.006;
+    phase += (2 * Math.PI * frequency * vibrato) / sampleRate;
+    // Syllable rhythm: swells around 2.8 Hz, shaped so consonant-ish moments
+    // dip rather than gate on/off.
+    const syllable =
+      0.25 + 0.75 * Math.pow(Math.max(0, Math.sin(2 * Math.PI * 2.8 * time + 0.6)), 0.8);
+    // Attack and release on the whole phrase: no clicks at the edges.
+    const envelope = Math.min(1, time * 20) * Math.min(1, (seconds - time) * 8);
+    // Harmonic stack with a steep rolloff — warm and vocal rather than piercing.
     const sample =
-      Math.sin(2 * Math.PI * frequency * time) * 0.7 +
-      Math.sin(2 * Math.PI * frequency * 2 * time) * 0.2;
-    pcm[index] = Math.round(sample * envelope * 32767 * 0.6);
+      Math.sin(phase) * 0.55 +
+      Math.sin(phase * 2) * 0.22 +
+      Math.sin(phase * 3) * 0.1 +
+      Math.sin(phase * 4.02) * 0.04;
+    pcm[index] = Math.round(sample * envelope * syllable * 32767 * 0.55);
   }
   const buffer = new ArrayBuffer(44 + pcm.length * 2);
   const view = new DataView(buffer);
@@ -64,7 +82,7 @@ function useTonePreviews(frequencies: Record<string, number>): Record<string, st
     const parsed = JSON.parse(key) as Record<string, number>;
     const created: Record<string, string> = {};
     for (const [id, frequency] of Object.entries(parsed)) {
-      created[id] = URL.createObjectURL(encodeToneWav(frequency));
+      created[id] = URL.createObjectURL(encodeVoicePhrase(frequency));
     }
     setUrls(created);
     return () => {
@@ -77,10 +95,12 @@ function useTonePreviews(frequencies: Record<string, number>): Record<string, st
 /**
  * A realistic Tunisian catalog: Latin and Arabic names side by side, mixed
  * Derja/French/English descriptions — the direction handling is not cosmetic.
- * One voice deliberately ships without a previewUrl: no button, no crash.
+ * One voice deliberately ships without a previewUrl: no button, no crash, the
+ * initial disc keeps the grid's rhythm. One more has a long compound name so
+ * truncation is visible in the demo itself.
  */
 function useCatalog(): VoicePickerVoice[] {
-  const previews = useTonePreviews({ youssef: 150, zeineb: 265, karim: 120, sarra: 290 });
+  const previews = useTonePreviews({ youssef: 110, zeineb: 200, karim: 92, sarra: 218 });
   return useMemo(
     (): VoicePickerVoice[] => [
       {
@@ -120,10 +140,10 @@ function useCatalog(): VoicePickerVoice[] {
       },
       {
         id: 'عم_صالح',
-        name: 'عم صالح',
-        description: 'صوت جدّي حكيم — يحكي بالتونسي العتيق، مثالي للقصص التراثية.',
-        previewUrl: previews.youssef,
-        labels: { gender: 'male', age: 'senior', tone: 'wise' }
+        name: 'عم صالح بن رجب الفرجاني',
+        description: 'صوت جدّي حكيم — يحكي بالتونسي العتيق، مثالي للقصص التراثية والحكايات.',
+        previewUrl: previews.karim,
+        labels: { gender: 'male', age: 'senior', accent: 'Tunisian', tone: 'wise' }
       }
     ],
     [previews]
@@ -131,9 +151,10 @@ function useCatalog(): VoicePickerVoice[] {
 }
 
 /**
- * Grid layout: audition voices (tones, in this offline demo), arrow around
- * spatially — Right/Left follow reading order in both directions, Up/Down are
- * geometric. Clicking a voice selects it; previewing never does.
+ * Grid layout: audition voices (synthesized phrases, in this offline demo),
+ * arrow around spatially — Right/Left follow reading order in both
+ * directions, Up/Down are geometric. Clicking a voice selects it; previewing
+ * never does. Shift+Space auditions the focused voice from the keyboard.
  */
 export function VoicePickerGrid() {
   const voices = useCatalog();
@@ -147,9 +168,10 @@ export function VoicePickerGrid() {
         <code dir='ltr' className='text-[11px]'>
           {voiceId}
         </code>{' '}
-        — audition as much as you like: previews never change the selection. Chloé has no
-        previewUrl, so she simply has no button. The previews here are synthesized tones; production
-        catalogs pass real audio URLs.
+        — hover a disc and the initial becomes a play glyph; press it and the disc fills and
+        breathes an equalizer. Audition as much as you like: previews never change the selection.
+        Chloé has no previewUrl, so her disc stays an initial. The previews here are synthesized
+        phrases; production catalogs pass real audio URLs.
       </p>
     </div>
   );
@@ -162,6 +184,54 @@ export function VoicePickerList() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
+      <VoicePicker voices={voices} value={voiceId} onValueChange={setVoiceId} layout='list' />
+    </div>
+  );
+}
+
+/**
+ * The two surfaces a catalog fetch needs: skeleton cards while voices load
+ * (anatomy-identical, so nothing jumps when data lands), and an honest empty
+ * state instead of a silent blank when the catalog comes back empty.
+ */
+export function VoicePickerStates() {
+  return (
+    <div className='grid w-full max-w-3xl gap-6 sm:grid-cols-2'>
+      <div className='space-y-2'>
+        <p className='text-muted-foreground text-xs font-medium'>loading</p>
+        <VoicePicker voices={[]} loading className='sm:grid-cols-1 lg:grid-cols-1' />
+      </div>
+      <div className='space-y-2'>
+        <p className='text-muted-foreground text-xs font-medium'>empty</p>
+        <VoicePicker voices={[]} className='sm:grid-cols-1 lg:grid-cols-1' />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The degenerate case that most pickers render awkwardly: one voice. The card
+ * still carries the full anatomy — disc, selection, audition — and spatial
+ * arrows simply find nothing and stay put.
+ */
+export function VoicePickerSingle() {
+  const previews = useTonePreviews({ youssef: 110 });
+  const [voiceId, setVoiceId] = useState<string>('youssef');
+  const voices = useMemo(
+    (): VoicePickerVoice[] => [
+      {
+        id: 'youssef',
+        name: 'Youssef',
+        description: 'Warm, steady narrator — the only voice this account has access to.',
+        previewUrl: previews.youssef,
+        labels: { gender: 'male', accent: 'Tunisian', tone: 'warm' }
+      }
+    ],
+    [previews.youssef]
+  );
+
+  return (
+    <div className='w-full max-w-sm space-y-3'>
       <VoicePicker voices={voices} value={voiceId} onValueChange={setVoiceId} layout='list' />
     </div>
   );

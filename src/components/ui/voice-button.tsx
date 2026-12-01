@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, type ComponentProps, type ReactNode } from 'react';
 import { AudioLines, Ellipsis, Loader2, Mic, MicOff } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -34,6 +34,27 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  *   precompiled utility CSS, and a copy-paste registry cannot assume global
  *   styles.
  *
+ * The motion language, all CSS and interruptible:
+ *
+ * - State icons never toggle — they cross-fade through opacity/scale/blur
+ *   layers that all live in the DOM, so every transition has both an enter
+ *   and an exit, and interrupting one state mid-fade retargets smoothly
+ *   instead of restarting from zero. idle and listening share the mic layer,
+ *   so starting a session doesn't pop the one thing the user is looking at;
+ *   the ring and the waveform carry that transition instead.
+ * - The media slot's width glides between its icon width and its waveform
+ *   width (never auto, so the transition actually runs): the button grows
+ *   organically instead of jumping 80px the moment audio starts, and on exit
+ *   the closing slot wipes the waveform away — a visible outro with zero
+ *   mount-window bookkeeping.
+ * - The ring enters with a one-shot keyframe that animates outline-width
+ *   FROM zero-width/transparent TOWARD the live calc() values — keyframes
+ *   run once and hand control back to the per-frame custom property, so the
+ *   entrance is staged and the physics is never overridden.
+ * - Press feedback is a scale(0.96): tactile, instant, and composes with the
+ *   Button primitive's translate because Tailwind v4 writes `scale` as its
+ *   own CSS property.
+ *
  * Audio is injected, never acquired: pass an AudioAnalyserBinding. The button
  * works with none — the ring rests at its baseline and the waveform idles.
  */
@@ -64,26 +85,53 @@ const DEFAULT_LABELS: Required<VoiceButtonLabels> = {
   error: 'Voice input error — press to retry'
 };
 
+type VoiceButtonSize = 'default' | 'sm' | 'lg' | 'icon';
+
 /**
- * The ring recipe. `outline` — not box-shadow — so focus-visible rings keep
+ * The colocated CSS: everything that cannot live in utilities. The ring
+ * recipe uses `outline` — not box-shadow — so focus-visible rings keep
  * working untouched. Width and alpha both ride `--voice-level`: silence is a
  * faint baseline ring (the affordance that listening is live), speech swells
  * it. Invalid/no binding degrades to the baseline, never to absence.
+ *
+ * The ring entrance is a one-shot keyframe animating width and color FROM
+ * nothing: keyframes with only a `from` interpolate toward the element's
+ * natural (animated custom-property) value, so 420ms after entry the live
+ * calc() owns the ring again with no discontinuity.
  */
 const VOICE_BUTTON_CSS = `
 [data-slot='voice-button'] {
   --voice-level: 0;
+}
+@keyframes tapra-voice-button-ring-in {
+  from {
+    outline-width: 0px;
+    outline-color: transparent;
+  }
 }
 [data-slot='voice-button'][data-state='listening'] {
   outline-style: solid;
   outline-offset: 2px;
   outline-width: calc(1.5px + (var(--voice-level, 0) * 3px));
   outline-color: color-mix(in oklab, var(--voice-ring, var(--primary)) calc(30% + (var(--voice-level, 0) * 60%)), transparent);
+  animation: tapra-voice-button-ring-in 420ms cubic-bezier(0.23, 1, 0.32, 1) 1;
+}
+[data-slot='voice-button-media'] {
+  transition-property: width;
+  transition-duration: 300ms;
+  transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+[data-slot='voice-button'][data-state='speaking'] [data-slot='live-waveform'] {
+  --waveform-color: var(--voice-agent, var(--primary));
 }
 @media (prefers-reduced-motion: reduce) {
   [data-slot='voice-button'][data-state='listening'] {
+    animation: none;
     outline-width: 2px;
     outline-color: var(--voice-ring, var(--primary));
+  }
+  [data-slot='voice-button-media'] {
+    transition: none;
   }
 }
 `;
@@ -100,15 +148,19 @@ export interface VoiceButtonProps extends Omit<
   binding?: AudioAnalyserBinding | null;
   /** Optional visible label next to the icon/waveform. */
   label?: ReactNode;
+  /** Shortcut hint or accessory content after the label. Hides while the waveform is live. */
+  trailing?: ReactNode;
   /** Preset sizes. 'default' is a bar with a waveform slot; 'icon' is square, icon + ring only. Default 'default'. */
-  size?: 'default' | 'sm' | 'lg' | 'icon';
+  size?: VoiceButtonSize;
   /** aria-label overrides per state. */
   labels?: VoiceButtonLabels;
+  /** Announce state changes through a visually-hidden live region. Default true — set false on secondary duplicates of one shared state. */
+  announceState?: boolean;
   /** Class for the embedded waveform. */
   waveformClassName?: string;
 }
 
-const SIZE_CLASSES: Record<NonNullable<VoiceButtonProps['size']>, string> = {
+const SIZE_CLASSES: Record<VoiceButtonSize, string> = {
   default: 'h-9 gap-2 px-3',
   sm: 'h-7 gap-1.5 px-2.5 text-xs',
   lg: 'h-10 gap-2 px-4 text-base',
@@ -118,35 +170,84 @@ const SIZE_CLASSES: Record<NonNullable<VoiceButtonProps['size']>, string> = {
   icon: 'h-9 w-9 p-0'
 };
 
-const WAVEFORM_WIDTH: Record<NonNullable<VoiceButtonProps['size']>, string> = {
-  default: 'w-24',
-  sm: 'w-16',
-  lg: 'w-28',
-  icon: 'w-0'
-};
-
-const WAVEFORM_HEIGHT: Record<NonNullable<VoiceButtonProps['size']>, number> = {
-  default: 20,
-  sm: 16,
-  lg: 24,
+/** Width of the media slot while the waveform is live. */
+const SLOT_OPEN_WIDTH: Record<VoiceButtonSize, number> = {
+  default: 96,
+  sm: 64,
+  lg: 112,
   icon: 16
 };
 
-function iconFor(state: VoiceButtonState) {
+/** Width of the media slot at rest: exactly the icon's own width. */
+const SLOT_REST_WIDTH: Record<VoiceButtonSize, number> = {
+  default: 16,
+  sm: 14,
+  lg: 20,
+  icon: 16
+};
+
+/** Fixed slot height: the waveform's geometry never reflows mid-stream. */
+const SLOT_HEIGHT: Record<VoiceButtonSize, string> = {
+  default: 'h-5',
+  sm: 'h-4',
+  lg: 'h-6',
+  icon: 'h-5'
+};
+
+const ICON_SIZE_CLASS: Record<VoiceButtonSize, string> = {
+  default: 'size-4',
+  sm: 'size-3.5',
+  lg: 'size-5',
+  icon: 'size-4'
+};
+
+/** Waveform canvas height in px — matches the fixed slot heights exactly. */
+const WAVEFORM_HEIGHT: Record<VoiceButtonSize, number> = {
+  default: 20,
+  sm: 16,
+  lg: 24,
+  icon: 20
+};
+
+/**
+ * The icon layers, all resident in the DOM. idle and listening deliberately
+ * share the mic: the state change is carried by the ring and the waveform,
+ * not by swapping the glyph the user just pressed. thinking/speaking layers
+ * only surface at icon size — in bar sizes the waveform owns those states.
+ */
+const ICON_KEYS = ['mic', 'connecting', 'thinking', 'speaking', 'error'] as const;
+type IconKey = (typeof ICON_KEYS)[number];
+
+function stateIconKey(state: VoiceButtonState): IconKey {
   switch (state) {
     case 'connecting':
-      return <Loader2 aria-hidden='true' className='animate-spin' />;
-    case 'listening':
-      return <Mic aria-hidden='true' />;
+      return 'connecting';
     case 'thinking':
-      return <Ellipsis aria-hidden='true' />;
+      return 'thinking';
     case 'speaking':
-      return <AudioLines aria-hidden='true' />;
+      return 'speaking';
     case 'error':
-      return <MicOff aria-hidden='true' />;
+      return 'error';
     case 'idle':
+    case 'listening':
     default:
-      return <Mic aria-hidden='true' />;
+      return 'mic';
+  }
+}
+
+function IconGlyph({ iconKey, sizeClass }: { iconKey: IconKey; sizeClass: string }) {
+  switch (iconKey) {
+    case 'connecting':
+      return <Loader2 aria-hidden='true' className={cn(sizeClass, 'animate-spin')} />;
+    case 'thinking':
+      return <Ellipsis aria-hidden='true' className={cn(sizeClass, 'animate-pulse')} />;
+    case 'speaking':
+      return <AudioLines aria-hidden='true' className={sizeClass} />;
+    case 'error':
+      return <MicOff aria-hidden='true' className={sizeClass} />;
+    case 'mic':
+    default:
+      return <Mic aria-hidden='true' className={sizeClass} />;
   }
 }
 
@@ -158,16 +259,34 @@ export function VoiceButton({
   onPress,
   binding = null,
   label,
+  trailing,
   size = 'default',
   labels,
+  announceState = true,
   waveformClassName,
   className,
   style,
+  ref: userRef,
   ...props
 }: VoiceButtonProps) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const bindingRef = useRef(binding);
   bindingRef.current = binding;
+
+  // The user's ref composes with the internal one the level loop needs —
+  // spreading props after ref={} would silently overwrite one with the other.
+  const composedRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      buttonRef.current = node;
+      if (!userRef) return;
+      if (typeof userRef === 'function') {
+        userRef(node);
+      } else {
+        (userRef as { current: HTMLButtonElement | null }).current = node;
+      }
+    },
+    [userRef]
+  );
 
   const mergedLabels = { ...DEFAULT_LABELS, ...labels };
   const ariaLabel = mergedLabels[state] ?? mergedLabels.idle;
@@ -238,8 +357,11 @@ export function VoiceButton({
     };
   }, [state]);
 
-  const showWaveform =
-    size !== 'icon' && (state === 'listening' || state === 'speaking' || state === 'thinking');
+  const waveformActive =
+    size !== 'icon' && (state === 'listening' || state === 'thinking' || state === 'speaking');
+  const activeIcon = stateIconKey(state);
+  // Icon layers yield to the waveform in bar sizes: same slot, one surface.
+  const iconsActive = !waveformActive;
 
   return (
     <>
@@ -247,11 +369,15 @@ export function VoiceButton({
       <Button
         data-slot='voice-button'
         data-state={state}
-        ref={buttonRef}
+        data-size={size}
+        ref={composedRef}
         aria-label={ariaLabel}
         onClick={onPress}
         className={cn(
           SIZE_CLASSES[size],
+          // Press feedback rides the independent CSS `scale` property, so it
+          // composes with the primitive's active translate instead of fighting it.
+          'transition-[color,background-color,border-color,box-shadow,opacity,translate,scale] active:scale-[0.96]',
           // Error tint rides data-state so it wins over any variant's surface
           // colors (class merge order is the mechanism, not specificity wars).
           'data-[state=error]:border-destructive/40 data-[state=error]:bg-destructive/10 data-[state=error]:text-destructive data-[state=error]:hover:bg-destructive/20',
@@ -260,20 +386,67 @@ export function VoiceButton({
         style={style}
         {...props}
       >
-        {showWaveform ? (
-          <LiveWaveform
-            binding={binding}
-            processing={state === 'thinking'}
-            height={WAVEFORM_HEIGHT[size]}
-            sensitivity={LEVEL_GAIN}
-            label={mergedLabels[state] ?? ariaLabel}
-            className={cn('min-w-0', WAVEFORM_WIDTH[size], waveformClassName)}
-          />
-        ) : (
-          iconFor(state)
-        )}
-        {label ? <span className='min-w-0 truncate'>{label}</span> : null}
+        <span
+          data-slot='voice-button-media'
+          aria-hidden='true'
+          className={cn('relative grid place-items-center overflow-hidden', SLOT_HEIGHT[size])}
+          style={{
+            width: `${size === 'icon' ? SLOT_REST_WIDTH[size] : waveformActive ? SLOT_OPEN_WIDTH[size] : SLOT_REST_WIDTH[size]}px`
+          }}
+        >
+          {ICON_KEYS.map((iconKey) => (
+            <span
+              key={iconKey}
+              data-slot='voice-button-icon'
+              data-active={iconsActive && activeIcon === iconKey ? true : undefined}
+              className={cn(
+                'col-start-1 row-start-1 flex items-center justify-center transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:scale-100 motion-reduce:blur-none',
+                iconsActive && activeIcon === iconKey
+                  ? 'scale-100 opacity-100 blur-none'
+                  : 'scale-[0.25] opacity-0 blur-[4px]'
+              )}
+            >
+              <IconGlyph iconKey={iconKey} sizeClass={ICON_SIZE_CLASS[size]} />
+            </span>
+          ))}
+          {waveformActive ? (
+            <LiveWaveform
+              binding={binding}
+              processing={state === 'thinking'}
+              mode='static'
+              barWidth={2}
+              barGap={1}
+              minBarHeight={2}
+              fadeEdges={false}
+              height={WAVEFORM_HEIGHT[size]}
+              sensitivity={LEVEL_GAIN}
+              label={mergedLabels[state] ?? ariaLabel}
+              className={cn('absolute inset-0 text-current', waveformClassName)}
+            />
+          ) : null}
+        </span>
+        {label ? (
+          <span data-slot='voice-button-label' className='min-w-0 truncate'>
+            {label}
+          </span>
+        ) : null}
+        {trailing && !waveformActive ? (
+          <span data-slot='voice-button-trailing' className='min-w-0 shrink-0'>
+            {typeof trailing === 'string' ? (
+              <kbd className='text-muted-foreground font-mono text-[10px] font-medium select-none'>
+                {trailing}
+              </kbd>
+            ) : (
+              trailing
+            )}
+          </span>
+        ) : null}
       </Button>
+      {announceState ? (
+        <span role='status' aria-live='polite' className='sr-only'>
+          {ariaLabel}
+        </span>
+      ) : null}
     </>
   );
 }

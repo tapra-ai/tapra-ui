@@ -40,7 +40,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Static and animated audio waveform, canvas-rendered',
     description:
-      'Canvas waveform for pre-computed peaks or live data. DPR-aware, resize-observed, edge-faded, clickable. Renders thousands of bars without touching React per frame.'
+      'Canvas waveform for pre-computed peaks. Spike-preserving downsampling, edge-to-edge coverage, clickable and keyboard-seekable with visual feedback. Renders thousands of bars without touching React per frame.'
   },
   {
     slug: 'live-waveform',
@@ -49,7 +49,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Real-time microphone waveform with a scrolling history',
     description:
-      'Scrolling live waveform driven by useAudioAnalyser. History scrolls right-to-left in every locale — time is a physical quantity. Multiple rendering modes (bars, line, mirror), smoothing controls, all colors token-driven.',
+      'Live waveform driven by useAudioAnalyser: a scrolling tape in wall-clock time, or a mirrored static spectrum. Asymmetric envelope physics — speech heard instantly, silence decays like a hardware meter. Time never mirrors in RTL. All colors token-driven.',
     registryDependencies: ['voice-core', 'use-audio-analyser']
   },
   {
@@ -69,8 +69,8 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Dot-matrix audio-reactive visual',
     description:
-      'Grid of dots whose intensity follows audio energy per band — a compact alternative visualization for voice agents.',
-    registryDependencies: ['use-audio-analyser']
+      'LED dot-matrix display with phosphor envelope physics: animated frame sequences, static patterns, digits, and VU metering with peak-hold segments. Self-parking — a silent matrix costs zero CPU.',
+    registryDependencies: ['live-waveform']
   },
   {
     slug: 'orb',
@@ -79,7 +79,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The voice-agent presence: reactive sphere with agent states',
     description:
-      'The ambient heart of a voice UI. A layered gradient orb that idles with a slow breath, ripples when the agent talks, sharpens when the user talks. States: idle, connecting, listening, thinking, speaking, error. Colors via --orb-color-a/b or props; volume input prop-driven or analyser-driven. No WebGL — pure canvas 2D, so it runs everywhere.',
+      'The ambient heart of a voice UI. A layered gradient orb that breathes when idle, ripples outward when the user talks, swells and churns when the agent talks. States: idle, connecting, listening, thinking, speaking, error — crossfaded, never jumped. Colors via --orb-color-a/b or props; volume input prop-driven or analyser-driven. No WebGL — pure canvas 2D, so it runs everywhere.',
     registryDependencies: ['use-audio-analyser']
   },
   {
@@ -99,7 +99,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The zero-render draggable playhead slider',
     description:
-      'The precision scrub control: pointer-capture dragging that writes straight to the DOM — no React renders mid-gesture, commit exactly once on release. Keyboard arrows step, Home/End jump. dir=ltr always: media time never mirrors.',
+      'The precision scrub control: pointer-capture dragging that writes straight to the DOM — no React renders mid-gesture, commit exactly once on release. Time labels chase the finger live, buffered display composes in, progressive-disclosure thumb. dir=ltr always: media time never mirrors.',
     registryDependencies: ['voice-core']
   },
   {
@@ -109,8 +109,8 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The push-to-talk button with a full state machine',
     description:
-      'One button that carries the whole voice interaction: idle → connecting → listening → thinking → speaking, plus error and denied-mic states. Live level ring when recording. Every state is a data-attribute hook for styling.',
-    registryDependencies: ['use-audio-analyser']
+      'One button that carries the whole voice interaction: idle → connecting → listening → thinking → speaking, plus error and denied-mic states. Icons cross-fade, the waveform slot glides open, a level-reactive ring breathes with your voice. Every state is a data-attribute hook for styling.',
+    registryDependencies: ['use-audio-analyser', 'live-waveform']
   },
   {
     slug: 'speech-input',
@@ -128,8 +128,8 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Microphone picker with live level metering',
     description:
-      'Enumerate input devices, pick one, watch its level live. Handles the browser permission dance with explicit states — prompt, granted, denied — and hot device changes.',
-    registryDependencies: ['use-audio-analyser']
+      'Enumerate input devices, pick one, and compare them honestly: a dB-scaled meter with peak-hold and clipping detection reads raw hardware. Denied-permission recovery, labels-locked hints, hardware dedupe and hot-unplug handling included.',
+    registryDependencies: ['use-audio-analyser', 'voice-core']
   },
   {
     slug: 'voice-picker',
@@ -138,8 +138,8 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Voice gallery with audition playback',
     description:
-      'Grid or list of TTS voices with play-to-audition, gender/language badges and selection state. Data-driven: pass any voice catalog.',
-    registryDependencies: ['voice-core']
+      'Grid or list of TTS voices where auditioning never selects: hover morphs the initial into play, the playing card fills with an animated equalizer, and selection is its own accent surface. Loading, empty and single-voice states ship. Data-driven: pass any voice catalog.',
+    registryDependencies: []
   },
   {
     slug: 'message',
@@ -148,7 +148,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Chat message primitives, user/agent aligned, bidi-correct',
     description:
-      'Composable message bubble: avatar, content, actions. User and agent surfaces come from the --voice-user/--voice-agent semantic tokens. Text direction resolves per message with dir=auto — a Derja message and a French message can share one thread, each correctly aligned.'
+      'Composable chat bubble with iMessage-grade anatomy: asymmetric tail corners, automatic grouping of consecutive same-sender runs (tightened rhythm, per-run avatars), delivery-state timestamps (sending → sent → delivered → read → error), and hover-revealed actions. Text direction re-resolves per paragraph — a Derja message and a French message share one thread, each correctly aligned, tails on the correct side in RTL. Zero client JavaScript.'
   },
   {
     slug: 'conversation',
@@ -157,7 +157,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The streaming chat container with stick-to-bottom',
     description:
-      'Scrolling conversation surface with smart follow: sticks to the bottom while streaming, releases when the user scrolls up, offers a jump-back pill. aria-live polite announcements for new messages.',
+      'Scrolling conversation surface with gesture-intent follow: sticks to the bottom while streaming, releases only on real user intent — wheel-up, scrollbar drags (RTL-aware), keyboard — never on browser anchoring noise or programmatic growth. The jump-back pill animates in and re-engages follow on a smooth chase. Scroll-selection protected, nested scrollers respected, keyboard-focusable log.',
     registryDependencies: ['message']
   },
   {
@@ -167,7 +167,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The voice-first input bar: type, talk, interrupt',
     description:
-      'Composer for multimodal agents: text input, voice button, send, and an interrupt control while the agent talks. Compact and full widths.',
+      'Composer for multimodal agents as one unified control strip: autogrowing textarea (zero renders per keystroke), the voice button with its waveform gliding open live inside the bar, and send morphing into interrupt — one persistent button whose surface interpolates primary to destructive. IME-composition-safe Enter-to-send, single continuous focus ring, exact 36px optical centerline.',
     registryDependencies: ['voice-button']
   },
   {
@@ -177,7 +177,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Streaming markdown renderer with bidi-correct flow',
     description:
-      'Markdown streaming surface for agent text: incremental, memoized per block, with dir=auto on every block so mixed-script replies shape correctly. Code blocks, lists, tables.'
+      'Streaming markdown surface for agent replies: per-element first-strong direction resolution (the only markdown renderer in any registry that shapes a Derja/French/English answer correctly), chat-scale typographic rhythm in ems, code blocks with working line numbers, progressive-disclosure copy/download chrome, and reduced-motion respected everywhere streamdown forgot. Copy-paste installs can never break — no scanning of streamdown internals required.'
   },
   {
     slug: 'shimmering-text',
@@ -186,7 +186,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The thinking indicator: light passing through text',
     description:
-      'A shimmer sweep across text while the agent thinks. CSS-only, gradient-mask based, honors prefers-reduced-motion, direction-aware sweep (right-to-left in RTL text).'
+      'A shine sweeping through text while the agent thinks — a raised-cosine lobe, not a scanline. Direction resolves per text via :dir(), so a Latin fragment in an RTL page sweeps correctly; spread scales with rendered width, the first painted frame already glows, and reduced motion freezes to solid readable text. Zero dependencies, RSC-compatible.'
   },
   {
     slug: 'transcript-viewer',
@@ -195,7 +195,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'The crown jewel: word-timed interactive transcript, bidi-correct',
     description:
-      'Word-timed transcript with playback follow, click-to-seek, speaker grouping, tentative-vs-final styling, and full Unicode-bidi correctness for code-switched Derja/French/English: mixed lines keep their order, punctuation never jumps to the wrong edge, playback paint never re-renders React. Nothing else on the internet does this.',
+      'Word-timed transcript with playback follow, click-to-seek and speaker turns that carry color lanes, hashed auto-colors and timestamps. Honesty is structural: confidence tiers mark uncertain words, corrections supersede them, untimed words never fake playback state, silence un-highlights honestly — overlapping speakers can both glow. Windowed virtualization per line for thousand-word files, gesture-intent follow, zero React renders per playback frame, and full Unicode-bidi correctness for code-switched speech. Nothing else on the internet does this.',
     registryDependencies: ['voice-core']
   },
   {
@@ -205,7 +205,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Karaoke caption overlay for video and audio',
     description:
-      'Caption preview surface: timed cues rendered over media with word-level karaoke highlighting, position controls, and research-backed line breaking for code-switched speech.',
+      'Caption overlay surface: timed cues over media with a three-state karaoke frontier — the word being spoken carries the accent, spoken words return to full strength, the rest wait at 85%. Cues resolve their own direction per script weight, hard-cut in and out like broadcast, and playback paint is fully imperative: a feature film costs the same per tick as a clip.',
     registryDependencies: ['voice-core']
   },
   {
@@ -215,7 +215,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Arabizi ↔ Arabic script converter field',
     description:
-      'The Tapra-only primitive: a two-panel converter between Arabizi (Latin-script Derja) and Arabic script, with automatic direction detection and correct mirroring per side.',
+      'The Tapra-only primitive: a two-panel converter between Arabizi (Latin-script Derja) and Arabic script. Direction auto-detects from script weight, each panel renders in its own script direction, and live={false} freezes conversion behind a commit button for metered model backends — stale output dims instead of lying.',
     registryDependencies: ['voice-core']
   },
   {
@@ -225,7 +225,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'TTS script editor with inline emotion tags',
     description:
-      'Composer for expressive TTS scripts: insert [whisper], [happy], [sad] inline, see them chipified, strip them for billing-accurate character counts.',
+      'Composer for expressive TTS scripts: insert [whisper], [happy], [sad] inline, see them as chips that delete with one click — exact source surgery, no hidden editor model. Unknown bracketed tags show as broken chips instead of hiding in the flow. Billing-accurate character counts strip markup honestly.',
     registryDependencies: ['voice-core']
   },
   {

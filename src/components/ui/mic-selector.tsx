@@ -1,15 +1,18 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type HTMLAttributes } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react';
+import { Mic, MicOff } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { clamp01 } from '@/lib/voice-core';
+import { clamp01, clampValue } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 import { useMicrophoneStream, useStreamAnalyser } from '@/hooks/use-audio-analyser';
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
@@ -22,23 +25,64 @@ import {
  *
  * - Labels are a permission artifact, not data. Before the user grants mic
  *   access, enumerateDevices returns devices with EMPTY labels (and in some
- *   browsers empty ids). So opening the picker triggers exactly one
- *   getUserMedia, stops its tracks immediately, and re-enumerates — the
- *   standard unlock dance — while a permissions-API watch keeps the state
- *   honest afterward.
+ *   browsers empty ids). So opening the picker performs the unlock dance —
+ *   one getUserMedia, tracks stopped immediately, re-enumeration — while a
+ *   permissions-API watch keeps the state honest afterward. A denial is
+ *   detected three ways (permissions API, unlock rejection, meter rejection)
+ *   because Firefox does not implement the permissions API for mic: the
+ *   NotAllowedError catch is the only honest signal there.
  * - The meter is a decision tool, not decoration: it lives in the dropdown
  *   header so users can SPEAK while switching devices and pick the mic that
- *   actually moves. It meters the currently selected device through the
- *   shared injection contract (useMicrophoneStream + useStreamAnalyser) and
- *   writes widths imperatively — zero React renders per frame.
+ *   actually moves. It is dB-scaled like a real meter (linear RMS wastes the
+ *   bottom half of the bar), meters the selected device RAW (processing
+ *   constraints off — echo cancellation would level the very differences the
+ *   user is comparing), and writes widths imperatively: zero React renders
+ *   per frame.
  * - The 'default' alias is real: Chromium exposes a synthetic deviceId
  *   'default' that follows the OS default input; Firefox/Safari do not.
  *   The canonical empty string is normalized to 'default' so controlled
  *   values are stable across browsers, and auto-selection prefers the alias
  *   when present, the first device otherwise.
  * - Insecure contexts and SSR are first-class: no navigator.mediaDevices
- *   means a disabled, labeled control — never a throw.
+ *   means a labeled, explanatory control — never a throw. Pre-hydration the
+ *   trigger shows a neutral pending label: the server cannot know what
+ *   microphones exist, so it must not guess (the mount-gate pattern that
+ *   fixed a React #418 mismatch here).
  */
+
+/* ------------------------------------------------------------------------ */
+/* Label hygiene                                                             */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Strip vendor noise from a browser device label. Real labels look like
+ * "Microphone (Realtek(R) Audio) (10ec:0295)" or "Default - MacBook Pro
+ * Microphone": the OS-role prefixes and vendor:product hex ids are noise for
+ * a picker, while meaningful parentheticals ("(Built-in)") survive. Only
+ * trailing parentheticals that carry nothing but hex or trademark boilerplate
+ * are removed — a cleaner that strips every parenthetical (the ElevenLabs
+ * approach) also deletes the informative ones, and it never sees the
+ * role prefixes at all.
+ */
+export function cleanDeviceLabel(label: string): string {
+  let cleaned = label.replace(/^(Default|Communications)\s+-\s+/i, '');
+  // Trailing parentheticals that are ONLY vendor:product hex ("(0d8c:013c)",
+  // "(046d:0a45, USB Audio)") or trademark boilerplate — repeat until clean.
+  for (;;) {
+    const next = cleaned
+      .replace(/\s*\((?:\(r\)|\(tm\)|®|™)\)$/i, '')
+      .replace(/\s*\([\da-f]{4}:[\da-f]{4}(?:\s*[,;][^)]*)?\)$/i, '');
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  cleaned = cleaned
+    .replace(/\(r\)/gi, '')
+    .replace(/\(tm\)/gi, '')
+    .replace(/[®™]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || label.trim();
+}
 
 /* ------------------------------------------------------------------------ */
 /* Device enumeration hook                                                   */
@@ -46,7 +90,7 @@ import {
 
 export interface AudioInputDevice {
   deviceId: string;
-  /** The browser-reported label — EMPTY until mic permission is granted. */
+  /** The browser-reported label, noise-stripped — EMPTY until mic permission is granted. */
   label: string;
   groupId: string;
 }
@@ -65,17 +109,40 @@ function mediaDevicesSupported(): boolean {
   );
 }
 
+/** True when two enumerations describe the same device set, same order. */
+function sameDeviceList(a: AudioInputDevice[], b: AudioInputDevice[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    const first = a[index];
+    const second = b[index];
+    if (!first || !second) return false;
+    if (
+      first.deviceId !== second.deviceId ||
+      first.label !== second.label ||
+      first.groupId !== second.groupId
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Enumerate audio input devices, permission-aware and devicechange-reactive.
  *
  * Never throws: unsupported environments yield `supported: false` and an
  * empty list. `refresh` is stable and safe to call from anywhere — unlock
- * flows re-enumerate through it after permission flips.
+ * flows re-enumerate through it after permission flips. Labels are cleaned
+ * of vendor noise here, once, so every consumer sees the display form.
  */
 export function useAudioInputDevices(): {
   devices: AudioInputDevice[];
   permission: MicLabelPermission;
   supported: boolean;
+  /** False until the first enumeration settles — pre-first-answer there is
+      no difference between "no microphones" and "not asked yet", and only
+      the second one deserves calm copy. */
+  enumerated: boolean;
   refresh: () => void;
 } {
   // Initial state must be IDENTICAL on server and client or hydration
@@ -87,6 +154,7 @@ export function useAudioInputDevices(): {
   const [supported, setSupported] = useState(false);
   const [devices, setDevices] = useState<AudioInputDevice[]>([]);
   const [permission, setPermission] = useState<MicLabelPermission>('unknown');
+  const [enumerated, setEnumerated] = useState(false);
 
   const refresh = useStableCallback(() => {
     if (!mediaDevicesSupported()) {
@@ -94,6 +162,10 @@ export function useAudioInputDevices(): {
       setPermission('unsupported');
       return;
     }
+    // Support is re-asserted on every refresh: devicechange is the same event
+    // that fires when a secure-context or permission-policy boundary moves,
+    // and a one-way latch on 'unsupported' never recovers.
+    setSupported(true);
     navigator.mediaDevices
       .enumerateDevices()
       .then((all) => {
@@ -107,11 +179,20 @@ export function useAudioInputDevices(): {
           const id = device.deviceId || 'default';
           if (seen.has(id)) continue;
           seen.add(id);
-          inputs.push({ deviceId: id, label: device.label, groupId: device.groupId });
+          inputs.push({
+            deviceId: id,
+            label: cleanDeviceLabel(device.label),
+            groupId: device.groupId
+          });
         }
-        setDevices(inputs);
+        // Content-equal lists reuse the previous array identity: the meter
+        // stream keys its re-acquisition off this list, and devicechange
+        // fires for events the picker does not care about (a webcam framing
+        // change, a speaker re-plug). Equality is the noise gate.
+        setDevices((previous) => (sameDeviceList(previous, inputs) ? previous : inputs));
       })
-      .catch(() => setDevices([]));
+      .catch(() => setDevices([]))
+      .finally(() => setEnumerated(true));
   });
 
   useEffect(() => {
@@ -160,7 +241,7 @@ export function useAudioInputDevices(): {
     };
   }, [refresh]);
 
-  return { devices, permission, supported, refresh };
+  return { devices, permission, supported, enumerated, refresh };
 }
 
 /* ------------------------------------------------------------------------ */
@@ -168,64 +249,187 @@ export function useAudioInputDevices(): {
 /* ------------------------------------------------------------------------ */
 
 /**
- * Single width-driven level bar. Width writes are layout dirt, but bounded:
- * one tiny element inside a popup, once per frame, and exactly what the spec
- * of this control asks for. The fill anchors to the inline-start edge — a
- * meter filling toward the reading direction is the correct bidi behavior
- * here (unlike media time, loudness has no physical direction, so logical it is).
+ * Width-driven input meter with pro-audio behavior:
+ *
+ * - dB scaling: perception is logarithmic, so a linear RMS bar parks at 25%
+ *   for normal speech and never communicates headroom. The floor/ceiling here
+ *   (-50 dB … -8 dB) is the speech-useful window.
+ * - Instant attack, exponential decay — time-based, so the feel is identical
+ *   at 30 Hz and 144 Hz refresh (a fixed per-frame subtraction is not).
+ * - A peak-hold tick marks the recent maximum for ~900 ms: the glanceable
+ *   answer to "did that mic even move".
+ * - Clipping (RMS over threshold, hysteresis-gated) surfaces as data-clipping,
+ *   styled by CSS — state is data, never a JS color decision.
+ * - prefers-reduced-motion quantizes updates to coarse steps at 4 Hz: the
+ *   meter stays FUNCTIONAL (it is a decision tool, so a frozen meter would be
+ *   a broken tool) but nothing moves continuously.
+ * - Silence/signal transitions are announced to screen readers through a
+ *   visually hidden live region, throttled to state flips only — never
+ *   per-frame, never spammy.
+ *
+ * All writes are imperative: zero React renders per frame.
  */
 function MicLevelMeter({
   binding,
+  sensitivity,
+  stateOn,
+  stateOff,
   className
 }: {
   binding: ReturnType<typeof useStreamAnalyser>['binding'];
+  sensitivity: number;
+  stateOn: string;
+  stateOff: string;
   className?: string;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
+  const peakRef = useRef<HTMLDivElement | null>(null);
+  const announcerRef = useRef<HTMLSpanElement | null>(null);
   const bindingRef = useRef(binding);
   bindingRef.current = binding;
+  const sensitivityRef = useRef(sensitivity);
+  sensitivityRef.current = sensitivity;
   const scratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
 
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
     let raf = 0;
+    let interval = 0;
     let running = false;
     let inView = true;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (!scratchRef.current) {
-      scratchRef.current = new Float32Array(1024) as Float32Array<ArrayBuffer>;
+      scratchRef.current = new Float32Array(2048) as Float32Array<ArrayBuffer>;
     }
     let smoothed = 0;
+    let peak = 0;
+    let peakHoldUntil = 0;
+    let clipping = false;
+    let lastTick = 0;
+    // Signal announcement hysteresis: silence must persist 600 ms before it
+    // flips back — a pause between words is not "no signal". The live region
+    // speaks TRANSITIONS only: opening the popup in silence announces
+    // nothing (the caption already says what the meter is).
+    let signal = false;
+    let silentSince = 0;
+    let announced: string | null = stateOff;
 
-    const tick = () => {
+    const readLevel = (): number => {
       const live = bindingRef.current;
-      let level = 0;
-      if (live?.node) {
-        live.readTimeDomain(scratchRef.current!);
-        level = clamp01(live.level() * 2.4);
+      if (!live?.node || !scratchRef.current) return 0;
+      const length = live.readTimeDomain(scratchRef.current);
+      if (!length) return 0;
+      let power = 0;
+      const samples = scratchRef.current;
+      for (let index = 0; index < length; index += 1) {
+        const sample = samples[index] ?? 0;
+        power += sample * sample;
       }
-      // Peak-follow: rise instantly, decay gently.
-      smoothed = Math.max(level, smoothed - 0.03);
-      const fill = fillRef.current;
-      if (fill) fill.style.width = `${(clamp01(smoothed) * 100).toFixed(1)}%`;
+      return Math.sqrt(power / length);
     };
 
-    const loop = () => {
-      tick();
+    const tick = (now: number) => {
+      const dt = Math.min(0.2, Math.max(0.005, (now - lastTick) / 1000 || 0.016));
+      lastTick = now;
+      const rms = readLevel();
+      // dB window for speech: -50 dB floor (quiet room) to -8 dB ceiling
+      // (hot signal). Sensitivity shifts the window linearly and is clamped
+      // by the caller.
+      const db = 20 * Math.log10(Math.max(rms, 1e-5));
+      const normalized = clamp01(((db + 50) / 42) * sensitivityRef.current);
+
+      // Instant attack, exponential decay (~halves every 300 ms).
+      smoothed =
+        normalized >= smoothed ? normalized : Math.max(normalized, smoothed * Math.exp(-dt * 2.2));
+
+      // Peak hold: snap up, hold 900 ms, then fall faster than the bar.
+      if (normalized >= peak) {
+        peak = normalized;
+        peakHoldUntil = now + 900;
+      } else if (now > peakHoldUntil) {
+        peak = Math.max(normalized, peak * Math.exp(-dt * 4));
+      }
+
+      // Clipping with hysteresis: on past 0.45 RMS, off below 0.3 — a loud
+      // voice hovers exactly at the boundary and must not flicker.
+      if (!clipping && rms > 0.45) clipping = true;
+      else if (clipping && rms < 0.3) clipping = false;
+
+      // Signal state with 600 ms silence hangtime.
+      if (normalized > 0.045) {
+        silentSince = 0;
+        if (!signal) signal = true;
+      } else if (signal) {
+        if (!silentSince) silentSince = now;
+        else if (now - silentSince > 600) {
+          signal = false;
+          silentSince = 0;
+        }
+      }
+
+      const reduced = motionQuery.matches;
+      // Reduced motion: coarse 1/16 steps — state without continuous motion.
+      const shown = reduced ? Math.round(smoothed * 16) / 16 : smoothed;
+      const shownPeak = reduced ? Math.round(peak * 16) / 16 : peak;
+
+      // Width writes only on 0.1% change: style writes are cheap but never free.
+      const widthText = `${(clamp01(shown) * 100).toFixed(1)}%`;
+      const fill = fillRef.current;
+      if (fill && fill.style.width !== widthText) fill.style.width = widthText;
+      const peakText = `${(clamp01(shownPeak) * 100).toFixed(1)}%`;
+      const peakTick = peakRef.current;
+      if (peakTick) {
+        if (peakTick.style.insetInlineStart !== peakText)
+          peakTick.style.insetInlineStart = peakText;
+        const opacity = shownPeak > 0.02 ? '1' : '0';
+        if (peakTick.style.opacity !== opacity) peakTick.style.opacity = opacity;
+      }
+      if (clipping) root.dataset.clipping = 'true';
+      else delete root.dataset.clipping;
+      if (signal) root.dataset.state = 'signal';
+      else root.dataset.state = 'silent';
+
+      // Announce only transitions, and only the FIRST time each state
+      // establishes — a live region that repeats itself is noise.
+      const announcement = signal ? stateOn : stateOff;
+      if (announced !== announcement) {
+        announced = announcement;
+        const region = announcerRef.current;
+        if (region) region.textContent = announcement;
+      }
+    };
+
+    const loop = (now: number) => {
+      tick(now);
       if (running) raf = requestAnimationFrame(loop);
     };
     const evaluate = () => {
-      const shouldRun = !document.hidden && inView && !reduced;
+      const reduced = motionQuery.matches;
+      const shouldRun = !document.hidden && inView;
       if (shouldRun && !running) {
         running = true;
-        raf = requestAnimationFrame(loop);
+        if (reduced) {
+          // 4 Hz quantized sampling instead of per-frame motion.
+          interval = window.setInterval(() => tick(performance.now()), 250);
+        } else {
+          raf = requestAnimationFrame(loop);
+        }
       } else if (!shouldRun && running) {
         running = false;
         cancelAnimationFrame(raf);
+        window.clearInterval(interval);
       }
-      if (reduced) tick();
+    };
+    const onMotionChange = () => {
+      // Mode switch mid-open: restart the loop in the other regime.
+      if (running) {
+        running = false;
+        cancelAnimationFrame(raf);
+        window.clearInterval(interval);
+      }
+      evaluate();
     };
 
     const observer = new IntersectionObserver((entries) => {
@@ -234,27 +438,53 @@ function MicLevelMeter({
     });
     observer.observe(root);
     document.addEventListener('visibilitychange', evaluate);
+    motionQuery.addEventListener('change', onMotionChange);
     evaluate();
 
     return () => {
       running = false;
       cancelAnimationFrame(raf);
+      window.clearInterval(interval);
       observer.disconnect();
       document.removeEventListener('visibilitychange', evaluate);
+      motionQuery.removeEventListener('change', onMotionChange);
     };
+    // stateOn/stateOff are stable-per-locale strings; including them would
+    // tear the loop down on every labels-object identity change, so they are
+    // read through closure capture of the FIRST open — acceptable: a locale
+    // switch re-mounts the popup anyway.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies, react-hooks/exhaustive-deps
   }, []);
 
   return (
     <div
       data-slot='mic-selector-meter'
+      data-state='silent'
       ref={rootRef}
-      className={cn('h-1 flex-1 overflow-hidden rounded-full bg-muted', className)}
+      className={cn(
+        'group/meter relative h-1.5 flex-1 overflow-visible rounded-full bg-muted',
+        className
+      )}
     >
+      {/* The fill anchors to the inline-start edge — a meter filling toward
+          the reading direction is correct bidi behavior: loudness has no
+          physical direction (unlike media time), so logical it is. Clipping
+          recolors fill and tick through the data attribute: state is data,
+          CSS does the reacting. */}
+      <div className='absolute inset-0 overflow-hidden rounded-full'>
+        <div
+          ref={fillRef}
+          className='group-data-[clipping]/meter:bg-destructive h-full rounded-full bg-[var(--voice-user,var(--primary))] transition-colors duration-150'
+          style={{ width: '0%' }}
+        />
+      </div>
       <div
-        ref={fillRef}
-        className='h-full rounded-full bg-[var(--voice-user,var(--primary))]'
-        style={{ width: '0%' }}
+        ref={peakRef}
+        aria-hidden='true'
+        className='bg-foreground/70 group-data-[clipping]/meter:bg-destructive absolute top-0 h-full w-px -translate-x-1/2 rounded-full opacity-0'
+        style={{ insetInlineStart: '0%' }}
       />
+      <span ref={announcerRef} role='status' aria-live='polite' className='sr-only' />
     </div>
   );
 }
@@ -266,6 +496,8 @@ function MicLevelMeter({
 export interface MicSelectorLabels {
   /** aria-label of the trigger. Default "Select microphone". */
   trigger?: string;
+  /** Trigger text before the client knows anything (pre-hydration). Default "Microphone…". */
+  loading?: string;
   /** Display text of the system-default entry. Default "System default". */
   systemDefault?: string;
   /** Fallback name for a device with an empty (pre-permission) label.
@@ -275,10 +507,28 @@ export interface MicSelectorLabels {
   noMicrophone?: string;
   /** Trigger text in unsupported/insecure contexts. Default "Microphone unavailable". */
   unsupported?: string;
+  /** Empty-popup explanation. Default "No microphone detected — connect one and it appears here automatically." */
+  emptyHint?: string;
+  /** Unsupported-popup explanation. Default "Microphone access needs a secure (HTTPS) context and browser media support." */
+  unsupportedHint?: string;
+  /** Group label over the 'default' entry. Default "System". */
+  systemGroup?: string;
+  /** Group label over the physical inputs. Default "Inputs". */
+  inputsGroup?: string;
   /** Meter caption while listening. Default "Input level". */
   meter?: string;
-  /** Meter caption when permission was denied. Default "Permission denied". */
+  /** Denied-state heading. Default "Microphone access blocked". */
   permissionDenied?: string;
+  /** Denied-state recovery instructions. Default "Re-enable microphone access in your browser's site settings, then try again." */
+  permissionDeniedHint?: string;
+  /** Retry button in the denied state. Default "Try again". */
+  tryAgain?: string;
+  /** Footer note while labels are still locked. Default "Device names appear once microphone access is allowed." */
+  labelsLockedHint?: string;
+  /** Screen-reader announcement when input signal appears. Default "Receiving audio". */
+  meterSignal?: string;
+  /** Screen-reader announcement when input signal stops. Default "No signal". */
+  meterSilent?: string;
 }
 
 export interface MicSelectorProps extends Omit<
@@ -292,6 +542,8 @@ export interface MicSelectorProps extends Omit<
   /** Fired with the canonical deviceId when selection changes (including the
       automatic fallback when the selected device disappears). */
   onValueChange?: (deviceId: string) => void;
+  /** Meter sensitivity multiplier, clamped to [0.25, 4]. Default 1. */
+  sensitivity?: number;
   disabled?: boolean;
   className?: string;
   labels?: MicSelectorLabels;
@@ -303,18 +555,43 @@ export function canonicalDeviceId(id: string | undefined | null): string {
   return id;
 }
 
+/**
+ * Chromium exposes the same physical microphone twice when a dongle or
+ * monitor presents both a raw and an enhanced input: identical label,
+ * identical groupId. Collapse those; distinct hardware sharing a label
+ * (two identical headsets) keeps both entries — their groupIds differ.
+ */
+function dedupeByHardware(devices: AudioInputDevice[]): AudioInputDevice[] {
+  const seen = new Set<string>();
+  const out: AudioInputDevice[] = [];
+  for (const device of devices) {
+    // Length-prefix the groupId: a bare separator can theoretically collide
+    // ('ab|c' vs 'a|bc') and browsers make no format promise for ids.
+    const key = `${device.groupId.length}:${device.groupId}${device.label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(device);
+  }
+  return out;
+}
+
 export function MicSelector({
   value,
   defaultValue,
   onValueChange,
+  sensitivity = 1,
   disabled = false,
   className,
   labels,
   ...props
 }: MicSelectorProps) {
-  const { devices, permission, supported, refresh } = useAudioInputDevices();
+  const { devices, permission, supported, enumerated, refresh } = useAudioInputDevices();
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const [unlockDenied, setUnlockDenied] = useState(false);
   const [internal, setInternal] = useState(() => canonicalDeviceId(defaultValue));
+
+  useEffect(() => setMounted(true), []);
 
   const controlled = value !== undefined;
   const selected = controlled ? canonicalDeviceId(value) : internal;
@@ -338,67 +615,180 @@ export function MicSelector({
     commit(fallback);
   }, [devices, selected, commit]);
 
+  const defaultDevice = devices.find((device) => device.deviceId === 'default');
+  const hardware = useMemo(
+    () => dedupeByHardware(devices.filter((device) => device.deviceId !== 'default')),
+    [devices]
+  );
+
+  // Locked-label detection beyond the hardware list: Firefox pre-permission
+  // exposes ONLY a 'default' entry (empty hardware), and a single-mic machine
+  // can look the same — both states still need the unlock dance. An empty
+  // 'default' label with zero hardware is locked too.
+  const labelsLocked =
+    hardware.some((device) => !device.label) ||
+    (hardware.length === 0 && defaultDevice != null && !defaultDevice.label);
+
   // The unlock dance: opening the picker with ungranted permission requests
-  // the mic ONCE, stops the tracks immediately, and re-enumerates — labels
-  // only exist after permission. A denial is not retried on every open; the
-  // permissions watch reports it and the meter says so instead.
-  const attemptedUnlockRef = useRef(false);
-  useEffect(() => {
-    if (!open || !supported) return;
-    if (permission === 'granted' || permission === 'denied') return;
-    if (attemptedUnlockRef.current) return;
-    attemptedUnlockRef.current = true;
+  // the mic, stops the tracks immediately, and re-enumerates — labels only
+  // exist after permission. NotAllowedError is recorded as a denial in its
+  // own right: it is the ONLY denial signal where the permissions API is
+  // absent (Firefox) or the flag lags. Concurrent with the meter's own
+  // stream, both getUserMedia calls merge into the browser's single prompt.
+  // The labelsLocked gate matters most where the permissions API is absent
+  // entirely (Firefox): once labels exist, re-opening must not prompt again.
+  const attemptUnlock = useStableCallback(() => {
+    if (!mediaDevicesSupported()) return;
     navigator.mediaDevices
       .getUserMedia({ audio: true })
       .then((stream) => {
         stream.getTracks().forEach((track) => track.stop());
       })
-      .catch(() => undefined)
+      .catch((cause: unknown) => {
+        if ((cause as DOMException | null)?.name === 'NotAllowedError') setUnlockDenied(true);
+      })
       .finally(() => refresh());
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies, react-hooks/exhaustive-deps
-  }, [open, supported, permission]);
+  });
 
-  // Re-arm the one-shot unlock when permission resets (browser UI revocation).
   useEffect(() => {
-    if (permission !== 'denied') attemptedUnlockRef.current = false;
+    if (!open || !mounted || !supported) return;
+    if (!devices.length) return;
+    if (permission === 'granted' || permission === 'denied' || unlockDenied) return;
+    if (!labelsLocked) return;
+    attemptUnlock();
+  }, [
+    open,
+    mounted,
+    supported,
+    devices.length,
+    permission,
+    unlockDenied,
+    labelsLocked,
+    attemptUnlock
+  ]);
+
+  // A fresh grant clears the remembered denial — and the retry button
+  // re-arms the dance explicitly.
+  useEffect(() => {
+    if (permission === 'granted') setUnlockDenied(false);
   }, [permission]);
+
+  const retryUnlock = useCallback(() => {
+    setUnlockDenied(false);
+    attemptUnlock();
+  }, [attemptUnlock]);
 
   // Metering: the selected device, while the popup is open. 'default' passes
   // no deviceId constraint — the constraint {exact: 'default'} is a Chromium
   // quirk, not portable, and the unconstrained default IS the same device.
-  const meterActive = open && supported && permission !== 'denied';
-  const { stream } = useMicrophoneStream({
-    active: meterActive,
-    deviceId: selected === 'default' ? undefined : selected
-  });
-  const { binding } = useStreamAnalyser(stream);
-
-  const labelFor = useCallback(
-    (deviceId: string): string => {
-      if (deviceId === 'default') return labels?.systemDefault ?? 'System default';
-      const index = devices.findIndex((device) => device.deviceId === deviceId);
-      const device = index >= 0 ? devices[index] : undefined;
-      if (device?.label) return device.label;
-      const position = index >= 0 ? index + 1 : 1;
-      return labels?.unnamedDevice?.(position) ?? `Microphone ${position}`;
-    },
-    [devices, labels]
+  // Processing constraints are OFF: the user is comparing hardware, and echo
+  // cancellation / AGC level exactly the differences that matter.
+  const meterConstraints = useMemo<MediaTrackConstraints>(
+    () => ({ echoCancellation: false, noiseSuppression: false, autoGainControl: false }),
+    []
   );
 
-  const effectiveDisabled = disabled || !supported || devices.length === 0;
-  // SelectValue's children render prop overrides its placeholder entirely,
-  // so the empty/unsupported copy must resolve inside it.
-  const triggerText = useCallback(
-    (current: unknown): string => {
-      if (!supported) return labels?.unsupported ?? 'Microphone unavailable';
-      if (devices.length === 0) return labels?.noMicrophone ?? 'No microphone';
-      return labelFor(String(current ?? 'default'));
+  // Re-acquire the meter stream when the device list itself changes: an
+  // unplugged 'default' keeps the same canonical id, so the deviceId prop is
+  // no signal at all — but the OS default just BECAME another microphone,
+  // and the meter must follow it. The epoch rides inside the constraints
+  // object identity, the one dependency the stream hook keys on.
+  const devicesEpoch = devices;
+  const keyedConstraints = useMemo<MediaTrackConstraints>(
+    // Fresh identity per epoch — the spread IS the re-acquire signal.
+    () => ({ ...meterConstraints }),
+    // devices identity flips on every enumeration result — precisely the
+    // signal needed. oxlint sees an impossible dependency; the comment IS
+    // the justification.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies, react-hooks/exhaustive-deps
+    [meterConstraints, devicesEpoch]
+  );
+
+  const meterActive = open && mounted && supported && !unlockDenied && permission !== 'denied';
+  const {
+    stream,
+    permission: meterPermission,
+    error: meterError
+  } = useMicrophoneStream({
+    active: meterActive,
+    deviceId: selected === 'default' ? undefined : selected,
+    constraints: keyedConstraints
+  });
+  // 2048 samples ≈ 42 ms at 48 kHz: speech syllables need a window that wide
+  // or the RMS reads as noise-level jitter between phonemes.
+  const { binding } = useStreamAnalyser(stream, { fftSize: 2048 });
+
+  // Denial is a three-way merge: the permissions API where it exists, the
+  // unlock dance's rejection, and the meter stream's rejection — each catches
+  // cases the others miss. Generic meter errors (a device vanishing
+  // mid-open) are NOT denials: only NotAllowedError is.
+  const accessDenied =
+    permission === 'denied' ||
+    unlockDenied ||
+    (meterPermission === 'denied' && meterError?.name === 'NotAllowedError');
+
+  const labelFor = useCallback(
+    (device: AudioInputDevice | undefined, position: number): string => {
+      if (device?.deviceId === 'default') return labels?.systemDefault ?? 'System default';
+      if (device?.label) return device.label;
+      return labels?.unnamedDevice?.(position) ?? `Microphone ${position}`;
     },
-    [supported, devices, labelFor, labels]
+    [labels]
+  );
+
+  const showGroupLabels = Boolean(defaultDevice) && hardware.length > 0;
+
+  // An empty machine is not a dead control: the popup stays openable so it
+  // can explain itself ("no microphone detected — connect one") — a disabled
+  // trigger with that same copy answers nothing. Pre-mount the control looks
+  // enabled: the pessimistic initial state must not dim the SSR paint, since
+  // hydration corrects within a frame or two.
+  const effectiveDisabled = disabled || (mounted && !supported);
+
+  // Trigger copy is a state machine of its own: pre-hydration it must not
+  // guess (the server cannot enumerate microphones), pre-first-enumeration
+  // it must not panic ("No microphone" flashing for 100 ms on every load of
+  // a machine FULL of microphones is the classic defect), and each degraded
+  // state says what it is.
+  const triggerText = (() => {
+    if (!mounted) return labels?.loading ?? 'Microphone…';
+    if (!supported) return labels?.unsupported ?? 'Microphone unavailable';
+    if (!enumerated) return labels?.loading ?? 'Microphone…';
+    if (devices.length === 0) return labels?.noMicrophone ?? 'No microphone';
+    const current =
+      selected === 'default'
+        ? defaultDevice
+        : devices.find((device) => device.deviceId === selected);
+    const position = current ? hardware.indexOf(current) + 1 : 1;
+    return labelFor(current ?? defaultDevice, Math.max(1, position));
+  })();
+
+  const meterSensitivity = clampValue(sensitivity, 0.25, 4);
+
+  const renderItem = (device: AudioInputDevice, position: number) => (
+    <SelectItem
+      key={device.deviceId}
+      value={device.deviceId}
+      data-slot='mic-selector-item'
+      label={labelFor(device, position)}
+    >
+      <span
+        dir='auto'
+        title={device.label || undefined}
+        className='min-w-0 flex-1 truncate [unicode-bidi:isolate]'
+      >
+        {labelFor(device, position)}
+      </span>
+    </SelectItem>
   );
 
   return (
-    <div data-slot='mic-selector' className={cn('inline-block', className)} {...props}>
+    <div
+      data-slot='mic-selector'
+      data-permission={accessDenied ? 'denied' : permission}
+      className={cn('inline-block max-w-full', className)}
+      {...props}
+    >
       <Select
         value={selected}
         onValueChange={(next) => commit(typeof next === 'string' ? next : 'default')}
@@ -409,32 +799,118 @@ export function MicSelector({
         <SelectTrigger
           data-slot='mic-selector-trigger'
           aria-label={labels?.trigger ?? 'Select microphone'}
-          className='w-full min-w-48'
+          title={triggerText}
+          className='w-full max-w-full min-w-48'
         >
-          <SelectValue>{triggerText}</SelectValue>
+          <span className='flex min-w-0 flex-1 items-center gap-1.5'>
+            {accessDenied ? (
+              <MicOff aria-hidden='true' className='text-muted-foreground size-3.5 shrink-0' />
+            ) : (
+              <Mic aria-hidden='true' className='text-muted-foreground size-3.5 shrink-0' />
+            )}
+            <SelectValue className='min-w-0 flex-1 truncate text-start'>
+              {() => triggerText}
+            </SelectValue>
+          </span>
         </SelectTrigger>
-        <SelectContent data-slot='mic-selector-content'>
-          {/* The meter lives in the dropdown header on purpose: it is a
-              decision tool — speak while switching and pick the mic that
-              moves — not decoration for the closed control. */}
-          <div className='border-border mb-1 flex items-center gap-2 border-b px-2 pt-1.5 pb-2'>
-            <span className='text-muted-foreground shrink-0 text-xs'>
-              {permission === 'denied'
-                ? (labels?.permissionDenied ?? 'Permission denied')
-                : (labels?.meter ?? 'Input level')}
-            </span>
-            <MicLevelMeter binding={binding} />
-          </div>
-          {devices.map((device, index) => (
-            <SelectItem key={device.deviceId} value={device.deviceId} data-slot='mic-selector-item'>
-              <span dir='auto' className='min-w-0 flex-1 truncate'>
-                {device.deviceId === 'default'
-                  ? (labels?.systemDefault ?? 'System default')
-                  : device.label ||
-                    (labels?.unnamedDevice?.(index + 1) ?? `Microphone ${index + 1}`)}
-              </span>
-            </SelectItem>
-          ))}
+        <SelectContent data-slot='mic-selector-content' className='min-w-64'>
+          {mounted && !supported ? (
+            <div data-slot='mic-selector-unsupported' className='flex items-start gap-2 px-2 py-2'>
+              <MicOff
+                aria-hidden='true'
+                className='text-muted-foreground mt-0.5 size-3.5 shrink-0'
+              />
+              <p className='text-muted-foreground m-0 text-xs leading-5'>
+                {labels?.unsupportedHint ??
+                  'Microphone access needs a secure (HTTPS) context and browser media support.'}
+              </p>
+            </div>
+          ) : !enumerated ? (
+            // Pre-first-answer the popup mirrors the trigger's patience: an
+            // empty flash of the wrong panel is worse than one honest word.
+            <div data-slot='mic-selector-enumerating' className='px-2 py-2'>
+              <p className='text-muted-foreground m-0 text-xs leading-5'>
+                {labels?.loading ?? 'Microphone…'}
+              </p>
+            </div>
+          ) : accessDenied ? (
+            <div data-slot='mic-selector-permission' className='flex flex-col gap-2 px-2 py-2'>
+              <div className='flex items-start gap-2'>
+                <MicOff
+                  aria-hidden='true'
+                  className='text-muted-foreground mt-0.5 size-3.5 shrink-0'
+                />
+                <div className='min-w-0 flex-1'>
+                  <p className='m-0 text-xs font-medium'>
+                    {labels?.permissionDenied ?? 'Microphone access blocked'}
+                  </p>
+                  <p className='text-muted-foreground m-0 mt-0.5 text-xs leading-5'>
+                    {labels?.permissionDeniedHint ??
+                      'Re-enable microphone access in your browser’s site settings, then try again.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type='button'
+                data-slot='mic-selector-retry'
+                onClick={retryUnlock}
+                className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-7 items-center self-start rounded-md border bg-transparent px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97]'
+              >
+                {labels?.tryAgain ?? 'Try again'}
+              </button>
+            </div>
+          ) : devices.length === 0 ? (
+            <div data-slot='mic-selector-empty' className='flex items-start gap-2 px-2 py-2'>
+              <Mic aria-hidden='true' className='text-muted-foreground mt-0.5 size-3.5 shrink-0' />
+              <p className='text-muted-foreground m-0 text-xs leading-5'>
+                {labels?.emptyHint ??
+                  'No microphone detected — connect one and it appears here automatically.'}
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* The meter lives in the dropdown header on purpose: it is a
+                  decision tool — speak while switching and pick the mic that
+                  moves — not decoration for the closed control. */}
+              <div
+                data-slot='mic-selector-meter-row'
+                className='border-border mb-1 flex items-center gap-2 border-b px-2 pt-1.5 pb-2'
+              >
+                <span className='text-muted-foreground shrink-0 text-xs'>
+                  {labels?.meter ?? 'Input level'}
+                </span>
+                <MicLevelMeter
+                  binding={binding}
+                  sensitivity={meterSensitivity}
+                  stateOn={labels?.meterSignal ?? 'Receiving audio'}
+                  stateOff={labels?.meterSilent ?? 'No signal'}
+                />
+              </div>
+              {defaultDevice && (
+                <SelectGroup>
+                  {showGroupLabels && <SelectLabel>{labels?.systemGroup ?? 'System'}</SelectLabel>}
+                  {renderItem(defaultDevice, 1)}
+                </SelectGroup>
+              )}
+              {hardware.length > 0 && (
+                <SelectGroup>
+                  {showGroupLabels && <SelectLabel>{labels?.inputsGroup ?? 'Inputs'}</SelectLabel>}
+                  {hardware.map((device, index) => renderItem(device, index + 1))}
+                </SelectGroup>
+              )}
+              {labelsLocked && (
+                <div
+                  data-slot='mic-selector-locked'
+                  className='border-border mt-1 border-t px-2 pt-1.5 pb-1'
+                >
+                  <p className='text-muted-foreground m-0 text-xs leading-5'>
+                    {labels?.labelsLockedHint ??
+                      'Device names appear once microphone access is allowed.'}
+                  </p>
+                </div>
+              )}
+            </>
+          )}
         </SelectContent>
       </Select>
     </div>

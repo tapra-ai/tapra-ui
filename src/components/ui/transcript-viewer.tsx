@@ -3,13 +3,16 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type HTMLAttributes,
   type MutableRefObject,
   type ReactNode
 } from 'react';
+import { ArrowDown } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import {
@@ -38,17 +41,58 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  *   insert in an Arabic sentence can no longer flip the line.
  * - Playback paint never re-renders React. A rAF loop reads an injected
  *   position source and flips `data-status` on word spans imperatively:
- *   unspoken → current → spoken, each transition written exactly once per
- *   playback pass. Styling keys off the attribute, so states are mutually
- *   exclusive by construction and CSS owns the visuals completely.
+ *   unspoken → current → spoken, each attribute written only when it changes.
+ *   Styling keys off the attribute, so states are mutually exclusive by
+ *   construction and CSS owns the visuals completely.
  * - Editing, searching and clipping are deliberately OUT of scope: this is a
  *   viewer. Those are app concerns; mixing them in is how transcript
  *   components rot.
  *
+ * Honesty rules the visuals:
+ *
+ * - Words WITHOUT timing (`t0Ms` undefined) never receive a playback status.
+ *   They render as plain committed text: playback cannot know when they were
+ *   said, and guessing is lying. The paint loop only ever touches spans that
+ *   carry `data-status`, which only timed words render.
+ * - Confidence is tiers, not decoration. `confidence` in [0,1) buckets into
+ *   low/medium/high; low and medium carry a dotted underline (low in the
+ *   caution color, medium in faint currentColor), high carries nothing —
+ *   the absence of a mark IS the confident state. Words may also carry
+ *   `correctedFrom` (a human correction): a solid accent underline, and its
+ *   model confidence stops being relevant, so the confidence attribute is
+ *   suppressed in favor of the correction.
+ * - Tentative (in-flight recognition) words are visually distinct from
+ *   everything committed: tinted, italic, dotted underline, and the frontier
+ *   word pulses gently — streaming text should feel alive but never final.
+ *   The pulse is a state, not a mount animation: committing a word re-keys
+ *   the whole tentative tail, so entrance keyframes would flash it on every
+ *   commit. Per-word rendering only, never per-character: per-character spans
+ *   break Arabic joining and are banned library-wide.
+ *
+ * Speaker turns are an anatomy, not a label: a color lane down the inline-start
+ * edge, a chip with the speaker's initial and name, and the turn's start time.
+ * Speakers without an explicit `color` get a deterministic one — hashed from
+ * the speaker id into `--transcript-speaker-{1..5}` slots (falling back to the
+ * standard `--chart-{1..5}` shadcn palette, then muted) — so diarized output
+ * with bare ids is still scannable, and re-theming five variables recolors
+ * every speaker at once. The per-turn color travels as the scoped custom
+ * property `--transcript-speaker`; nothing global is ever written.
+ *
  * Windowing: words mount progressively, never unmount. Interactions targeting
  * unmounted words extend the window first, then retry after the render that
  * mounts them — the only ordering primitive needed, since mounting is
- * append-only.
+ * append-only. Offscreen LINES carry `content-visibility: auto` with a size
+ * estimate, so a multi-hour transcript costs layout only for what is near
+ * the viewport while find-in-page and selection keep working. Lines, not
+ * turns: a single-speaker transcript is one giant turn, and per-turn
+ * virtualization would never engage exactly where it matters.
+ *
+ * Follow is intent-driven, conversation-grade: any user scroll gesture
+ * (wheel, touch drag, scroll keys, scrollbar interaction) breaks follow; it
+ * re-engages only through the Follow pill or by clicking a word — never
+ * silently, because re-engaging under the user's eyes yanks the view away
+ * from the text they chose to read. ctrl+wheel is pinch-zoom, not scrolling,
+ * and never breaks follow.
  */
 
 export interface TranscriptSpeaker {
@@ -62,12 +106,22 @@ export type TranscriptWordStatus = 'spoken' | 'current' | 'unspoken' | 'tentativ
 export interface RenderWordArgs {
   word: TranscriptWord;
   index: number;
+  /**
+   * Render-time status snapshot. Playback paint is imperative and never
+   * re-renders React, so during playback this is always the initial
+   * 'unspoken' — style playback states via `data-status` CSS instead.
+   */
   status: TranscriptWordStatus;
   dir: 'ltr' | 'rtl';
 }
 
 export interface TranscriptViewerProps extends HTMLAttributes<HTMLDivElement> {
-  /** The committed word timeline, in order. */
+  /**
+   * The committed word timeline, in order. Beyond voice-core's shape, words
+   * may carry `confidence` (0..1 — rendered as honesty tiers) and
+   * `correctedFrom` (the pre-correction text — rendered as a corrected word,
+   * original surfaced in the tooltip).
+   */
   words: TranscriptWord[];
   /** Speaker table for labels and colors. Words reference speakers by speakerId. */
   speakers?: TranscriptSpeaker[];
@@ -102,6 +156,123 @@ export interface TranscriptViewerProps extends HTMLAttributes<HTMLDivElement> {
   label?: string;
   /** Follow-pill text. Default "Follow". */
   followLabel?: string;
+  /** Empty-state text when there is nothing committed or tentative.
+      Default "No transcript yet". */
+  emptyLabel?: string;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Colocated CSS                                                             */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * What utilities cannot express: entrance keyframes, the thin scrollbar, and
+ * the reduced-motion carve-outs. React 19 hoists `<style href>` once per
+ * document, so N viewers cost one stylesheet. Motion here is strictly
+ * entrance staging — playback state changes are color/background transitions
+ * on the word spans themselves, which reduced-motion keeps (they aid
+ * comprehension; they are not movement).
+ */
+const TRANSCRIPT_VIEWER_CSS = `
+@keyframes tapra-transcript-pill-in {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+    scale: 0.96;
+  }
+}
+@keyframes tapra-transcript-tentative-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+[data-slot='transcript-follow'] {
+  animation: tapra-transcript-pill-in 220ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+/* The frontier tentative word pulses: the recognition point. Per-word mount
+   animations are impossible here — committing a word re-keys every tentative
+   word after it, so entrance keyframes would flash the whole tail on every
+   commit. A slow pulse on the frontier survives re-keying: it is a state, not
+   a mount. */
+[data-slot='transcript-tentative-word'][data-frontier] {
+  animation: tapra-transcript-tentative-pulse 2.2s ease-in-out infinite;
+}
+[data-slot='transcript-scroll'] {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='transcript-follow'],
+  [data-slot='transcript-tentative-word'][data-frontier] {
+    animation: none;
+  }
+}
+`;
+
+/* ------------------------------------------------------------------------ */
+/* Small helpers                                                             */
+/* ------------------------------------------------------------------------ */
+
+/** SSR-safe layout effect: first paint must already carry playback truth. */
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+/** Confidence honesty tiers. Below 0.5 is low — the model is guessing and the
+    reader should know. Below 0.8 is medium — worth a glance. High is unmarked:
+    the absence of a mark is the confident state. */
+function confidenceTier(confidence: unknown): 'low' | 'medium' | 'high' | null {
+  if (typeof confidence !== 'number' || Number.isNaN(confidence)) return null;
+  if (confidence < 0.5) return 'low';
+  if (confidence < 0.8) return 'medium';
+  return 'high';
+}
+
+/** The honesty fields a word may carry — first-class on TranscriptWord. */
+function wordExtras(word: TranscriptWord): {
+  tier: ReturnType<typeof confidenceTier>;
+  correctedFrom?: string;
+} {
+  return {
+    tier: confidenceTier(word.confidence),
+    correctedFrom:
+      typeof word.correctedFrom === 'string' && word.correctedFrom ? word.correctedFrom : undefined
+  };
+}
+
+/** Tooltip text: neutral, composable, no baked-in prose. */
+function wordTooltip(word: TranscriptWord): string | undefined {
+  const parts: string[] = [];
+  if (word.t0Ms !== undefined) parts.push(formatClock(word.t0Ms / 1000));
+  const { correctedFrom } = wordExtras(word);
+  const confidence = (word as { confidence?: number }).confidence;
+  if (typeof confidence === 'number' && !correctedFrom) {
+    parts.push(`${Math.round(confidence * 100)}%`);
+  }
+  if (correctedFrom) parts.push(`(${correctedFrom})`);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
+/**
+ * Deterministic speaker color for diarized output without explicit colors:
+ * hash the id into one of five slots. Users re-theme the slots; the standard
+ * shadcn chart palette is the fallback; muted is the floor.
+ */
+function autoSpeakerColor(speakerId: string): string | undefined {
+  if (!speakerId) return undefined;
+  let hash = 0;
+  for (let index = 0; index < speakerId.length; index += 1) {
+    hash = (hash * 31 + speakerId.charCodeAt(index)) | 0;
+  }
+  const slot = (Math.abs(hash) % 5) + 1;
+  return `var(--transcript-speaker-${slot}, var(--chart-${slot}, var(--muted-foreground)))`;
+}
+
+/** First grapheme-ish character of a label, surrogate-safe. */
+function speakerInitial(label: string): string {
+  return Array.from(label.trim())[0]?.toUpperCase() ?? '?';
 }
 
 /* ------------------------------------------------------------------------ */
@@ -145,9 +316,11 @@ interface WordSpanProps {
   text: string;
   dir: 'ltr' | 'rtl';
   timed: boolean;
-  title: string;
+  title?: string;
   highlight: boolean;
   interactive: boolean;
+  tier: 'low' | 'medium' | 'high' | null;
+  corrected: boolean;
   renderWord?: (args: RenderWordArgs) => ReactNode;
   word: TranscriptWord;
   onActivate: (index: number) => void;
@@ -160,9 +333,11 @@ interface WordSpanProps {
  * Per-character spans are never used anywhere in this library: they break
  * Arabic script joining.
  *
- * data-status starts "unspoken" in timed mode and is then owned by the paint
- * loop. Styling keys off mutually exclusive attribute values, so state order
- * in the stylesheet can never produce cascade fights.
+ * data-status exists ONLY on timed words and is then owned by the paint
+ * loop. Untimed words render as plain committed text — playback knows
+ * nothing about them, so the UI claims nothing. Confidence tiers and
+ * corrections are data attributes too: mutually independent of playback,
+ * targetable by users, honest by default.
  */
 const WordSpan = memo(
   function WordSpan({
@@ -173,6 +348,8 @@ const WordSpan = memo(
     title,
     highlight,
     interactive,
+    tier,
+    corrected,
     renderWord,
     word,
     onActivate
@@ -190,6 +367,8 @@ const WordSpan = memo(
         data-word-index={index}
         data-status={timed ? 'unspoken' : undefined}
         data-match={highlight || undefined}
+        data-confidence={corrected ? undefined : (tier ?? undefined)}
+        data-corrected={corrected || undefined}
         dir={dir}
         title={title}
         role={interactive ? 'button' : undefined}
@@ -205,14 +384,26 @@ const WordSpan = memo(
             : undefined
         }
         className={cn(
-          'rounded-sm px-0.5 [unicode-bidi:isolate] transition-colors',
+          'rounded px-0.5 py-0.5 wrap-break-word [unicode-bidi:isolate]',
+          'transition-[color,background-color] duration-100',
           interactive &&
-            'cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-          'data-[status=unspoken]:text-muted-foreground',
+            'cursor-pointer hover:bg-[color-mix(in_oklab,var(--transcript-active,var(--primary))_12%,transparent)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+          // Playback states. Mutually exclusive by construction — the paint
+          // loop writes exactly one value — so no cascade ordering exists here.
+          // Unspoken dims to 75%: the karaoke frontier must read at a glance,
+          // but the words ahead still carry content the reader may scan.
+          'data-[status=unspoken]:text-muted-foreground/75',
           'data-[status=spoken]:text-foreground',
-          'data-[status=current]:bg-[color-mix(in_oklab,var(--transcript-active,var(--primary))_22%,transparent)] data-[status=current]:text-foreground data-[status=current]:font-medium',
-          highlight &&
-            'bg-[color-mix(in_oklab,var(--transcript-active,var(--primary))_25%,transparent)]'
+          'data-[status=current]:bg-[color-mix(in_oklab,var(--transcript-active,var(--primary))_24%,transparent)] data-[status=current]:font-medium data-[status=current]:text-foreground',
+          // Search matches: the ring survives every playback status, so a
+          // match stays findable as the frontier sweeps past it.
+          'data-[match]:bg-[color-mix(in_oklab,var(--transcript-match,var(--transcript-active,var(--primary)))_22%,transparent)] data-[match]:text-foreground data-[match]:ring-1 data-[match]:ring-[color-mix(in_oklab,var(--transcript-match,var(--transcript-active,var(--primary)))_45%,transparent)]',
+          // Confidence honesty tiers: dotted, quiet, present at rest.
+          'data-[confidence=medium]:underline data-[confidence=medium]:decoration-dotted data-[confidence=medium]:decoration-[color-mix(in_oklab,currentColor_35%,transparent)] data-[confidence=medium]:underline-offset-[3px]',
+          'data-[confidence=low]:underline data-[confidence=low]:decoration-dotted data-[confidence=low]:decoration-2 data-[confidence=low]:decoration-[color-mix(in_oklab,var(--transcript-confidence-low,var(--warning,var(--destructive)))_85%,transparent)] data-[confidence=low]:underline-offset-[3px]',
+          // Human correction: a solid accent underline. Supersedes the model
+          // confidence visually — a corrected word is no longer the model's guess.
+          'data-[corrected]:underline data-[corrected]:decoration-2 data-[corrected]:decoration-[color-mix(in_oklab,var(--transcript-corrected,var(--transcript-active,var(--primary)))_80%,transparent)] data-[corrected]:underline-offset-[3px]'
         )}
       >
         {text}{' '}
@@ -227,6 +418,8 @@ const WordSpan = memo(
     before.title === after.title &&
     before.highlight === after.highlight &&
     before.interactive === after.interactive &&
+    before.tier === after.tier &&
+    before.corrected === after.corrected &&
     before.renderWord === after.renderWord &&
     before.word === after.word &&
     before.onActivate === after.onActivate
@@ -273,6 +466,7 @@ export function TranscriptViewer({
   windowBatch = 480,
   label = 'Transcript',
   followLabel = 'Follow',
+  emptyLabel = 'No transcript yet',
   className,
   ...props
 }: TranscriptViewerProps) {
@@ -282,6 +476,8 @@ export function TranscriptViewer({
   const followRef = useRef(follow);
   followRef.current = follow;
   const [userBrokeFollow, setUserBrokeFollow] = useState(false);
+  const userBrokeFollowRef = useRef(userBrokeFollow);
+  userBrokeFollowRef.current = userBrokeFollow;
 
   const timed = Boolean(positionRef) || currentTimeMs !== undefined;
   const total = words.length;
@@ -338,22 +534,138 @@ export function TranscriptViewer({
   }, [speakers]);
 
   const activate = useStableCallback((index: number) => {
+    // A click on a visible word commits — but the PLAYHEAD it implies may be
+    // far ahead of the mounted window. Extend now so follow-up paint and
+    // follow-scrolling land without a stall.
+    ensureThrough(index);
     onSeekWord?.(index);
     setUserBrokeFollow(false);
   });
 
+  /* --------------------------- follow breaking --------------------------- */
+
+  /**
+   * Gesture-level intent, the conversation contract adapted to playback
+   * follow. ANY deliberate scroll gesture breaks follow — scrolling down into
+   * unread future text deserves the same protection as scrolling up into
+   * history. Re-engagement is explicit only: the Follow pill, or clicking a
+   * word. ctrl+wheel is pinch-zoom and scrolls nothing. A non-overflowing
+   * transcript cannot scroll, so gestures there mean nothing.
+   */
+  const breakFollow = useStableCallback(() => {
+    const scroller = scrollRef.current;
+    if (!scroller || scroller.scrollHeight <= scroller.clientHeight + 1) return;
+    if (!userBrokeFollowRef.current) setUserBrokeFollow(true);
+  });
+
+  // Gesture capture subscribes imperatively rather than through JSX props:
+  // the scroll region is a region, not a control — activation listeners on it
+  // are a lint error the a11y rule is RIGHT about in general — and wheel
+  // capture here never prevents default, so a passive native listener is the
+  // honest subscription. Keydown needs the scroller focused, which is the
+  // exact case scroll keys belong to the region anyway.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey) return; // pinch-zoom, not a scroll
+      breakFollow();
+    };
+    const touch = () => breakFollow();
+    const keys = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown' ||
+        event.key === 'PageUp' ||
+        event.key === 'PageDown' ||
+        event.key === 'Home' ||
+        event.key === 'End'
+      ) {
+        breakFollow();
+      }
+    };
+    const pointer = (event: PointerEvent) => {
+      if (event.target === scroller) breakFollow();
+    };
+    scroller.addEventListener('wheel', wheel, { passive: true });
+    scroller.addEventListener('touchmove', touch, { passive: true });
+    scroller.addEventListener('keydown', keys);
+    scroller.addEventListener('pointerdown', pointer);
+    return () => {
+      scroller.removeEventListener('wheel', wheel);
+      scroller.removeEventListener('touchmove', touch);
+      scroller.removeEventListener('keydown', keys);
+      scroller.removeEventListener('pointerdown', pointer);
+    };
+  }, [breakFollow]);
+
   /* ------------------------------ paint loop ------------------------------ */
 
-  const lastIndexRef = useRef(-2); // -2: never painted
+  const cursorRef = useRef(-2); // -2: never painted
+  const nextBoundaryRef = useRef(Number.POSITIVE_INFINITY);
+  const paintedTimelineRef = useRef<TranscriptWord[] | null>(null);
+  const paintedLengthRef = useRef(-1);
   const frontierPendingRef = useRef(false);
   const pendingScrollRef = useRef<number | null>(null);
   const wordsRef = useRef(words);
   wordsRef.current = words;
 
+  /**
+   * Timed word starts and ends, sorted ascending, paired with flat indexes.
+   * Diarized audio overlaps constantly — speaker B can start mid-word of
+   * speaker A — so flat order is NOT time order, and a binary search over the
+   * raw timeline silently misplaces the cursor on overlapping turns. Sorted
+   * once per timeline change; the paint loop pays O(log n) per frame. The ends
+   * table exists for boundary detection: statuses change exactly at word
+   * starts and ends, so repaints can be scheduled at those instants rather
+   * than guessed per frame.
+   */
+  const sortedTimings = useMemo(() => {
+    const starts: Array<[ms: number, index: number]> = [];
+    const ends: Array<[ms: number, index: number]> = [];
+    words.forEach((word, index) => {
+      if (word.t0Ms !== undefined) starts.push([word.t0Ms, index]);
+      if (word.t1Ms !== undefined) ends.push([word.t1Ms, index]);
+    });
+    starts.sort((a, b) => a[0] - b[0]);
+    ends.sort((a, b) => a[0] - b[0]);
+    return { starts, ends };
+  }, [words]);
+  const sortedTimingsRef = useRef(sortedTimings);
+  sortedTimingsRef.current = sortedTimings;
+
   const positionFor = useStableCallback((): number | null => {
     if (positionRef) return positionRef.current;
     if (currentTimeMs !== undefined) return currentTimeMs;
     return null;
+  });
+
+  /** Flat index of the last-started timed word at ms, or -1 before the first
+      word. Untimed words never qualify: playback cannot place them. */
+  const cursorAt = useStableCallback((ms: number): number => {
+    const starts = sortedTimingsRef.current.starts;
+    let low = 0;
+    let high = starts.length - 1;
+    let answer = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const entry = starts[middle];
+      if (entry && entry[0] <= ms) {
+        answer = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return answer >= 0 ? (starts[answer]?.[1] ?? -1) : -1;
   });
 
   const scrollWordIntoView = useStableCallback((element: HTMLElement, force: boolean) => {
@@ -371,104 +683,126 @@ export function TranscriptViewer({
     container.scrollTo({ top: Math.max(0, nextTop), behavior: reduced ? 'auto' : 'smooth' });
   });
 
-  useEffect(() => {
+  /**
+   * The paint loop. Every status is computed per word from TIME, never from
+   * flat index: started-and-not-ended → current, started-and-ended → spoken,
+   * not-started → unspoken. Overlapping speakers (B begins mid-word of A) then
+   * resolve exactly — both can glow — and silence after a word's end means
+   * honest karaoke highlights nobody. A word without an end time stays
+   * current only while it is the last-started word: claiming less is all we
+   * know.
+   *
+   * Repaints trigger exactly when truth can change: crossing any word start
+   * or end boundary, a backward seek, a timeline swap or growth, or a window
+   * extension — never per frame. Each scan writes attributes only when they
+   * differ, so steady-state forward playback costs ~1 write per word advance.
+   * The loop starts in a layout effect: playback truth is on screen before
+   * the browser's first paint.
+   */
+  useIsomorphicLayoutEffect(() => {
     if (!timed) return;
     let raf = 0;
+    let lastPaintMs = -1;
 
-    const setStatus = (element: Element | null | undefined, status: string) => {
-      element?.setAttribute('data-status', status);
-    };
-
-    /** Binary search: last word whose t0Ms <= ms. */
-    const wordIndexAt = (ms: number): number => {
-      const timeline = wordsRef.current;
-      let low = 0;
-      let high = timeline.length - 1;
-      let answer = -1;
-      while (low <= high) {
-        const middle = (low + high) >> 1;
-        const start = timeline[middle]?.t0Ms;
-        if (start !== undefined && start <= ms) {
-          answer = middle;
-          low = middle + 1;
-        } else {
-          high = middle - 1;
-        }
-      }
-      return answer;
-    };
-
-    /**
-     * Repaint the transition frontier.
-     *
-     * Steady-state forward playback is incremental: words between the old and
-     * new frontier flip to `spoken`, each attribute written exactly once per
-     * pass (amortized O(1) per word per playthrough).
-     *
-     * First paint and backward seeks take the corrective path instead: one
-     * scan of mounted spans normalizing every status (before the frontier →
-     * spoken, on it → current, after it → unspoken). Cost is O(mounted) but
-     * bounded to rare discrete events — never to playback ticks. The same
-     * path covers words that mount after playback already passed them.
-     */
-    const repaint = (index: number) => {
+    const repaint = (cursor: number, ms: number) => {
       const root = rootRef.current;
       if (!root) return;
-      const previous = lastIndexRef.current;
-      const incremental = previous !== -2 && index > previous;
+      const timeline = wordsRef.current;
+      const spans = root.querySelectorAll<HTMLElement>('[data-word-index][data-status]');
+      spans.forEach((element) => {
+        const wordIndex = Number(element.dataset.wordIndex);
+        if (!Number.isFinite(wordIndex)) return;
+        const word = timeline[wordIndex];
+        const start = word?.t0Ms;
+        const rawEnd = word?.t1Ms;
+        // Degenerate timings (end before start) collapse to a point, not a lie.
+        const end = rawEnd !== undefined && start !== undefined && rawEnd < start ? start : rawEnd;
+        const status =
+          start === undefined || start > ms
+            ? 'unspoken'
+            : end !== undefined && ms >= end
+              ? 'spoken'
+              : end !== undefined || wordIndex === cursor
+                ? 'current'
+                : 'spoken';
+        if (element.dataset.status !== status) element.dataset.status = status;
+      });
 
-      if (incremental) {
-        for (let i = Math.max(0, previous); i < index; i += 1) {
-          setStatus(root.querySelector(`[data-word-index="${i}"]`), 'spoken');
-        }
-      } else {
-        const stamped = root.querySelectorAll('[data-status]');
-        stamped.forEach((element) => {
-          const wordIndex = Number((element as HTMLElement).dataset.wordIndex);
-          if (!Number.isFinite(wordIndex)) return;
-          setStatus(
-            element,
-            wordIndex < index ? 'spoken' : wordIndex === index ? 'current' : 'unspoken'
-          );
-        });
-      }
-      if (index >= 0) {
-        const element = root.querySelector<HTMLElement>(`[data-word-index="${index}"]`);
+      if (cursor >= 0) {
+        const element = root.querySelector<HTMLElement>(`[data-word-index="${cursor}"]`);
         if (element) {
-          setStatus(element, 'current');
           frontierPendingRef.current = false;
+          if (followRef.current && !userBrokeFollowRef.current) {
+            scrollWordIntoView(element, false);
+          }
         } else {
-          // Frontier beyond the mounted window: extend. The index won't change
+          // Cursor beyond the mounted window: extend. The cursor won't change
           // when the batch lands, so the loop must remember it owes a repaint.
           frontierPendingRef.current = true;
-          // oxlint-disable-next-line react/exhaustive-effect-dependencies
-          ensureThrough(index);
+          ensureThrough(cursor);
+          if (followRef.current && !userBrokeFollowRef.current) {
+            pendingScrollRef.current = cursor;
+          }
         }
       }
-      lastIndexRef.current = index;
+    };
 
-      if (index >= 0 && followRef.current && !userBrokeFollowRef.current) {
-        const element = root.querySelector<HTMLElement>(`[data-word-index="${index}"]`);
-        if (element) scrollWordIntoView(element, false);
-        else pendingScrollRef.current = index;
+    /** First start/end strictly after ms — statuses cannot change before it. */
+    const nextBoundary = (ms: number): number => {
+      const { starts, ends } = sortedTimingsRef.current;
+      let boundary = Number.POSITIVE_INFINITY;
+      for (const table of [starts, ends]) {
+        let low = 0;
+        let high = table.length - 1;
+        while (low <= high) {
+          const middle = (low + high) >> 1;
+          if ((table[middle]?.[0] ?? 0) > ms) {
+            boundary = Math.min(boundary, table[middle]?.[0] ?? boundary);
+            high = middle - 1;
+          } else {
+            low = middle + 1;
+          }
+        }
       }
+      return boundary;
     };
 
     const paint = () => {
       raf = requestAnimationFrame(paint);
       const ms = positionFor();
       if (ms === null) return;
-      const index = wordIndexAt(ms);
-      if (index !== lastIndexRef.current || frontierPendingRef.current) repaint(index);
+      const cursor = cursorAt(ms);
+      // A swapped timeline (new document, streaming edits) can reuse the same
+      // cursor index — repaint must compare identity AND length, because
+      // in-place array growth (streaming consumers pushing into one array)
+      // keeps the same identity.
+      const timelineChanged =
+        paintedTimelineRef.current !== wordsRef.current ||
+        paintedLengthRef.current !== wordsRef.current.length;
+      const boundaryCrossed = ms >= nextBoundaryRef.current;
+      const backwardSeek = lastPaintMs >= 0 && ms < lastPaintMs;
+      if (
+        cursor !== cursorRef.current ||
+        boundaryCrossed ||
+        backwardSeek ||
+        frontierPendingRef.current ||
+        timelineChanged
+      ) {
+        repaint(cursor, ms);
+        cursorRef.current = cursor;
+        lastPaintMs = ms;
+        nextBoundaryRef.current = nextBoundary(ms);
+        paintedTimelineRef.current = wordsRef.current;
+        paintedLengthRef.current = wordsRef.current.length;
+      }
     };
-    raf = requestAnimationFrame(paint);
+    // First paint synchronously, inside the layout effect: playback truth is
+    // on screen before the browser's first paint, so nothing ever flashes
+    // everything-unspoken on load.
+    paint();
     return () => cancelAnimationFrame(raf);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timed, userBrokeFollow]);
-
-  // userBrokeFollow mirrored for the paint loop (effect deps restart it on change).
-  const userBrokeFollowRef = useRef(userBrokeFollow);
-  userBrokeFollowRef.current = userBrokeFollow;
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [timed]);
 
   // Post-render retry: a pending follow target that just mounted scrolls now.
   useEffect(() => {
@@ -484,58 +818,112 @@ export function TranscriptViewer({
     setUserBrokeFollow(false);
     const ms = positionFor();
     if (ms === null) return;
-    const timeline = wordsRef.current;
-    let index = -1;
-    for (let i = timeline.length - 1; i >= 0; i -= 1) {
-      const start = timeline[i]?.t0Ms;
-      if (start !== undefined && start <= ms) {
-        index = i;
-        break;
-      }
-    }
-    if (index < 0) return;
-    ensureThrough(index);
-    const element = rootRef.current?.querySelector<HTMLElement>(`[data-word-index="${index}"]`);
+    const cursor = cursorAt(ms);
+    if (cursor < 0) return;
+    ensureThrough(cursor);
+    const element = rootRef.current?.querySelector<HTMLElement>(`[data-word-index="${cursor}"]`);
     if (element) scrollWordIntoView(element, true);
-    else pendingScrollRef.current = index;
+    else pendingScrollRef.current = cursor;
   };
 
+  const empty = total === 0 && tentativeWords.length === 0;
+
   return (
-    <div data-slot='transcript-viewer' className={cn('relative', className)} {...props}>
+    <div
+      data-slot='transcript-viewer'
+      // h-full + min-h-0: inside a bounded parent (the dominant case — a card
+      // of fixed height) the viewer fills the box and the scroller engages;
+      // unbounded parents are unaffected because percentage heights resolve
+      // against auto as auto.
+      className={cn('relative h-full min-h-0', className)}
+      {...props}
+    >
+      <style href='tapra-transcript-viewer' precedence='tapra-registry'>
+        {TRANSCRIPT_VIEWER_CSS}
+      </style>
+      {/* A scrollable region must be keyboard-focusable so keyboard users can
+          scroll it — the standard guidance the tabindex rule exists to
+          enforce; the rule only cannot see that the region scrolls. The
+          wheel/touch listeners are gesture-intent capture for the follow
+          engine, not activation handlers — this IS an interactive surface.
+          The two jsx-a11y suppressions below are the documented exception. */}
       <div
         ref={scrollRef}
+        data-slot='transcript-scroll'
         role='region'
         aria-label={label}
-        onWheel={() => setUserBrokeFollow(true)}
-        onTouchMove={() => setUserBrokeFollow(true)}
-        className='max-h-full overflow-y-auto overscroll-contain'
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+        tabIndex={0}
+        className='focus-visible:ring-ring/40 max-h-full [scrollbar-gutter:stable] overflow-y-auto overscroll-contain rounded-md focus-visible:ring-2 focus-visible:outline-none'
       >
-        <div ref={rootRef} className='space-y-4 text-base leading-7'>
+        <div ref={rootRef} className='space-y-5 text-base leading-7'>
           {turns.map((turn) => {
             const speaker = turn.speakerId ? speakerById.get(turn.speakerId) : undefined;
+            const speakerColor =
+              speaker?.color ?? (turn.speakerId ? autoSpeakerColor(turn.speakerId) : undefined);
+            const speakerLabel = speaker?.label ?? turn.speakerId ?? 'Speaker';
+            const turnStart = words[turn.startIndex]?.t0Ms;
             return (
               <section
                 key={`${turn.speakerId || 'voice'}-${turn.startIndex}`}
                 data-slot='transcript-turn'
+                data-speaker={turn.speakerId || undefined}
+                className={cn('relative', turn.showHeader && 'ps-3.5')}
+                style={
+                  speakerColor
+                    ? ({ '--transcript-speaker': speakerColor } as CSSProperties)
+                    : undefined
+                }
               >
                 {turn.showHeader && (
-                  <header className='mb-1 flex items-center gap-2 select-none'>
+                  <>
                     <span
+                      data-slot='transcript-turn-lane'
                       aria-hidden='true'
-                      className='bg-primary size-2.5 rounded-full'
-                      style={speaker?.color ? { backgroundColor: speaker.color } : undefined}
+                      className='absolute inset-y-1 start-0 w-[3px] rounded-full bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_60%,transparent)]'
                     />
-                    <bdi className='text-xs font-semibold'>
-                      {speaker?.label ?? turn.speakerId ?? 'Speaker'}
-                    </bdi>
-                    <span className='text-muted-foreground text-xs tabular-nums' dir='ltr'>
-                      {formatClock((words[turn.startIndex]?.t0Ms ?? 0) / 1000)}
-                    </span>
-                  </header>
+                    <header className='mb-1.5 flex items-center gap-2 select-none'>
+                      <span
+                        data-slot='transcript-speaker-chip'
+                        className='inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_12%,transparent)] py-0.5 ps-1.5 pe-2.5'
+                      >
+                        <bdi
+                          aria-hidden='true'
+                          className='flex size-4 items-center justify-center rounded-full bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_22%,transparent)] text-[9px] font-bold text-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_90%,black)]'
+                        >
+                          {speakerInitial(speakerLabel)}
+                        </bdi>
+                        <bdi
+                          title={speakerLabel}
+                          className='text-foreground/90 max-w-48 truncate text-xs font-semibold'
+                        >
+                          {speakerLabel}
+                        </bdi>
+                      </span>
+                      {turnStart !== undefined && (
+                        <span
+                          className='text-muted-foreground/70 text-[11px] tabular-nums'
+                          dir='ltr'
+                        >
+                          {formatClock(turnStart / 1000)}
+                        </span>
+                      )}
+                    </header>
+                  </>
                 )}
                 <div className='space-y-2'>
                   {turn.lines.map((line, lineIndex) => (
-                    <p key={lineIndex} dir={line.base} className='m-0 text-start'>
+                    // content-visibility lets the browser skip layout and paint
+                    // for offscreen lines — the windowing handles mounting, this
+                    // handles rendering cost. Per LINE, not per turn: a
+                    // single-speaker transcript is one giant turn, so per-turn
+                    // virtualization would never engage exactly where it matters.
+                    // Lines are caption-sized chunks and the estimate is accurate.
+                    <p
+                      key={lineIndex}
+                      dir={line.base}
+                      className='m-0 text-start [contain-intrinsic-size:auto_32px] [content-visibility:auto]'
+                    >
                       {line.runs.map((run, runIndex) => {
                         // Runs partition the line in order: the flat index of a
                         // word is the line start plus every word before it.
@@ -547,6 +935,7 @@ export function TranscriptViewer({
                             {run.words.map((word, wordIndex) => {
                               const index = line.lineStart + priorCount + wordIndex;
                               if (!word.text) return null;
+                              const { tier, correctedFrom } = wordExtras(word);
                               return (
                                 <WordSpan
                                   key={`${word.t0Ms ?? 'x'}-${index}`}
@@ -554,12 +943,12 @@ export function TranscriptViewer({
                                   word={word}
                                   text={word.text}
                                   dir={run.dir}
-                                  timed={timed}
-                                  title={
-                                    word.t0Ms !== undefined ? formatClock(word.t0Ms / 1000) : ''
-                                  }
+                                  timed={timed && word.t0Ms !== undefined}
+                                  title={wordTooltip(word)}
                                   highlight={Boolean(highlightIndexes?.has(index))}
                                   interactive={Boolean(onSeekWord)}
+                                  tier={tier}
+                                  corrected={Boolean(correctedFrom)}
                                   renderWord={renderWord}
                                   onActivate={activate}
                                 />
@@ -575,19 +964,35 @@ export function TranscriptViewer({
             );
           })}
           {tentativeWords.length > 0 && (
-            <p dir={tentativeResolved.base} className='m-0 text-start'>
+            <p
+              data-slot='transcript-tentative'
+              dir={tentativeResolved.base}
+              className='m-0 text-start'
+            >
               {tentativeResolved.runs.map((run, runIndex) => (
                 <span key={runIndex} dir={run.dir} className='[unicode-bidi:isolate]'>
-                  {run.words.map((word, wordIndex) => (
-                    <span
-                      key={wordIndex}
-                      className='px-0.5 text-[var(--transcript-tentative,var(--muted-foreground))] italic [unicode-bidi:isolate]'
-                    >
-                      {word.text}{' '}
-                    </span>
-                  ))}
+                  {run.words.map((word, wordIndex) => {
+                    const isLast =
+                      runIndex === tentativeResolved.runs.length - 1 &&
+                      wordIndex === run.words.length - 1;
+                    return (
+                      <span
+                        key={`${runIndex}-${wordIndex}`}
+                        data-slot='transcript-tentative-word'
+                        data-frontier={isLast || undefined}
+                        className='px-0.5 text-[var(--transcript-tentative,var(--muted-foreground))] italic underline decoration-[color-mix(in_oklab,currentColor_30%,transparent)] decoration-dotted underline-offset-[3px] [unicode-bidi:isolate]'
+                      >
+                        {word.text}{' '}
+                      </span>
+                    );
+                  })}
                 </span>
               ))}
+            </p>
+          )}
+          {empty && (
+            <p data-slot='transcript-empty' className='text-muted-foreground/80 m-0 text-sm italic'>
+              {emptyLabel}
             </p>
           )}
           {!complete && (
@@ -601,13 +1006,17 @@ export function TranscriptViewer({
         </div>
       </div>
       {userBrokeFollow && timed && (
-        <button
-          type='button'
-          onClick={resumeFollow}
-          className='bg-primary text-primary-foreground focus-visible:ring-ring/50 absolute bottom-3 left-1/2 z-10 inline-flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-full px-3 text-xs font-semibold shadow-lg transition-transform focus-visible:ring-3 focus-visible:outline-none active:scale-95'
-        >
-          {followLabel}
-        </button>
+        <div className='pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center'>
+          <button
+            type='button'
+            data-slot='transcript-follow'
+            onClick={resumeFollow}
+            className='bg-primary text-primary-foreground focus-visible:ring-ring/50 pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full ps-2.5 pe-3.5 text-xs font-semibold shadow-lg transition-[transform,box-shadow] duration-150 hover:shadow-xl focus-visible:ring-3 focus-visible:outline-none active:scale-95 motion-reduce:transition-none'
+          >
+            <ArrowDown aria-hidden='true' className='size-3.5' />
+            {followLabel}
+          </button>
+        </div>
       )}
     </div>
   );

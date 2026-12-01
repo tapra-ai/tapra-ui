@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 
 import { catalogEntry, CATALOG } from '@/lib/catalog';
@@ -56,6 +57,20 @@ export default async function ComponentPage({ params }: { params: Promise<{ slug
           Copy-paste, not a dependency: the source lands in your project and you own it.
           Dependencies are installed automatically; internal items chain through the same registry.
         </p>
+        {entry.registryDependencies && entry.registryDependencies.length > 0 && (
+          <div className='flex flex-wrap items-center gap-1.5'>
+            <span className='text-muted-foreground text-xs'>Installs with:</span>
+            {entry.registryDependencies.map((dep) => (
+              <Link
+                key={dep}
+                href={`/${dep}`}
+                className='border-border bg-card hover:border-line-strong hover:bg-accent/50 rounded-full border px-2 py-0.5 font-mono text-[11px] transition-colors'
+              >
+                {dep}
+              </Link>
+            ))}
+          </div>
+        )}
       </section>
 
       {files.length > 0 && (

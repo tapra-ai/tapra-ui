@@ -18,11 +18,11 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  * The precision scrub control: a draggable playhead slider built to the
  * studio drag-physics contract.
  *
- * - Zero React renders during a drag. pointermove writes the fill, thumb and
- *   aria-valuenow straight into the DOM; React learns the position once, on
- *   release, through onScrubEnd. `onScrub` fires per move for consumers that
- *   need live positions — wiring it to setState is the consumer's choice,
- *   not this component's cost.
+ * - Zero React renders during a drag. pointermove writes the fill, thumb,
+ *   aria-valuenow and every auto-bound time label straight into the DOM;
+ *   React learns the position once, on release, through onScrubEnd. `onScrub`
+ *   fires per move for consumers that need live positions — wiring it to
+ *   setState is the consumer's choice, not this component's cost.
  * - Scrub is 1:1 with the pointer and stops dead on release. No momentum:
  *   a scrub is a precision gesture; every pro editor pins the playhead to
  *   the finger.
@@ -34,6 +34,10 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  * - The drag survives reality: multi-touch can't hijack the owning pointer,
  *   unmounting mid-gesture still commits, and re-renders landing mid-drag
  *   never flash the playhead back to the pre-drag position.
+ * - The visuals follow the studio progressive-disclosure idiom: a quiet rail
+ *   and small thumb dot at rest that bloom under hover, focus or an active
+ *   drag — driven entirely by CSS from `data-dragging`, so the affordance
+ *   costs zero renders.
  */
 
 interface ScrubBarContextValue {
@@ -50,6 +54,8 @@ interface ScrubBarContextValue {
   writeRatio: (ratio: number) => void;
   trackRef: React.RefObject<HTMLDivElement | null>;
   dragTimeRef: React.MutableRefObject<number | null>;
+  /** Auto-bound time labels (no explicit `time` prop) updated imperatively. */
+  labelsRef: React.MutableRefObject<Map<HTMLElement, (seconds: number) => string>>;
 }
 
 const ScrubBarContext = createContext<ScrubBarContextValue | null>(null);
@@ -90,15 +96,26 @@ export function ScrubBar({
   const thumbRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const dragTimeRef = useRef<number | null>(null);
+  const labelsRef = useRef(new Map<HTMLElement, (seconds: number) => string>());
 
   const span = Math.max(Number.isFinite(duration) ? duration : 0, 0.01);
 
   const writeRatio = useMemo<ScrubBarContextValue['writeRatio']>(
-    () => (ratio) => {
-      const percent = `${clampValue(ratio, 0, 1) * 100}%`;
+    () => (rawRatio) => {
+      const ratio = clampValue(rawRatio, 0, 1);
+      const percent = `${ratio * 100}%`;
       if (progressRef.current) progressRef.current.style.width = percent;
       if (thumbRef.current) thumbRef.current.style.left = percent;
-      trackRef.current?.setAttribute('aria-valuenow', (ratio * span).toFixed(2));
+      const time = ratio * span;
+      if (trackRef.current) {
+        trackRef.current.setAttribute('aria-valuenow', time.toFixed(2));
+        trackRef.current.setAttribute('aria-valuetext', formatClock(time));
+      }
+      // Time labels bound to the position repaint imperatively, so the
+      // readout keeps up with the finger without a single React render.
+      labelsRef.current.forEach((format, node) => {
+        node.textContent = format(time);
+      });
     },
     [span]
   );
@@ -119,7 +136,8 @@ export function ScrubBar({
       thumbRef,
       trackRef,
       writeRatio,
-      dragTimeRef
+      dragTimeRef,
+      labelsRef
     }),
     [span, value, scrubStable, startStable, endStable, disabled, writeRatio]
   );
@@ -179,6 +197,10 @@ export function ScrubBarTrack({
     draggingRef.current = false;
     activePointerRef.current = null;
     const track = trackRef.current;
+    // The engaged visuals are pure CSS; the attribute is the only render-free
+    // signal they need. It must drop before the commit so a state change
+    // triggered by onScrubEnd never inherits a stale dragging frame.
+    track?.removeAttribute('data-dragging');
     let time = dragTimeRef.current ?? 0;
     if (clientX !== null && track) {
       const rect = track.getBoundingClientRect();
@@ -218,6 +240,7 @@ export function ScrubBarTrack({
     const rect = track.getBoundingClientRect();
     const time = timeFromPointer(event.clientX, rect.left, rect.width, duration);
     dragTimeRef.current = time;
+    track.setAttribute('data-dragging', 'true');
     writeRatio(time / duration);
     onScrubStart?.(time);
     onScrub?.(time);
@@ -255,6 +278,10 @@ export function ScrubBarTrack({
     onScrubEnd?.(next);
   };
 
+  // ARIA never sees a poisoned position: NaN or out-of-range values clamp
+  // into the declared [0, duration] range rather than lying to the slider.
+  const ariaNow = clampValue(dragTimeRef.current ?? value, 0, duration);
+
   return (
     <div
       data-slot='scrub-bar-track'
@@ -262,15 +289,15 @@ export function ScrubBarTrack({
       role='slider'
       tabIndex={disabled ? -1 : 0}
       aria-label={label}
+      aria-orientation='horizontal'
       aria-valuemin={0}
       aria-valuemax={duration}
-      aria-valuenow={dragTimeRef.current ?? value}
-      aria-valuetext={formatClock(dragTimeRef.current ?? value)}
+      aria-valuenow={ariaNow}
+      aria-valuetext={formatClock(ariaNow)}
       aria-disabled={disabled || undefined}
-      // Media time is physical: it runs left-to-right in every locale.
-      dir='ltr'
       className={cn(
-        'relative h-4 w-full cursor-pointer touch-pan-y select-none',
+        'group/track relative h-6 w-full cursor-pointer touch-pan-y rounded-full select-none',
+        'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         disabled && 'pointer-events-none opacity-50',
         className
       )}
@@ -286,19 +313,30 @@ export function ScrubBarTrack({
       }}
       onKeyDown={handleKeyDown}
       {...props}
+      // Media time is physical: it runs left-to-right in every locale. After
+      // the spread so no consumer can accidentally mirror the playhead.
+      dir='ltr'
     >
       {children}
     </div>
   );
 }
 
-/** The rail the playhead travels. Purely visual; pointer events pass through to the track. */
+/**
+ * The rail the playhead travels. Purely visual; pointer events pass through
+ * to the track. At rest it sits quiet; under hover, keyboard focus or an
+ * active drag it thickens — the progressive-disclosure affordance every
+ * studio-grade scrubber converges on. All state comes from CSS reacting to
+ * the track, never from React.
+ */
 export function ScrubBarRail({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
     <div
       data-slot='scrub-bar-rail'
       className={cn(
         'pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted',
+        'transition-transform duration-150 ease-out motion-reduce:transition-none',
+        'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
         className
       )}
       {...props}
@@ -309,40 +347,89 @@ export function ScrubBarRail({ className, ...props }: HTMLAttributes<HTMLDivElem
 /** The filled portion. Width is written imperatively during drags. */
 export function ScrubBarProgress({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   const { progressRef, value, duration } = useScrubBar('ScrubBarProgress');
+  const ratio = clampValue(value / duration, 0, 1);
   return (
     <div
       data-slot='scrub-bar-progress'
       ref={progressRef}
       className={cn(
         'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-primary',
+        'transition-transform duration-150 ease-out motion-reduce:transition-none',
+        'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
         className
       )}
-      style={{ width: `${clampValue(value / duration, 0, 1) * 100}%` }}
+      style={{ width: `${ratio * 100}%` }}
       {...props}
     />
   );
 }
 
-/** The grab handle. Position is written imperatively during drags. */
+export interface ScrubBarBufferedProps extends HTMLAttributes<HTMLDivElement> {
+  /**
+   * Buffered position in seconds — how much of the media is already local.
+   * Commonly derived from `audio.buffered.end(buffered.length - 1)`.
+   * Clamps into [0, duration]; the default 0 renders nothing visible.
+   */
+  time?: number;
+}
+
+/**
+ * The buffered fill: media already downloaded ahead of the playhead, as a
+ * wash between the rail and the progress. Width is React-set — buffering
+ * advances in chunks per media events, never per frame, so there is no
+ * per-frame render cost to hide. Thickens with the rail like the rest.
+ */
+export function ScrubBarBuffered({ time = 0, className, ...props }: ScrubBarBufferedProps) {
+  const { duration } = useScrubBar('ScrubBarBuffered');
+  const ratio = clampValue(time / duration, 0, 1);
+  return (
+    <div
+      data-slot='scrub-bar-buffered'
+      aria-hidden='true'
+      className={cn(
+        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-muted-foreground/25',
+        'transition-transform duration-150 ease-out motion-reduce:transition-none',
+        'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
+        className
+      )}
+      style={{ width: `${ratio * 100}%` }}
+      {...props}
+    />
+  );
+}
+
+/**
+ * The grab handle. Position is written imperatively during drags. At rest it
+ * is a small dot on the rail; it grows to full size under hover, focus or
+ * drag, and lifts its shadow while a drag is open — the same idiom YouTube
+ * and pro editors use so the transport reads quiet until the hand arrives.
+ */
 export function ScrubBarThumb({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   const { thumbRef, value, duration } = useScrubBar('ScrubBarThumb');
+  const ratio = clampValue(value / duration, 0, 1);
   return (
     <div
       data-slot='scrub-bar-thumb'
       ref={thumbRef}
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary shadow-md transition-transform',
+        'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary shadow-md',
+        'scale-[0.6] transition-[scale,box-shadow] duration-150 ease-out motion-reduce:transition-none',
+        'pointer-fine:group-hover/track:scale-100 group-focus-visible/track:scale-100 group-data-[dragging=true]/track:scale-100 group-data-[dragging=true]/track:shadow-lg',
         className
       )}
-      style={{ left: `${clampValue(value / duration, 0, 1) * 100}%` }}
+      style={{ left: `${ratio * 100}%` }}
       {...props}
     />
   );
 }
 
 export interface ScrubBarTimeLabelProps extends HTMLAttributes<HTMLSpanElement> {
-  /** Seconds to display; defaults to the bar's current value. */
+  /**
+   * Seconds to display. Omit to bind the label to the bar's position: it
+   * then updates imperatively during drags — live with the finger, without
+   * React re-rendering — exactly like the playhead itself.
+   */
   time?: number;
   /** Formatter. Default m:ss / h:mm:ss via voice-core formatClock. */
   format?: (seconds: number) => string;
@@ -355,14 +442,31 @@ export function ScrubBarTimeLabel({
   className,
   ...props
 }: ScrubBarTimeLabelProps) {
-  const { value, duration } = useScrubBar('ScrubBarTimeLabel');
-  const shown = time ?? value;
+  const { value, duration, dragTimeRef, labelsRef } = useScrubBar('ScrubBarTimeLabel');
+  const innerRef = useRef<HTMLSpanElement | null>(null);
+  const bound = time === undefined;
+
+  useEffect(() => {
+    if (!bound) return;
+    const node = innerRef.current;
+    if (!node) return;
+    const labels = labelsRef.current;
+    labels.set(node, format);
+    return () => {
+      labels.delete(node);
+    };
+  }, [bound, format, labelsRef]);
+
+  // A re-render landing mid-drag must read the drag position, not the stale
+  // prop — otherwise the readout flickers backwards for a frame.
+  const shown = time ?? dragTimeRef.current ?? value;
   return (
     <span
       data-slot='scrub-bar-time-label'
-      dir='ltr'
-      className={cn('text-xs text-muted-foreground tabular-nums', className)}
+      ref={innerRef}
+      className={cn('text-muted-foreground text-xs tabular-nums', className)}
       {...props}
+      dir='ltr'
     >
       {format(clampValue(shown, 0, Math.max(duration, 0)))}
     </span>

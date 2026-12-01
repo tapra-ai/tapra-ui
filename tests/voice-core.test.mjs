@@ -8,6 +8,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  arabicToArabizi,
+  arabiziToArabic,
   buildSpeakerTurns,
   clamp01,
   clampValue,
@@ -16,6 +18,7 @@ import {
   formatClock,
   formatClockPrecise,
   frequencyBands,
+  guessConversionDirection,
   isolateRuns,
   peakDecay,
   ratioFromPointer,
@@ -364,4 +367,55 @@ test('peakDecay: rises instantly, falls at decay rate', () => {
   assert.equal(peakDecay(0.2, 0.9, 0.1), 0.9);
   assert.equal(peakDecay(0.9, 0.2, 0.1), 0.8);
   assert.equal(peakDecay(0.25, 0.2, 0.1), 0.2); // never below target
+});
+
+/* ------------------------------ arabizi flip ----------------------------- */
+
+test('arabiziToArabic: digit letters carry the Arabic sounds', () => {
+  // 7 = ح, 3 = ع, 9 = ق — the phone-keyboard vowels of Derja.
+  assert.equal(arabiziToArabic('7'), 'ح');
+  assert.equal(arabiziToArabic('3'), 'ع');
+  assert.equal(arabiziToArabic('9'), 'ق');
+});
+
+test('arabiziToArabic: longest-match wins over single letters', () => {
+  // 'ch' must become ش, not ك+ه — ordering is the whole heuristic.
+  assert.equal(arabiziToArabic('ch'), 'ش');
+  assert.equal(arabiziToArabic('kh'), 'خ');
+  assert.equal(arabiziToArabic('gh'), 'غ');
+});
+
+test('arabiziToArabic: case-insensitive and mixed-script passthrough', () => {
+  // Already-Arabic text passes through untouched; only the Arabizi converts.
+  const out = arabiziToArabic('nheb نروح ghda');
+  assert.ok(out.includes('نروح'), 'arabic input preserved');
+  assert.ok(!out.includes('nheb'), 'arabizi converted');
+  assert.ok(!out.includes('ghda'), 'arabizi converted');
+});
+
+test('arabicToArabizi: direct substitution strips diacritics', () => {
+  assert.equal(arabicToArabizi('ح'), '7');
+  assert.equal(arabicToArabizi('ع'), '3');
+  assert.equal(arabicToArabizi('ق'), '9');
+  // Tashkeel vanishes — arabizi has no vowel marks.
+  assert.equal(arabicToArabizi('مَرْحَبا'), 'mr7ba');
+});
+
+test('arabicToArabizi: Latin passes through (French in Derja stays French)', () => {
+  const out = arabicToArabizi('نحب reservation');
+  assert.ok(out.includes('reservation'), 'latin untouched');
+  assert.ok(!out.includes('ن'), 'arabic converted');
+});
+
+test('guessConversionDirection: arabic present means toward arabizi', () => {
+  assert.equal(guessConversionDirection('نحب'), 'to-arabizi');
+  // Even one arabic letter in a latin sea: the text IS arabic-script material.
+  assert.equal(guessConversionDirection('bonjour ن'), 'to-arabizi');
+  assert.equal(guessConversionDirection('nheb nrod'), 'to-arabic');
+});
+
+test('guessConversionDirection: no letters resolves null', () => {
+  assert.equal(guessConversionDirection(''), null);
+  assert.equal(guessConversionDirection('123 !'), null);
+  assert.equal(guessConversionDirection('   '), null);
 });

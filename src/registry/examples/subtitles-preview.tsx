@@ -1,13 +1,21 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play, RotateCcw } from 'lucide-react';
 
 import { SubtitlesPreview, type SubtitleCue } from '@/components/ui/subtitles-preview';
+import {
+  ScrubBar,
+  ScrubBarProgress,
+  ScrubBarRail,
+  ScrubBarThumb,
+  ScrubBarTrack
+} from '@/components/ui/scrub-bar';
 
 export const demoMeta = [
   { id: 'video', title: 'Over video with karaoke', component: 'SubtitlesVideo' },
-  { id: 'static', title: 'Static inspection', component: 'SubtitlesStatic' }
+  { id: 'states', title: 'Karaoke states frozen', component: 'SubtitlesStates' },
+  { id: 'static', title: 'Base caption style', component: 'SubtitlesStatic' }
 ];
 
 /**
@@ -39,12 +47,18 @@ function demoCues(): SubtitleCue[] {
   return cues;
 }
 
-/** Synthetic gradient "video" with playback clock driving the captions. */
+const DURATION_MS = 16000;
+const DURATION_S = DURATION_MS / 1000;
+
+/** Synthetic gradient "video" with a real scrub transport driving the captions. */
 export function SubtitlesVideo() {
   const cues = demoCues();
   const positionRef = useRef(0);
   const [playing, setPlaying] = useState(false);
-  const durationMs = 16000;
+  // The scrub bar is controlled, so its value needs a React-visible clock.
+  // 10fps is plenty for a transport position and costs one small subtree
+  // render — the captions themselves still never re-render.
+  const [clock, setClock] = useState(0);
 
   useEffect(() => {
     if (!playing) return;
@@ -53,16 +67,19 @@ export function SubtitlesVideo() {
     const tick = (now: number) => {
       const delta = now - last;
       last = now;
-      positionRef.current = Math.min(durationMs, positionRef.current + delta);
-      if (positionRef.current >= durationMs) {
-        setPlaying(false);
-        return;
-      }
+      positionRef.current += delta;
+      // Loop: broadcast material replays, so the demo does too.
+      if (positionRef.current >= DURATION_MS) positionRef.current -= DURATION_MS;
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [playing]);
+
+  useEffect(() => {
+    const interval = setInterval(() => setClock(positionRef.current / 1000), 100);
+    return () => clearInterval(interval);
+  }, []);
 
   return (
     <div className='w-full max-w-2xl space-y-3'>
@@ -76,27 +93,82 @@ export function SubtitlesVideo() {
         <button
           type='button'
           onClick={() => {
-            if (playing) {
-              setPlaying(false);
-            } else {
-              if (positionRef.current >= durationMs) positionRef.current = 0;
-              setPlaying(true);
-            }
+            if (!playing && positionRef.current >= DURATION_MS) positionRef.current = 0;
+            setPlaying((current) => !current);
           }}
-          className='bg-primary text-primary-foreground inline-flex size-8 items-center justify-center rounded-full'
+          className='bg-primary text-primary-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95'
           aria-label={playing ? 'Pause' : 'Play'}
         >
           {playing ? <Pause className='size-4' /> : <Play className='size-4' />}
         </button>
-        <span className='text-muted-foreground text-xs'>
-          Word-level karaoke, bidi-correct cues, zero React renders per frame.
-        </span>
+        <button
+          type='button'
+          onClick={() => {
+            positionRef.current = 0;
+            setClock(0);
+          }}
+          className='text-muted-foreground hover:text-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors'
+          aria-label='Restart'
+        >
+          <RotateCcw className='size-3.5' />
+        </button>
+        <ScrubBar
+          value={clock}
+          duration={DURATION_S}
+          onScrub={(seconds: number) => {
+            positionRef.current = seconds * 1000;
+            setClock(seconds);
+          }}
+          onScrubEnd={(seconds: number) => {
+            positionRef.current = seconds * 1000;
+            setClock(seconds);
+          }}
+          className='flex-1'
+        >
+          <ScrubBarTrack label='Caption timeline'>
+            <ScrubBarRail />
+            <ScrubBarProgress />
+            <ScrubBarThumb />
+          </ScrubBarTrack>
+        </ScrubBar>
       </div>
+      <p className='text-muted-foreground text-xs'>
+        Word-level karaoke with a three-state frontier, bidi-correct cues, zero React renders per
+        frame. Scrub backward — spoken words un-light honestly.
+      </p>
     </div>
   );
 }
 
-/** Pinned mid-cue for styling inspection: no clock, one frame frozen. */
+/** The three karaoke states frozen side by side: ahead, current, spoken. */
+export function SubtitlesStates() {
+  const cues = demoCues();
+  // 2298ms into cue 1: mid-word positions differ per freeze — spoken frontier,
+  // one word current, the rest ahead.
+  const freezes = [
+    { ms: 1650, caption: 'early — first words spoken' },
+    { ms: 2650, caption: 'mid — frontier halfway through' },
+    { ms: 4100, caption: 'end — nearly all lit' }
+  ];
+  return (
+    <div className='w-full max-w-2xl space-y-4'>
+      {freezes.map(({ ms, caption }) => (
+        <div key={ms}>
+          <div className='relative aspect-video overflow-hidden rounded-xl bg-[linear-gradient(135deg,#2d1b2e,#1a1a2e)]'>
+            <SubtitlesPreview cues={cues} currentTimeMs={ms} />
+          </div>
+          <p className='text-muted-foreground mt-1.5 text-xs'>{caption}</p>
+        </div>
+      ))}
+      <p className='text-muted-foreground text-xs'>
+        Unspoken at 85%, spoken at full strength, the word being spoken carries the accent — karaoke
+        emphasis belongs to the present.
+      </p>
+    </div>
+  );
+}
+
+/** Pinned mid-cue for styling inspection: no karaoke, one frame frozen. */
 export function SubtitlesStatic() {
   const cues = demoCues();
   return (
@@ -105,7 +177,8 @@ export function SubtitlesStatic() {
         <SubtitlesPreview cues={cues} currentTimeMs={2500} karaoke={false} />
       </div>
       <p className='text-muted-foreground text-xs'>
-        Karaoke off, frozen mid-cue — the base caption style.
+        Karaoke off, frozen mid-cue — the base caption style: tokens all the way down, size in
+        container-query units, hard cuts between cues.
       </p>
     </div>
   );

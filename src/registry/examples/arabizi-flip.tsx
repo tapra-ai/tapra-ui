@@ -6,7 +6,8 @@ import { ArabiziFlip } from '@/components/ui/arabizi-flip';
 
 export const demoMeta = [
   { id: 'interactive', title: 'Interactive converter', component: 'ArabiziFlipInteractive' },
-  { id: 'prefilled', title: 'Arabic input, auto-detected', component: 'ArabiziFlipArabicInput' }
+  { id: 'prefilled', title: 'Arabic input, auto-detected', component: 'ArabiziFlipArabicInput' },
+  { id: 'manual', title: 'Manual conversion (live off)', component: 'ArabiziFlipManual' }
 ];
 
 /** Type Derja in Latin letters; watch the Arabic script appear live. */
@@ -29,6 +30,28 @@ export function ArabiziFlipArabicInput() {
   return (
     <div className='w-full max-w-2xl'>
       <ArabiziFlip value={value} onValueChange={setValue} />
+      <p className='text-muted-foreground mt-2 text-xs leading-5'>
+        Output pins to its own script direction — Arabic renders right-to-left with proper shaping
+        whatever the page direction.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * live={false}: conversion happens only on the Convert button — the wiring for
+ * model-backed converters where per-keystroke calls cost money. Edit the input
+ * after converting: the frozen result stays but dims, so a stale conversion
+ * never reads as the current answer.
+ */
+export function ArabiziFlipManual() {
+  const [value, setValue] = useState('chni7eb njib coupons waktse7 el matloob?');
+  return (
+    <div className='w-full max-w-2xl'>
+      <ArabiziFlip value={value} onValueChange={setValue} live={false} />
+      <p className='text-muted-foreground mt-2 text-xs leading-5'>
+        Press Convert — then edit the text and watch the frozen output dim until you commit again.
+      </p>
     </div>
   );
 }

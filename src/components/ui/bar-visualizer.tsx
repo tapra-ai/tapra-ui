@@ -1,22 +1,57 @@
 'use client';
 
-import { useEffect, useRef, type HTMLAttributes } from 'react';
+import { useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';
-import { clamp01, clampValue, frequencyBands, peakDecay } from '@/lib/voice-core';
-import { useCanvasLoop } from '@/components/ui/live-waveform';
+import { clamp01, seededRandom, smoothToward } from '@/lib/voice-core';
 import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
+import { useCanvasLoop } from '@/components/ui/live-waveform';
 
 /**
  * Spectrum-bar visualizer with agent-state awareness.
  *
- * Audio enters injected (binding or explicit band values); without input the
- * component falls back to per-state synthetic motion, so agent UIs can drop
- * one visual in before any audio plumbing exists. Bars are canvas-painted
- * (theming through --visualizer-color/currentColor) because thirty DOM nodes
- * animating height per frame cost a layout pass per frame — canvas costs a
- * paint, and paint is cheap. Peak-hold decay gives the spectrum its weight:
- * bars rise instantly and fall slowly, the way hardware meters do.
+ * Audio enters injected (an analyser binding or explicit band values); without
+ * input the component falls back to per-state synthetic motion, so agent UIs
+ * can drop one visual in before any audio plumbing exists. Bars are
+ * canvas-painted — thirty DOM nodes animating height per frame cost a layout
+ * pass per frame (the ElevenLabs design); canvas costs a paint, and paint is
+ * cheap.
+ *
+ * Deliberate contrasts with the ElevenLabs bar visualizer:
+ *
+ * - Their "frequency bands" slice FFT bin INDICES 100-200 linearly — no
+ *   relation to speech frequencies, and half the spectrum is never shown.
+ *   Here bins collapse through log-spaced contiguous bands (matching pitch
+ *   perception) inside the voice window, so every bar maps to a frequency
+ *   range honestly and no energy is silently dropped between bands.
+ * - Their volume path commits React state up to 30 times a second per
+ *   visualizer. Here nothing per frame touches React: the loop writes to
+ *   canvas, React state commits on discrete events only.
+ * - Their smoothing is the analyser's own smoothingTimeConstant plus a
+ *   linear-decay fallback. Here every bar follows an exact exponential
+ *   follower in delta-time — fast attack (~45ms) so speech feels heard,
+ *   slow release (~280ms) so silence decays like a meter, identical motion
+ *   at 30, 60 and 120 Hz.
+ * - Their state animations are index-highlight sequences fighting the
+ *   volume data for control of the same bars. Here state IS the fallback:
+ *   with no audio input each state paints its own deterministic, seeded
+ *   motion — a converging sweep for connecting, a center-weighted breath
+ *   for listening, slow interference for thinking, bass-tilted bursts for
+ *   speaking — and live audio simply replaces it.
+ *
+ * Sampling honesty (shared with the waveform): collapsing explicit band data
+ * down keeps the LOUDEST band of each bucket — a spike must survive
+ * downsampling — and upsampling interpolates instead of stepping.
+ *
+ * Geometry: bars stretch their stride to cover the full width edge-to-edge
+ * at any container size, so the gap rhythm is uniform and never leaves a
+ * ragged right margin. Resize mid-stream never restarts motion: displayed
+ * heights resample across the count change instead of collapsing to zero.
+ *
+ * The animation loop is the shared useCanvasLoop (live-waveform): it tracks
+ * prefers-reduced-motion live, pauses hidden/offscreen, and its resume()
+ * repaints a parked loop — so static frames never freeze stale when props
+ * or sizes change.
  */
 
 export type VisualizerAgentState =
@@ -30,17 +65,23 @@ export type VisualizerAgentState =
 export interface BarVisualizerProps extends HTMLAttributes<HTMLDivElement> {
   /** Injected audio input. */
   binding?: AudioAnalyserBinding | null;
-  /** Explicit band magnitudes in [0,1], low-to-high frequency. Wins over binding. */
+  /** Explicit band magnitudes in [0,1], low-to-high frequency. Wins over binding. An empty array is intentional silence. */
   bands?: number[];
   /** Agent state for synthetic fallback motion and data-state styling. */
   state?: VisualizerAgentState;
-  /** Number of bars. 3-64, default 15 — or omit for width-adaptive count. */
+  /** Number of bars. 3-128, or omit for width-adaptive count. */
   barCount?: number;
+  /** Bar width in CSS pixels. 1-16, default 4. */
+  barWidth?: number;
+  /** Gap between bars in CSS pixels. 0-12, default 3. */
+  barGap?: number;
+  /** Corner radius per bar in CSS pixels, 0-8. Omit for full pills (half the bar width). */
+  barRadius?: number;
   /** Minimum bar height as a fraction of the track, 0-0.5. Default 0.08. */
   minHeight?: number;
-  /** Input gain. 0.1-8, default 1. */
+  /** Input gain. 0.1-8, default 1. Applies to analyser input only, never to explicit bands. */
   sensitivity?: number;
-  /** Frequency band count read from the analyser before collapsing into bars. Default 48. */
+  /** Spectrum resolution: analyser bins collapse into this many log-spaced bands before resampling into bars. 8-256, default 48. */
   fftBands?: number;
   /** Vertically center bars instead of bottom-aligning. Default true. */
   centerAlign?: boolean;
@@ -51,12 +92,124 @@ export interface BarVisualizerProps extends HTMLAttributes<HTMLDivElement> {
 }
 
 const MAX_DPR = 2;
+/** Vertical headroom: peaks never quite touch the container edge. */
+const HEIGHT_FILL = 0.92;
+/** Volume-follow time constants: speech attacks fast, silence releases slow. */
+const ATTACK_SECONDS = 0.045;
+const RELEASE_SECONDS = 0.28;
+/**
+ * The voice window as fractions of the analyser's bin span. Byte frequency
+ * data covers 0..Nyquist; for a 48kHz stream that is 24kHz while speech
+ * energy lives almost entirely below 8kHz. Bars outside the window would
+ * sit dead at the noise floor — the right half of the ElevenLabs display.
+ */
+const SPECTRUM_LO = 0.01;
+const SPECTRUM_HI = 0.42;
+/** Colors re-resolve from CSS at most this often — never per frame. */
+const COLOR_RESOLVE_FRAMES = 30;
+
+function clampNumber(
+  value: number | undefined,
+  fallback: number,
+  min: number,
+  max: number
+): number {
+  if (value === undefined || Number.isNaN(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Collapse `bins` FFT magnitudes (0-255) inside the voice window into
+ * `bandCount` log-spaced, contiguous bands, writing normalized [0,1] means
+ * into `out` with zero allocation. Log spacing matches pitch perception —
+ * narrow bands in the bass where speech carries its energy, wide bands in
+ * the treble. Contiguity means every bin lands in exactly one band: skipping
+ * or overlapping edges (the naive pow-per-edge version) silently drops or
+ * double-counts energy.
+ */
+function collapseSpectrum(
+  data: ArrayLike<number>,
+  bins: number,
+  bandCount: number,
+  out: number[]
+): void {
+  const from = Math.max(1, Math.floor(bins * SPECTRUM_LO));
+  const to = Math.max(from + 1, Math.floor(bins * SPECTRUM_HI));
+  const ratio = Math.pow(to / from, 1 / bandCount);
+  let previousEdge = from;
+  for (let band = 0; band < bandCount; band += 1) {
+    const ideal = Math.round(from * Math.pow(ratio, band + 1));
+    const edge = Math.max(previousEdge + 1, Math.min(ideal, to));
+    let sum = 0;
+    let count = 0;
+    for (let index = previousEdge; index < edge; index += 1) {
+      sum += data[index] ?? 0;
+      count += 1;
+    }
+    out[band] = count ? sum / count / 255 : 0;
+    previousEdge = edge;
+    if (previousEdge >= to) {
+      for (let rest = band + 1; rest < bandCount; rest += 1) out[rest] = 0;
+      return;
+    }
+  }
+}
+
+/**
+ * Resample `length` source magnitudes into `count` bar targets, in place and
+ * allocation-free. Downsampling keeps the LOUDEST source of each bucket (a
+ * spike must survive — picking one index per bucket drops exactly the
+ * moments a visualizer exists to show); upsampling interpolates linearly so
+ * a sparse array reads as a smooth envelope instead of blocky steps.
+ */
+function sampleBands(
+  source: ArrayLike<number>,
+  length: number,
+  count: number,
+  out: number[]
+): void {
+  if (length === 0) {
+    for (let bar = 0; bar < count; bar += 1) out[bar] = 0;
+    return;
+  }
+  if (length === 1) {
+    for (let bar = 0; bar < count; bar += 1) out[bar] = clamp01(source[0] ?? 0);
+    return;
+  }
+  if (length <= count) {
+    const span = Math.max(1, count - 1);
+    for (let bar = 0; bar < count; bar += 1) {
+      const position = (bar / span) * (length - 1);
+      const low = Math.floor(position);
+      const high = Math.min(length - 1, low + 1);
+      const mix = position - low;
+      const lowValue = clamp01(source[low] ?? 0);
+      out[bar] = lowValue + (clamp01(source[high] ?? 0) - lowValue) * mix;
+    }
+    return;
+  }
+  for (let bar = 0; bar < count; bar += 1) {
+    const fromBucket = Math.floor((bar / count) * length);
+    const toBucket = Math.min(
+      length,
+      Math.max(fromBucket + 1, Math.ceil(((bar + 1) / count) * length))
+    );
+    let max = 0;
+    for (let index = fromBucket; index < toBucket; index += 1) {
+      max = Math.max(max, clamp01(source[index] ?? 0));
+    }
+    out[bar] = max;
+  }
+}
 
 export function BarVisualizer({
   binding = null,
   bands,
   state = 'idle',
   barCount,
+  barWidth,
+  barGap,
+  barRadius,
   minHeight = 0.08,
   sensitivity = 1,
   fftBands = 48,
@@ -71,17 +224,64 @@ export function BarVisualizer({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sizeRef = useRef({ width: 0, height: 0 });
 
-  const inputsRef = useRef({ binding, bands, state, sensitivity, fftBands, centerAlign, seed });
-  inputsRef.current = { binding, bands, state, sensitivity, fftBands, centerAlign, seed };
+  const widthBar = clampNumber(barWidth, 4, 1, 16);
+  const widthGap = clampNumber(barGap, 3, 0, 12);
+  const radiusBar = barRadius === undefined ? undefined : clampNumber(barRadius, 1, 0, 8);
+  const minRatio = clampNumber(minHeight, 0.08, 0, 0.5);
+  const gain = clampNumber(sensitivity, 1, 0.1, 8);
+  const resolution = Math.round(clampNumber(fftBands, 48, 8, 256));
+  const explicitCount =
+    barCount === undefined ? undefined : Math.round(clampNumber(barCount, 15, 3, 128));
 
+  // Deterministic phase offsets from the seed: same seed, same motion.
+  const phases = useMemo(() => {
+    const random = seededRandom(seed);
+    return [random() * Math.PI * 2, random() * Math.PI * 2, random() * Math.PI * 2];
+  }, [seed]);
+
+  // Everything per-frame lives behind refs: prop changes are observed next
+  // frame, never rebuild the loop.
+  const inputsRef = useRef({
+    binding,
+    bands,
+    state,
+    explicitCount,
+    widthBar,
+    widthGap,
+    radiusBar,
+    minRatio,
+    gain,
+    resolution,
+    centerAlign,
+    phases
+  });
+  inputsRef.current = {
+    binding,
+    bands,
+    state,
+    explicitCount,
+    widthBar,
+    widthGap,
+    radiusBar,
+    minRatio,
+    gain,
+    resolution,
+    centerAlign,
+    phases
+  };
+
+  /** Displayed bar heights, resampled across count changes — never reset. */
   const heightsRef = useRef<number[]>([]);
+  /** Scratch: explicit/analyser targets in bar space. Reused every frame. */
+  const targetsRef = useRef<number[]>([]);
+  /** Scratch: collapsed spectrum bands. Reused every frame. collapseSpectrum
+      rewrites every entry in [0, resolution) per frame, so it never goes stale. */
+  const collapsedRef = useRef<number[]>(Array.from({ length: 256 }, () => 0));
   const frequencyRef = useRef<Uint8Array<ArrayBuffer>>(
     new Uint8Array(2048) as Uint8Array<ArrayBuffer>
   );
+  const colorRef = useRef({ frames: 0, value: '' });
   const lastFrameRef = useRef(0);
-
-  const minRatio = clampValue(minHeight, 0, 0.5);
-  const gain = clampValue(sensitivity, 0.1, 8);
 
   const paint = () => {
     const canvas = canvasRef.current;
@@ -91,6 +291,7 @@ export function BarVisualizer({
     if (width <= 0 || height <= 0) return;
 
     const now = performance.now();
+    // Delta-time in seconds, clamped: a background-tab pause must not jump motion.
     const dt = Math.min(0.1, Math.max(0.001, (now - (lastFrameRef.current || now)) / 1000));
     lastFrameRef.current = now;
 
@@ -104,101 +305,204 @@ export function BarVisualizer({
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     context.clearRect(0, 0, width, height);
 
+    // Too small to read as anything but noise: stay empty rather than smear.
+    if (width < 3 || height < 3) return;
+
     const inputs = inputsRef.current;
-    const computed = getComputedStyle(canvas);
-    const color =
-      computed.getPropertyValue('--visualizer-color').trim() ||
-      computed.color ||
-      computed.getPropertyValue('--foreground').trim() ||
-      '#000000';
 
-    const stride = 4 + 3;
-    const adaptiveCount = Math.floor((width + 3) / stride) || 15;
-    const count = Math.max(3, Math.min(64, barCount ?? adaptiveCount));
+    // Colors resolve from CSS at most every COLOR_RESOLVE_FRAMES frames:
+    // currentColor and theme flips are picked up cheaply, never per frame.
+    const colorCache = colorRef.current;
+    colorCache.frames += 1;
+    if (!colorCache.value || colorCache.frames % COLOR_RESOLVE_FRAMES === 0) {
+      const computed = getComputedStyle(canvas);
+      colorCache.value =
+        computed.getPropertyValue('--visualizer-color').trim() ||
+        computed.color ||
+        computed.getPropertyValue('--foreground').trim() ||
+        '#000000';
+    }
+    const color = colorCache.value;
 
-    // Resolve target magnitudes: explicit bands > binding spectrum > synthetic.
-    const targets: number[] = Array.from({ length: count }, () => 0);
+    /* ---- geometry: edge-to-edge coverage at any width -------------------- */
+    // Explicit counts rule; adaptive mode fits as many bars as the rhythm
+    // allows. The stride then stretches so the last bar lands exactly on the
+    // right edge — the gap rhythm stays uniform instead of leaving a ragged
+    // margin. Bars center inside their stride, splitting the gap evenly.
+    const gap = inputs.widthGap;
+    const fitted = Math.max(1, Math.floor((width + gap) / (inputs.widthBar + gap)));
+    const count = inputs.explicitCount ?? fitted;
+    const stride = width / count;
+    const drawnWidth = Math.max(0.5, Math.min(inputs.widthBar, stride - gap));
+
+    /* ---- count changes resample heights, never reset them ---------------- */
+    // Resizing mid-stream (or a barCount prop change) must not collapse the
+    // display to zero and rebuild: the motion continues from where it was.
+    if (heightsRef.current.length !== count) {
+      const old = heightsRef.current;
+      const next: number[] = Array.from({ length: count }, () => 0);
+      for (let bar = 0; bar < count; bar += 1) {
+        if (old.length === 0) {
+          next[bar] = 0;
+          continue;
+        }
+        const position = (bar / Math.max(1, count - 1)) * (old.length - 1);
+        const low = Math.floor(position);
+        const high = Math.min(old.length - 1, low + 1);
+        const mix = position - low;
+        next[bar] = (old[low] ?? 0) + ((old[high] ?? 0) - (old[low] ?? 0)) * mix;
+      }
+      heightsRef.current = next;
+    }
+    if (targetsRef.current.length !== count) {
+      targetsRef.current = Array.from({ length: count }, () => 0);
+    }
+    const targets = targetsRef.current;
+
+    /* ---- targets: explicit bands > binding spectrum > synthetic ---------- */
     const explicit = inputs.bands;
     const analyser = inputs.binding?.node ? inputs.binding : null;
 
-    if (explicit?.length) {
-      for (let bar = 0; bar < count; bar += 1) {
-        const index = Math.min(explicit.length - 1, Math.floor((bar / count) * explicit.length));
-        targets[bar] = clamp01(explicit[index] ?? 0);
-      }
+    if (explicit !== undefined) {
+      sampleBands(explicit, explicit.length, count, targets);
     } else if (analyser) {
       const bins = analyser.readFrequency(frequencyRef.current);
-      const collapsed = frequencyBands(frequencyRef.current.subarray(0, bins), count);
-      for (let bar = 0; bar < count; bar += 1) {
-        targets[bar] = clamp01((collapsed[bar] ?? 0) * gain);
+      const collapsed = collapsedRef.current;
+      if (bins > 0) {
+        collapseSpectrum(
+          frequencyRef.current,
+          Math.min(bins, frequencyRef.current.length),
+          inputs.resolution,
+          collapsed
+        );
+        sampleBands(collapsed, inputs.resolution, count, targets);
+        for (let bar = 0; bar < count; bar += 1) {
+          targets[bar] = clamp01((targets[bar] ?? 0) * inputs.gain);
+        }
+      } else {
+        for (let bar = 0; bar < count; bar += 1) targets[bar] = 0;
       }
     } else {
       // Synthetic state motion: deterministic, seeded, distinct per state.
-      const time = now / 1000 + seed;
+      // These are TARGETS — the asymmetric follower below still shapes them,
+      // so a state switch smears into continuous motion instead of jumping.
+      const time = now / 1000;
+      const [p0, p1, p2] = inputs.phases;
       for (let bar = 0; bar < count; bar += 1) {
-        const phase = bar / count;
+        const phase = count > 1 ? bar / (count - 1) : 0.5;
         switch (inputs.state) {
           case 'connecting': {
-            const sweep = (time * 0.8) % 1;
-            targets[bar] = clamp01(1 - Math.abs(phase - sweep) * 4) * 0.8;
+            // Two beams ping-pong in opposite phase — they cross at the
+            // center and merge at the edges: a handshake searching for its peer.
+            const cycle = (time * 0.4 + p0 / (Math.PI * 2)) % 2;
+            const sweep = cycle < 1 ? cycle : 2 - cycle;
+            const distance = Math.min(Math.abs(phase - sweep), Math.abs(phase - (1 - sweep)));
+            targets[bar] = 0.06 + 0.8 * Math.pow(Math.max(0, 1 - distance * 5), 1.5);
             break;
           }
           case 'listening': {
-            const centre = Math.abs(phase - 0.5) * 2;
-            targets[bar] = clamp01(1 - centre * 1.6) * (0.4 + 0.3 * Math.sin(time * 3 + bar)) + 0.1;
+            // Attention concentrated at the center, breathing slowly; a faint
+            // ripple travels outward so the surface stays alive at the edges.
+            const centered = (phase - 0.5) * (phase - 0.5);
+            const envelope = Math.exp(-centered / 0.055);
+            const breath = 0.55 + 0.3 * Math.sin(time * 2.1 + p0);
+            const ripple = 0.06 + 0.05 * Math.sin(time * 3.4 - phase * 9 + p1);
+            targets[bar] = clamp01(ripple + envelope * breath * 0.85);
             break;
           }
           case 'thinking': {
-            targets[bar] =
-              0.25 + 0.35 * Math.abs(Math.sin(time * 1.6 + phase * Math.PI * 2 + seed));
+            // Slow interference of two counter-propagating waves: irregular
+            // and non-repeating, but spatially coherent — mulling, not noise.
+            const waveA = Math.sin(time * 1.5 + phase * 4.2 + p0);
+            const waveB = Math.sin(time * 1.06 - phase * 6.3 + p1);
+            targets[bar] = clamp01(
+              0.3 + 0.28 * waveA * waveB + 0.06 * Math.sin(time * 0.62 + phase * 2 + p2)
+            );
             break;
           }
           case 'speaking': {
-            targets[bar] =
-              0.3 +
-              0.5 *
-                Math.abs(Math.sin(time * 4.2 + bar * 0.9 + seed)) *
-                Math.abs(Math.sin(time * 1.1 + phase * 3));
+            // Syllabic bursts over a bass-tilted envelope: a global energy
+            // gate wanders non-periodically, per-bar voice terms shimmer,
+            // and low bars carry more weight like a real speech spectrum.
+            const gate = 0.55 + 0.45 * Math.sin(time * 2.2 + Math.sin(time * 0.83 + p0) * 1.7 + p0);
+            const voice =
+              Math.abs(Math.sin(time * 3.6 + bar * 0.55 + p1)) *
+              Math.abs(Math.sin(time * 1.35 + phase * 3.4 + p2));
+            const tilt = 1 - phase * 0.45;
+            targets[bar] = clamp01(0.1 + gate * voice * tilt * 0.85);
             break;
           }
           case 'error': {
-            targets[bar] = 0.06;
+            // Nearly flat, barely alive: the meaning is carried by the
+            // data-state styling, the motion just says "not dead".
+            targets[bar] = 0.05 + 0.02 * Math.sin(time * 0.5 + phase * 2 + p2);
             break;
           }
           default: {
-            targets[bar] = 0.1 + 0.05 * Math.sin(time * 1.2 + bar * 0.7 + seed);
+            // idle: a slow low swell, calm presence without a demand.
+            targets[bar] =
+              0.08 +
+              0.04 * Math.sin(time * 0.9 + phase * 2.6 + p0) +
+              0.02 * Math.sin(time * 0.53 + phase * 5.2 + p1);
           }
         }
       }
     }
 
-    // Peak-decay physics: instant rise, slow fall (~260ms to silence).
+    /* ---- asymmetric follower + paint -------------------------------------- */
+    // Exact exponential in delta-time: fast attack so speech feels heard,
+    // slow release so silence decays like a meter — identical at any frame rate.
+    const attackRetain = Math.exp(-dt / ATTACK_SECONDS);
+    const releaseRetain = Math.exp(-dt / RELEASE_SECONDS);
     const heights = heightsRef.current;
-    if (heights.length !== count) heightsRef.current = Array.from({ length: count }, () => 0);
-    const decay = dt * 3.8;
-    const current = heightsRef.current;
 
-    const barWidth = Math.max(1, (width - (count - 1) * 3) / count);
+    context.fillStyle = color;
     for (let bar = 0; bar < count; bar += 1) {
-      current[bar] = peakDecay(current[bar] ?? 0, targets[bar] ?? 0, decay);
-      const magnitude = Math.max(minRatio, current[bar]);
-      const barHeight = magnitude * height;
-      const x = bar * (barWidth + 3);
-      const y = centerAlign ? (height - barHeight) / 2 : height - barHeight;
-      context.fillStyle = color;
-      context.globalAlpha = 0.35 + current[bar] * 0.65;
-      if (typeof context.roundRect === 'function') {
+      const target = targets[bar] ?? 0;
+      const current = heights[bar] ?? 0;
+      const next = smoothToward(current, target, target > current ? attackRetain : releaseRetain);
+      heights[bar] = next;
+
+      const magnitude = Math.max(inputs.minRatio, next);
+      const barHeight = magnitude * height * HEIGHT_FILL;
+      const x = bar * stride + Math.max(0, (stride - drawnWidth) / 2);
+      const y = inputs.centerAlign ? (height - barHeight) / 2 : height - barHeight;
+      const radius = Math.min(inputs.radiusBar ?? drawnWidth / 2, drawnWidth / 2, barHeight / 2);
+      // Alpha carries the energy too: loud bars lift forward, quiet bars sink.
+      context.globalAlpha = 0.32 + clamp01(next) * 0.68;
+      if (radius > 0 && typeof context.roundRect === 'function') {
         context.beginPath();
-        context.roundRect(x, y, barWidth, barHeight, Math.min(2, barHeight / 2));
+        context.roundRect(x, y, drawnWidth, barHeight, radius);
         context.fill();
       } else {
-        context.fillRect(x, y, barWidth, barHeight);
+        context.fillRect(x, y, drawnWidth, barHeight);
       }
     }
     context.globalAlpha = 1;
   };
 
-  useCanvasLoop(canvasRef, paint);
+  const loopControl = useCanvasLoop(canvasRef, paint);
+
+  // Discrete prop changes repaint the parked frame: under reduced motion (or
+  // any parked loop) a state flip must never leave the canvas stale. When the
+  // loop runs this is a no-op — the next frame picks everything up anyway.
+  useEffect(() => {
+    loopControl.resume();
+  }, [
+    loopControl,
+    state,
+    bands,
+    binding,
+    explicitCount,
+    widthBar,
+    widthGap,
+    radiusBar,
+    minRatio,
+    gain,
+    resolution,
+    centerAlign,
+    phases
+  ]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -210,21 +514,58 @@ export function BarVisualizer({
       sizeRef.current = { width: rect.width, height: rect.height };
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
+      // A parked loop (reduced motion) still owes its static frame the new size.
+      loopControl.resume();
     });
     observer.observe(container);
     return () => observer.disconnect();
+  }, [loopControl]);
+
+  // Mount fade-in rides a CSS transition, not the rAF loop: compositor-cheap,
+  // interruptible, and instant under prefers-reduced-motion.
+  const [entered, setEntered] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(frame);
   }, []);
 
+  // Input-presence styling hook. Cheap state, changes rarely — the binding
+  // object identity is stable, so parents re-render when the graph connects.
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    setLive(bands !== undefined || Boolean(binding?.node));
+  }, [binding, binding?.node, bands]);
+
+  // Frequency is physical: lows on the left, highs on the right in every
+  // locale. dir='ltr' documents that contract — there is no RTL spectrum.
   return (
     <div
       data-slot='bar-visualizer'
       data-state={state}
+      data-active={live || undefined}
       ref={containerRef}
-      className={cn('relative h-16 w-full', className)}
+      role='img'
+      aria-label={label}
+      dir='ltr'
+      className={cn(
+        'relative h-16 w-full',
+        // Error is the one state whose meaning is semantic, not energetic:
+        // motion alone cannot carry "something is wrong", so the surface
+        // itself mutates. The hook rides data-state — restyle or strip freely.
+        'data-[state=error]:opacity-60 data-[state=error]:saturate-50 data-[state=error]:transition-none transition-[opacity,filter] duration-500',
+        className
+      )}
       style={style}
       {...props}
     >
-      <canvas ref={canvasRef} role='img' aria-label={label} className='block h-full w-full' />
+      <canvas
+        ref={canvasRef}
+        aria-hidden='true'
+        className={cn(
+          'block h-full w-full transition-opacity duration-700 ease-out motion-reduce:transition-none',
+          entered ? 'opacity-100' : 'opacity-0'
+        )}
+      />
     </div>
   );
 }

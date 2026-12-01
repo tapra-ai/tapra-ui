@@ -110,6 +110,7 @@ export function VoiceCall({
   }, [startedAt]);
 
   const active = state !== 'idle' && state !== 'error';
+  const hasTranscript = !hideTranscript && words.length > 0;
 
   return (
     <div
@@ -157,13 +158,28 @@ export function VoiceCall({
       </div>
 
       {/* Presence: the orb owns the visual center. It never unmounts across
-          states — the machine transition is visual, not structural. */}
-      <div className='flex items-center justify-center px-4 py-6'>
-        <Orb agentState={state} binding={binding} className='size-24' />
+          states — the machine transition is visual, not structural. The
+          vertical rhythm is a contract: the call opens orb-centric, and as
+          the transcript accrues the orb settles smaller and yields the space
+          — one layout transition per session, never per frame. */}
+      <div
+        className={cn(
+          'flex items-center justify-center px-4 transition-[padding] duration-500 motion-reduce:transition-none',
+          hasTranscript ? 'py-3' : 'py-6'
+        )}
+      >
+        <Orb
+          agentState={state}
+          binding={binding}
+          className={cn(
+            'transition-[width,height] duration-500 motion-reduce:transition-none',
+            hasTranscript ? 'size-16' : 'size-24'
+          )}
+        />
       </div>
 
       {/* Transcript: the conversation so far, bidi-correct, zero-render playback. */}
-      {!hideTranscript && words.length > 0 ? (
+      {hasTranscript ? (
         <div
           data-slot='voice-call-transcript'
           className='border-border min-h-0 flex-1 overflow-y-auto border-t px-4 py-3'

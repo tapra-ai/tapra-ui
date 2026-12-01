@@ -130,6 +130,12 @@ export interface TranscriptWord {
   /** End time in milliseconds, when known. */
   t1Ms?: number;
   speakerId?: string;
+  /** Model confidence in [0,1], when the recognizer reports it. Absent means
+      unknown — viewers must not invent a tier for it. */
+  confidence?: number;
+  /** For corrected words: what the model originally emitted. A corrected word
+      is no longer the model's guess, so correction supersedes confidence. */
+  correctedFrom?: string;
 }
 
 /** One speaker turn: the grouping unit of a diarized transcript. */

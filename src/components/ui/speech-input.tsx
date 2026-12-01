@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -55,11 +56,20 @@ import { Input } from '@/components/ui/input';
  * IME guard, and it makes a mid-dictation composition state impossible by
  * construction, so no further composition bookkeeping exists on purpose.
  *
+ * Enter and the IME: this component never submits anything, but consumers
+ * almost always wire Enter-to-send themselves. The Enter that CONFIRMS an
+ * IME composition must never trigger that send — guard with
+ * `event.nativeEvent.isComposing` in the consumer's own keydown (the examples
+ * ship exactly this wiring). Internally the same guard keeps an Escape meant
+ * for the candidate window from ending dictation.
+ *
  * The tentative ghost overlay is a measured-text mirror: the input text is
  * rendered invisibly into an absolutely positioned twin and the ghost suffix
  * follows it in flow — pixel-perfect alignment in any font, direction or zoom,
  * where padding-math overlays are not. Direction and scroll are mirrored from
  * the input element imperatively, never inferred from the ghost's own content.
+ * The suffix is the smart-join preview: exactly what `appendTranscript` would
+ * commit, including the inserted space — never a concatenation lie.
  */
 
 /* ------------------------------------------------------------------------ */
@@ -274,10 +284,12 @@ export function useDictationTarget({
  * Miniature live level: three DOM bars scaled imperatively at rAF rate.
  * DOM-measured rather than canvas on purpose: three elements cost less than a
  * canvas context, scaleY transforms stay on the compositor, and no paint work
- * happens per frame at all. Pauses hidden/offscreen; freezes to a static
- * reading under prefers-reduced-motion.
+ * happens per frame at all. Pauses hidden/offscreen, when the surrounding
+ * state says inactive (the mic icon is cross-fading back in — frozen bars
+ * fade out with it instead of snapping), and freezes to a static reading
+ * under prefers-reduced-motion.
  */
-function LevelBars({ binding }: { binding: AudioAnalyserBinding | null }) {
+function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; active: boolean }) {
   const rootRef = useRef<HTMLSpanElement | null>(null);
   const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const bindingRef = useRef(binding);
@@ -329,7 +341,7 @@ function LevelBars({ binding }: { binding: AudioAnalyserBinding | null }) {
       if (running) raf = requestAnimationFrame(loop);
     };
     const evaluate = () => {
-      const shouldRun = !document.hidden && inView && !reduced;
+      const shouldRun = active && !document.hidden && inView && !reduced;
       if (shouldRun && !running) {
         running = true;
         raf = requestAnimationFrame(loop);
@@ -354,7 +366,7 @@ function LevelBars({ binding }: { binding: AudioAnalyserBinding | null }) {
       observer.disconnect();
       document.removeEventListener('visibilitychange', evaluate);
     };
-  }, []);
+  }, [active]);
 
   return (
     <span
@@ -456,36 +468,108 @@ export function SpeechInput({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
-  const mirrorRef = useRef<HTMLSpanElement | null>(null);
 
   // The prop wins when present; otherwise the machine's own mirror (headless wiring).
   const shownTentative = tentative !== undefined ? tentative : dictation.tentative;
   const ghostActive = dictation.dictating && Boolean(shownTentative);
 
-  // Ghost sync: the overlay copies the input's font onto the mirror (inputs
-  // don't inherit page fonts, so without this the measured width lies), pins
-  // its direction to the input's RESOLVED direction (its own first-strong
-  // content would resolve differently and break alignment), and tracks the
-  // input's horizontal scroll. Runs on text changes only — never per frame.
-  useEffect(() => {
+  // The ghost suffix is the smart-join PREVIEW: exactly what a commit would
+  // append. Rendering raw `value + tentative` would show "helloworld" while
+  // a commit produces "hello world" — a preview that lies about its own
+  // outcome. Whitespace-only partials collapse to nothing, so the ghost
+  // never shows a stray leading gap.
+  const ghostSuffix = useMemo(() => {
+    if (!ghostActive) return '';
+    return appendTranscript(dictation.value, shownTentative).slice(dictation.value.length);
+  }, [ghostActive, dictation.value, shownTentative]);
+
+  // The joiner (at most one space) renders inside the INVISIBLE mirror rather
+  // than inside the tentative isolate: a neutral leading a directional
+  // isolate is exactly the input the bidi algorithm positions unpredictably —
+  // in an LTR base with an Arabic partial, the space can end up at the far
+  // edge of the run instead of against the committed text. Carried by the
+  // mirror, the gap is plain flow width: correct in every direction mix.
+  const trimmedTentative = shownTentative.replace(/^\s+/, '');
+  const ghostJoiner = ghostSuffix.slice(
+    0,
+    Math.max(0, ghostSuffix.length - trimmedTentative.length)
+  );
+  const ghostText = ghostSuffix.slice(ghostJoiner.length);
+
+  // Ghost sync: the overlay copies the input's font onto itself (inputs don't
+  // inherit page fonts, so without this the measured width lies), pins its
+  // direction to the input's RESOLVED direction (its own first-strong content
+  // would resolve differently and break alignment), and tracks the input's
+  // horizontal scroll. Runs on text changes only — never per frame. The font
+  // longhands go on after the shorthand: a shorthand the browser declines to
+  // serialize (some longhand it cannot represent) must not lose the copy.
+  // Direction must re-sync per text change: dir='auto' re-resolves as the
+  // content's first strong character changes mid-session.
+  const syncGhost = useCallback(() => {
     const input = inputRef.current;
     const ghost = ghostRef.current;
-    const mirror = mirrorRef.current;
-    if (!input || !ghost || !mirror) return;
+    if (!input || !ghost) return;
+    const computed = getComputedStyle(input);
+    ghost.style.font = computed.font;
+    ghost.style.fontFamily = computed.fontFamily;
+    ghost.style.fontSize = computed.fontSize;
+    ghost.style.fontWeight = computed.fontWeight;
+    ghost.style.letterSpacing = computed.letterSpacing;
+    ghost.style.fontFeatureSettings = computed.fontFeatureSettings;
+    ghost.dir = computed.direction === 'rtl' ? 'rtl' : 'ltr';
+    ghost.scrollLeft = input.scrollLeft;
+  }, []);
 
-    const sync = () => {
-      const computed = getComputedStyle(input);
-      mirror.style.font = computed.font;
-      mirror.style.letterSpacing = computed.letterSpacing;
-      ghost.dir = computed.direction === 'rtl' ? 'rtl' : 'ltr';
-      ghost.scrollLeft = input.scrollLeft;
-    };
+  // The first sync happens in the ref callback: refs attach during commit,
+  // before paint — so the ghost's very first visible frame is already
+  // measured, with no one-frame flash of the suffix at the wrong offset.
+  const attachGhost = useCallback(
+    (element: HTMLDivElement | null) => {
+      ghostRef.current = element;
+      if (element) syncGhost();
+    },
+    [syncGhost]
+  );
 
-    sync();
-    input.addEventListener('scroll', sync);
-    return () => input.removeEventListener('scroll', sync);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input || !ghostRef.current) return;
+    syncGhost();
+    input.addEventListener('scroll', syncGhost);
+    return () => input.removeEventListener('scroll', syncGhost);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [ghostActive, dictation.value, shownTentative]);
+  }, [syncGhost, dictation.dictating, dictation.value, shownTentative]);
+
+  // Caret-to-end while dictating: committed text always appends at the end of
+  // the string, but the browser keeps the caret (and therefore the scroll
+  // position) wherever it last was — long dictations would grow off-screen
+  // while the user stares at the frozen middle. Since typing is impossible
+  // mid-dictation (any keystroke ends the session), the end is the only
+  // meaningful caret position, so each growth re-pins it — which is also the
+  // browser-native way to scroll the end into view. The scrollLeft line is
+  // the belt for unfocused inputs: the negative range is correct for RTL in
+  // every current engine (Firefox went negative in v97), and clamping makes
+  // the write a no-op anywhere it does not apply.
+  useEffect(() => {
+    if (!dictation.dictating) return;
+    const input = inputRef.current;
+    if (!input) return;
+    const end = input.value.length;
+    try {
+      // Non-text input types (number, email…) throw on selection access:
+      // the scroll is best-effort chrome, never worth breaking a session.
+      // A non-collapsed selection means the user is selecting text (to copy
+      // it, most likely): hands off — yanking their highlight to the end on
+      // every partial would make copying mid-dictation impossible.
+      if (input.selectionStart !== input.selectionEnd) return;
+      input.setSelectionRange(end, end);
+    } catch {
+      // Selection unsupported on this input type — scrolling still applies.
+    }
+    input.scrollLeft =
+      getComputedStyle(input).direction === 'rtl' ? -input.scrollWidth : input.scrollWidth;
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [dictation.dictating, dictation.value, shownTentative]);
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     // User edits route through the machine: mid-dictation they end the session.
@@ -495,6 +579,12 @@ export function SpeechInput({
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
+    // Keys the IME consumes (confirming a candidate, closing the window with
+    // Escape) belong to the composition, never to the component. Dictation
+    // normally already ended at compositionstart, so this guard matters for
+    // exactly one case: Escape meant for the candidate window must not also
+    // end dictation in controlled wirings where the prop is slow to apply.
+    if (event.nativeEvent.isComposing) return;
     if (event.key === 'Escape' && dictation.dictating) {
       // Escape is the universal "stop listening" — and inside a dictating
       // field it must not bubble into a dialog close behind the user's back.
@@ -512,7 +602,7 @@ export function SpeechInput({
   return (
     <div
       data-slot='speech-input'
-      data-state={dictation.dictating ? 'dictating' : undefined}
+      data-state={dictation.dictating ? 'dictating' : 'idle'}
       className={cn('relative', className)}
     >
       <Input
@@ -522,7 +612,10 @@ export function SpeechInput({
         dir='auto'
         value={dictation.value}
         disabled={disabled}
-        placeholder={placeholder}
+        // The placeholder retires for the whole session: keyed on the ghost
+        // instead, it would flicker back in at every commit boundary — the
+        // brief moment one partial has finalized and the next has not started.
+        placeholder={dictation.dictating ? undefined : placeholder}
         aria-label={labels?.input}
         {...props}
         onChange={handleChange}
@@ -538,28 +631,45 @@ export function SpeechInput({
         }}
         // pe-9 clears the primitive's px-2.5 end padding (Tailwind sorts logical
         // longhands after axis shorthands) so text never runs under the button.
+        // Logical — not physical — because the button sits at the END of the
+        // reading order: whichever direction the content resolves to, the
+        // padding and the clip track the same edge.
         className='pe-9'
       />
-      {ghostActive && (
+      {dictation.dictating && (
         <div
-          ref={ghostRef}
+          ref={attachGhost}
           data-slot='speech-input-ghost'
           aria-hidden='true'
-          className='pointer-events-none absolute inset-y-0 start-0 end-9 flex items-center overflow-hidden ps-2.5 whitespace-nowrap'
+          className='pointer-events-none absolute inset-y-0 start-px end-9 flex items-center overflow-hidden ps-2.5 whitespace-nowrap'
         >
           {/* Invisible mirror of the input text: the ghost suffix hangs off its
               end in flow, so alignment is measured, never computed. shrink-0 on
               both: the mirror must never compress below the input's own text
-              width, or the suffix parks short of where the text truly ends. */}
-          <span ref={mirrorRef} className='invisible shrink-0 whitespace-pre'>
+              width, or the suffix parks short of where the text truly ends.
+              start-px positions the overlay on the input's content box: the
+              primitive's 1px border plus px-2.5 padding is where text begins. */}
+          <span data-slot='speech-input-mirror' className='invisible shrink-0 whitespace-pre'>
             {dictation.value}
+            {ghostText && ghostJoiner}
           </span>
-          <span
-            dir='auto'
-            className='shrink-0 whitespace-pre text-[var(--transcript-tentative,var(--muted-foreground))] [unicode-bidi:isolate]'
-          >
-            {shownTentative}
-          </span>
+          {ghostText && (
+            <span
+              data-slot='speech-input-tentative'
+              dir='auto'
+              className={cn(
+                'shrink-0 whitespace-pre text-[var(--transcript-tentative,var(--muted-foreground))] [unicode-bidi:isolate]',
+                // @starting-style fades the suffix in only after a real gap:
+                // updates to an already-visible partial mutate the text in
+                // place (no animation, per motion restraint — partials stream
+                // several times a second), while the first text of a session
+                // or of a commit boundary arrives gently.
+                'transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none'
+              )}
+            >
+              {ghostText}
+            </span>
+          )}
         </div>
       )}
       <button
@@ -573,21 +683,49 @@ export function SpeechInput({
         aria-pressed={dictation.dictating}
         disabled={disabled}
         onClick={toggleDictation}
+        // Dictation is for hands-free typing: the mic press must not pull
+        // focus out of the input, or the user's caret context (and the
+        // dictation-into-this-field mental model) is lost. Keyboard users
+        // are unaffected — Space/Enter never produce a mousedown.
+        onMouseDown={(event) => event.preventDefault()}
         className={cn(
-          'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md transition-colors',
+          'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md',
+          // Explicit property list only: color/background for the hover tint,
+          // scale for the press feedback. transform is untouched — it carries
+          // the vertical centering and must never transition.
+          'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.96] motion-reduce:transition-none',
           'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
           dictation.dictating && 'text-[var(--voice-user,var(--primary))]'
         )}
       >
-        {dictation.dictating ? (
-          binding?.node ? (
-            <LevelBars binding={binding} />
+        {/* Contextual icon cross-fade: both states persist in the DOM and
+            trade opacity/scale/blur, so enter AND exit animate — a mount/
+            unmount swap can only ever animate one direction. The mic layer
+            defines the layout size; the stop/level layer overlays it. */}
+        <span
+          className={cn(
+            'flex items-center justify-center transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
+            dictation.dictating
+              ? 'scale-[0.25] opacity-0 blur-[4px]'
+              : 'scale-100 opacity-100 blur-0'
+          )}
+        >
+          <Mic aria-hidden='true' className='size-4' />
+        </span>
+        <span
+          className={cn(
+            'absolute inset-0 flex items-center justify-center transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
+            dictation.dictating
+              ? 'scale-100 opacity-100 blur-0'
+              : 'scale-[0.25] opacity-0 blur-[4px]'
+          )}
+        >
+          {binding?.node ? (
+            <LevelBars binding={binding} active={dictation.dictating} />
           ) : (
             <span aria-hidden='true' className='size-2 rounded-[2px] bg-current' />
-          )
-        ) : (
-          <Mic className='size-4' />
-        )}
+          )}
+        </span>
       </button>
     </div>
   );

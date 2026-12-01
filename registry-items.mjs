@@ -63,7 +63,7 @@ export const REGISTRY_ITEMS = {
     type: 'registry:ui',
     files: [UI('waveform')],
     dependencies: [],
-    registryDependencies: ['button', dep('voice-core')]
+    registryDependencies: [dep('voice-core')]
   },
   'live-waveform': {
     type: 'registry:ui',
@@ -98,7 +98,7 @@ export const REGISTRY_ITEMS = {
   'audio-player': {
     type: 'registry:ui',
     files: [UI('audio-player')],
-    dependencies: [],
+    dependencies: ['lucide-react'],
     registryDependencies: [
       dep('voice-core'),
       dep('use-stable-callback'),
@@ -110,25 +110,40 @@ export const REGISTRY_ITEMS = {
     type: 'registry:ui',
     files: [UI('voice-button')],
     dependencies: ['lucide-react'],
-    registryDependencies: ['button', dep('use-audio-analyser'), dep('live-waveform')]
+    registryDependencies: [
+      'button',
+      dep('use-audio-analyser'),
+      dep('live-waveform'),
+      dep('voice-core')
+    ]
   },
   'speech-input': {
     type: 'registry:ui',
     files: [UI('speech-input')],
     dependencies: ['lucide-react'],
-    registryDependencies: ['input', dep('use-audio-analyser'), dep('use-stable-callback')]
+    registryDependencies: [
+      'input',
+      dep('use-audio-analyser'),
+      dep('use-stable-callback'),
+      dep('voice-core')
+    ]
   },
   'mic-selector': {
     type: 'registry:ui',
     files: [UI('mic-selector')],
     dependencies: ['lucide-react'],
-    registryDependencies: ['select', dep('use-audio-analyser'), dep('use-stable-callback')]
+    registryDependencies: [
+      'select',
+      dep('use-audio-analyser'),
+      dep('use-stable-callback'),
+      dep('voice-core')
+    ]
   },
   'voice-picker': {
     type: 'registry:ui',
     files: [UI('voice-picker')],
     dependencies: ['lucide-react'],
-    registryDependencies: ['badge', dep('use-stable-callback')]
+    registryDependencies: [dep('use-stable-callback')]
   },
   message: {
     type: 'registry:ui',
@@ -146,7 +161,13 @@ export const REGISTRY_ITEMS = {
     type: 'registry:ui',
     files: [UI('conversation-bar')],
     dependencies: ['lucide-react'],
-    registryDependencies: ['input', dep('voice-button'), dep('use-stable-callback')]
+    registryDependencies: [
+      'input',
+      'button',
+      dep('voice-button'),
+      dep('use-stable-callback'),
+      dep('use-audio-analyser')
+    ]
   },
   response: {
     type: 'registry:ui',
@@ -158,12 +179,12 @@ export const REGISTRY_ITEMS = {
     type: 'registry:ui',
     files: [UI('shimmering-text')],
     dependencies: [],
-    registryDependencies: []
+    registryDependencies: [dep('voice-core')]
   },
   'transcript-viewer': {
     type: 'registry:ui',
     files: [UI('transcript-viewer')],
-    dependencies: [],
+    dependencies: ['lucide-react'],
     registryDependencies: [dep('voice-core'), dep('use-stable-callback')]
   },
   'subtitles-preview': {
@@ -176,7 +197,7 @@ export const REGISTRY_ITEMS = {
     type: 'registry:ui',
     files: [UI('arabizi-flip')],
     dependencies: ['lucide-react'],
-    registryDependencies: [dep('voice-core'), 'button']
+    registryDependencies: [dep('voice-core'), 'button', dep('use-stable-callback')]
   },
   'emotion-tag-editor': {
     type: 'registry:ui',

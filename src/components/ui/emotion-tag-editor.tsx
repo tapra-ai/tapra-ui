@@ -47,10 +47,19 @@ interface Segment {
   kind: 'text' | 'tag';
   raw: string;
   tag?: EmotionTag;
+  /** Bracketed markup that matches no known tag — shown as a broken chip. */
+  unknown?: boolean;
+  /** Offsets in the source script — removal surgery needs exact positions. */
+  start: number;
+  end: number;
   index: number;
 }
 
-/** Split a script into text and tag segments, in order. Unknown bracketed text stays text. */
+/** Split a script into text and tag segments, in order. Unknown bracketed
+ *  text becomes a tag segment with `unknown: true` — it IS bracketed markup
+ *  (providers either reject it or read it aloud, both worth surfacing), not
+ *  innocent prose; honest editing means showing it as a broken chip, not
+ *  hiding it in the flow. */
 export function splitEmotionScript(script: string, tags: EmotionTag[]): Segment[] {
   const known = new Map(tags.map((tag) => [tag.tag.toLowerCase(), tag]));
   const segments: Segment[] = [];
@@ -60,16 +69,35 @@ export function splitEmotionScript(script: string, tags: EmotionTag[]): Segment[
   for (const match of script.matchAll(pattern)) {
     const position = match.index ?? 0;
     const name = (match[1] ?? '').toLowerCase();
-    const tag = known.get(name);
-    if (!tag) continue;
     if (position > cursor) {
-      segments.push({ kind: 'text', raw: script.slice(cursor, position), index: index++ });
+      segments.push({
+        kind: 'text',
+        raw: script.slice(cursor, position),
+        start: cursor,
+        end: position,
+        index: index++
+      });
     }
-    segments.push({ kind: 'tag', raw: match[0], tag, index: index++ });
+    const tag = known.get(name);
+    segments.push({
+      kind: 'tag',
+      raw: match[0],
+      tag,
+      unknown: !tag,
+      start: position,
+      end: position + match[0].length,
+      index: index++
+    });
     cursor = position + match[0].length;
   }
   if (cursor < script.length) {
-    segments.push({ kind: 'text', raw: script.slice(cursor), index: index++ });
+    segments.push({
+      kind: 'text',
+      raw: script.slice(cursor),
+      start: cursor,
+      end: script.length,
+      index: index++
+    });
   }
   return segments;
 }
@@ -153,6 +181,25 @@ export function EmotionTagEditor({
     });
   };
 
+  /**
+   * Remove one tag occurrence by exact source offsets — chip click-to-delete.
+   * Surgery on the plain string, never a parallel model: the textarea IS the
+   * document. The trailing space inserted by insertTag goes with it when it
+   * exists, so clicking the chip undoes the insertion exactly.
+   */
+  const removeTagAt = (start: number, end: number) => {
+    let stop = end;
+    if (text[stop] === ' ') stop += 1;
+    const next = text.slice(0, start) + text.slice(stop);
+    setText(next);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(start, start);
+    });
+  };
+
   const billable = billableLength(text);
   const spoken = spokenLength(text, tags);
 
@@ -162,19 +209,17 @@ export function EmotionTagEditor({
         <span className='text-muted-foreground me-1 text-xs font-medium'>
           {labels?.insertTag ?? 'Insert emotion'}
         </span>
-        {tags
-          .filter((tag) => tag.tag !== 'normal')
-          .map((tag) => (
-            <button
-              key={tag.tag}
-              type='button'
-              title={tag.hint}
-              onClick={() => insertTag(tag)}
-              className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
-            >
-              {tag.label ?? tag.tag}
-            </button>
-          ))}
+        {tags.map((tag) => (
+          <button
+            key={tag.tag}
+            type='button'
+            title={tag.hint}
+            onClick={() => insertTag(tag)}
+            className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+          >
+            {tag.label ?? tag.tag}
+          </button>
+        ))}
       </div>
 
       <textarea
@@ -201,13 +246,27 @@ export function EmotionTagEditor({
         >
           {segments.map((segment) =>
             segment.kind === 'tag' ? (
-              <span
+              <button
                 key={segment.index}
+                type='button'
                 data-tag={segment.tag?.tag}
-                className='mx-0.5 inline-flex h-5 items-center rounded-full bg-[var(--emotion-tag-bg,var(--accent))] px-2 align-middle text-[11px] font-semibold text-[var(--emotion-tag-fg,var(--accent-foreground))]'
+                data-unknown={segment.unknown || undefined}
+                onClick={() => removeTagAt(segment.start, segment.end)}
+                title={
+                  segment.unknown
+                    ? `Unknown tag ${segment.raw} — providers reject or speak it literally. Click to remove.`
+                    : `Remove [${segment.tag?.tag}]`
+                }
+                className={cn(
+                  'mx-0.5 inline-flex h-5 cursor-pointer items-center rounded-full px-2 align-middle text-[11px] font-semibold transition-colors',
+                  'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none',
+                  segment.unknown
+                    ? 'bg-[var(--emotion-unknown-bg,var(--destructive-tint))] text-[var(--emotion-unknown-fg,var(--destructive))] line-through decoration-dotted'
+                    : 'bg-[var(--emotion-tag-bg,var(--accent))] text-[var(--emotion-tag-fg,var(--accent-foreground))] hover:bg-[var(--emotion-tag-bg-hover,var(--accent))] hover:opacity-75'
+                )}
               >
-                {segment.tag?.label ?? segment.tag?.tag}
-              </span>
+                {segment.tag?.label ?? segment.raw}
+              </button>
             ) : (
               <span key={segment.index} className='whitespace-pre-wrap [unicode-bidi:isolate]'>
                 {segment.raw}

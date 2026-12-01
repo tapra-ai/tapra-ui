@@ -43,7 +43,9 @@ export interface ArabiziFlipProps extends Omit<
   direction?: ArabiziDirection;
   /** Custom converter. Default: the bundled offline heuristic. */
   convert?: ArabiziConverter;
-  /** Debounce-free conversion is cheap; disable to compute only on demand. */
+  /** Conversion is cheap and immediate by default. With `live={false}` the
+   *  output only updates when the convert button is pressed — for expensive
+   *  model-backed converters where per-keystroke calls cost money. */
   live?: boolean;
   placeholder?: string;
   /** Textarea rows. Default 4. */
@@ -55,6 +57,7 @@ export interface ArabiziFlipProps extends Omit<
     outputArabizi?: string;
     swap?: string;
     autoDetected?: string;
+    convert?: string;
   };
   textareaProps?: Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'dir'>;
 }
@@ -84,10 +87,26 @@ export function ArabiziFlip({
   const detected = useMemo(() => guessConversionDirection(text), [text]);
   const effective: ArabiziDirection = direction ?? directionOverride ?? detected ?? 'to-arabic';
 
+  // live=false: conversion freezes at the last explicit commit — the convert
+  // button is the commit point. Editing the input afterwards keeps the frozen
+  // result visible but DIMMED (staleResult): a vanished answer reads as a bug,
+  // a dimmed one reads as what it is — the conversion of an older draft.
+  const [frozen, setFrozen] = useState<{
+    source: string;
+    direction: ArabiziDirection;
+    result: string;
+  } | null>(null);
+
+  const staleResult =
+    !live && !!frozen && (frozen.source !== text || frozen.direction !== effective);
+
   const output = useMemo(() => {
-    if (!live || !text.trim()) return '';
-    return convertStable(text, effective);
-  }, [live, text, effective, convertStable]);
+    if (!text.trim()) return '';
+    if (live) return convertStable(text, effective);
+    return frozen?.result ?? '';
+  }, [live, text, effective, convertStable, frozen]);
+
+  const canConvert = !live && !!text.trim() && (!frozen || staleResult);
 
   const setText = (next: string) => {
     if (value === undefined) setInternal(next);
@@ -105,20 +124,37 @@ export function ArabiziFlip({
             <span className='ms-1.5 opacity-70'>({labels?.autoDetected ?? 'auto-detected'})</span>
           )}
         </span>
-        <button
-          type='button'
-          onClick={() =>
-            setDirectionOverride((current) => {
-              const now = current ?? detected ?? 'to-arabic';
-              return now === 'to-arabic' ? 'to-arabizi' : 'to-arabic';
-            })
-          }
-          aria-label={labels?.swap ?? 'Flip conversion direction'}
-          className='border-border hover:bg-muted focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
-        >
-          <ArrowLeftRight className='size-3.5 rtl:-scale-x-100' />
-          {effective === 'to-arabic' ? 'Arabizi → عربي' : 'عربي → Arabizi'}
-        </button>
+        <div className='flex items-center gap-1.5'>
+          {canConvert && (
+            <button
+              type='button'
+              onClick={() =>
+                setFrozen({
+                  source: text,
+                  direction: effective,
+                  result: convertStable(text, effective)
+                })
+              }
+              className='bg-primary text-primary-foreground focus-visible:ring-ring/50 inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+            >
+              {labels?.convert ?? 'Convert'}
+            </button>
+          )}
+          <button
+            type='button'
+            onClick={() =>
+              setDirectionOverride((current) => {
+                const now = current ?? detected ?? 'to-arabic';
+                return now === 'to-arabic' ? 'to-arabizi' : 'to-arabic';
+              })
+            }
+            aria-label={labels?.swap ?? 'Flip conversion direction'}
+            className='border-border hover:bg-muted focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+          >
+            <ArrowLeftRight className='size-3.5 rtl:-scale-x-100' />
+            {effective === 'to-arabic' ? 'Arabizi → عربي' : 'عربي → Arabizi'}
+          </button>
+        </div>
       </div>
 
       <div className='grid gap-2 sm:grid-cols-2'>
@@ -144,8 +180,11 @@ export function ArabiziFlip({
           dir={outputIsArabic ? 'rtl' : 'ltr'}
           aria-live='polite'
           className={cn(
-            'min-h-24 w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap',
-            outputIsArabic && 'text-base leading-8'
+            'min-h-24 w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap transition-colors',
+            outputIsArabic && 'text-base leading-8',
+            // Frozen output gone stale (input edited after the manual commit)
+            // must not read as a current answer.
+            staleResult && 'opacity-40'
           )}
         >
           {output || (

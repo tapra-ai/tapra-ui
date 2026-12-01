@@ -29,7 +29,7 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": [],
-      "registryDependencies": ["button", "https://ui.tapra.tn/r/voice-core.json"]
+      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json"]
     },
     {
       "name": "live-waveform",
@@ -87,7 +87,7 @@
       "name": "audio-player",
       "type": "registry:ui",
       "hidden": false,
-      "dependencies": [],
+      "dependencies": ["lucide-react"],
       "registryDependencies": [
         "https://ui.tapra.tn/r/voice-core.json",
         "https://ui.tapra.tn/r/use-stable-callback.json",
@@ -103,7 +103,8 @@
       "registryDependencies": [
         "button",
         "https://ui.tapra.tn/r/use-audio-analyser.json",
-        "https://ui.tapra.tn/r/live-waveform.json"
+        "https://ui.tapra.tn/r/live-waveform.json",
+        "https://ui.tapra.tn/r/voice-core.json"
       ]
     },
     {
@@ -114,7 +115,8 @@
       "registryDependencies": [
         "input",
         "https://ui.tapra.tn/r/use-audio-analyser.json",
-        "https://ui.tapra.tn/r/use-stable-callback.json"
+        "https://ui.tapra.tn/r/use-stable-callback.json",
+        "https://ui.tapra.tn/r/voice-core.json"
       ]
     },
     {
@@ -125,7 +127,8 @@
       "registryDependencies": [
         "select",
         "https://ui.tapra.tn/r/use-audio-analyser.json",
-        "https://ui.tapra.tn/r/use-stable-callback.json"
+        "https://ui.tapra.tn/r/use-stable-callback.json",
+        "https://ui.tapra.tn/r/voice-core.json"
       ]
     },
     {
@@ -133,7 +136,7 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": ["lucide-react"],
-      "registryDependencies": ["badge", "https://ui.tapra.tn/r/use-stable-callback.json"]
+      "registryDependencies": ["https://ui.tapra.tn/r/use-stable-callback.json"]
     },
     {
       "name": "message",
@@ -156,8 +159,10 @@
       "dependencies": ["lucide-react"],
       "registryDependencies": [
         "input",
+        "button",
         "https://ui.tapra.tn/r/voice-button.json",
-        "https://ui.tapra.tn/r/use-stable-callback.json"
+        "https://ui.tapra.tn/r/use-stable-callback.json",
+        "https://ui.tapra.tn/r/use-audio-analyser.json"
       ]
     },
     {
@@ -172,13 +177,13 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": [],
-      "registryDependencies": []
+      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json"]
     },
     {
       "name": "transcript-viewer",
       "type": "registry:ui",
       "hidden": false,
-      "dependencies": [],
+      "dependencies": ["lucide-react"],
       "registryDependencies": [
         "https://ui.tapra.tn/r/voice-core.json",
         "https://ui.tapra.tn/r/use-stable-callback.json"
@@ -199,7 +204,11 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": ["lucide-react"],
-      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json", "button"]
+      "registryDependencies": [
+        "https://ui.tapra.tn/r/voice-core.json",
+        "button",
+        "https://ui.tapra.tn/r/use-stable-callback.json"
+      ]
     },
     {
       "name": "emotion-tag-editor",
