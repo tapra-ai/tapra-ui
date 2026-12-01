@@ -9,7 +9,9 @@ interface Cell {
 /**
  * The coverage ledger: the matrix reduced to counts, in hairline cells.
  * Numbers come from the same derived stats the audit verifies, so the header
- * cannot drift from the data below.
+ * cannot drift from the data below. Numerals are display-serif — the one
+ * place the matrix speaks in the brand voice — the labels stay instrument
+ * mono.
  */
 export function CoverageSummary({ stats }: { stats: MatrixStats }) {
   const cells: Cell[] = [
@@ -27,11 +29,11 @@ export function CoverageSummary({ stats }: { stats: MatrixStats }) {
       className='border-border grid grid-cols-2 border-t border-l sm:grid-cols-5'
     >
       {cells.map((cell) => (
-        <div key={cell.label} className='border-border border-r border-b px-4 py-3.5'>
-          <p className='font-display text-2xl leading-none font-semibold tracking-tight tabular-nums'>
+        <div key={cell.label} className='border-border border-r border-b px-4 py-4 sm:px-5'>
+          <p className='font-display text-[1.75rem] leading-none font-semibold tracking-tight tabular-nums'>
             {cell.value}
           </p>
-          <p className='text-muted-foreground mt-2 font-mono text-[10px] tracking-[0.14em] uppercase'>
+          <p className='text-muted-foreground mt-2.5 font-mono text-[10px] leading-4 tracking-[0.14em] uppercase'>
             {cell.label}
           </p>
         </div>

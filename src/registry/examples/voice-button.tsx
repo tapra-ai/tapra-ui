@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { VoiceButton, type VoiceButtonState } from '@/components/ui/voice-button';
 import { useMicrophoneStream, useStreamAnalyser } from '@/hooks/use-audio-analyser';
@@ -29,7 +29,24 @@ export function VoiceButtonMic() {
   const { stream, permission } = useMicrophoneStream({ active });
   const { binding } = useStreamAnalyser(stream);
 
+  const state: VoiceButtonState =
+    step === 'off'
+      ? 'idle'
+      : permission === 'denied'
+        ? 'error'
+        : permission === 'granted'
+          ? step
+          : 'connecting';
+
   const press = () => {
+    if (state === 'error') {
+      // Denied mic: a press is a reset, not a silent step forward — the
+      // browser will not re-prompt in-session, so the honest recovery is
+      // back to idle (re-permissioning happens in browser settings).
+      setStep('off');
+      setActive(false);
+      return;
+    }
     if (step === 'off') {
       setActive(true);
       setStep('listening');
@@ -43,27 +60,18 @@ export function VoiceButtonMic() {
     }
   };
 
-  const state: VoiceButtonState =
-    step === 'off'
-      ? 'idle'
-      : permission === 'denied'
-        ? 'error'
-        : permission === 'granted'
-          ? step
-          : 'connecting';
-
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card flex items-center gap-3 rounded-xl border p-4'>
+      <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4'>
         <VoiceButton
           state={state}
           binding={binding}
-          label={step === 'off' ? 'Talk' : step}
+          label={step === 'off' ? 'Talk' : state}
           onPress={press}
         />
-        <div className='text-muted-foreground text-xs'>
+        <div className='text-muted-foreground min-w-40 flex-1 text-xs'>
           {permission === 'denied'
-            ? 'Microphone denied — the error surface appears, everything still animates.'
+            ? 'Microphone denied — pressing resets to idle. Re-permissioning lives in browser settings.'
             : step === 'off'
               ? 'Press to start the microphone.'
               : step === 'listening'
@@ -104,7 +112,7 @@ export function VoiceButtonStates() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card flex items-center gap-3 rounded-xl border p-4'>
+      <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4'>
         <VoiceButton
           state={state}
           label={state}
@@ -118,7 +126,9 @@ export function VoiceButtonStates() {
           announceState={false}
           onPress={() => setIndex((value) => value + 1)}
         />
-        <span className='text-muted-foreground text-xs'>data-state=&quot;{state}&quot;</span>
+        <span dir='ltr' className='text-muted-foreground text-xs'>
+          data-state=&quot;{state}&quot;
+        </span>
       </div>
       <div className='flex flex-wrap gap-2'>
         {CYCLE.map((entry) => (
@@ -153,14 +163,15 @@ export function VoiceButtonStates() {
  */
 export function VoiceButtonSizes() {
   const [state, setState] = useState<VoiceButtonState>('listening');
+  const advance = () => setState((value) => CYCLE[(CYCLE.indexOf(value) + 1) % CYCLE.length]!);
 
   return (
     <div className='w-full max-w-xl space-y-3'>
       <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4'>
-        <VoiceButton size='sm' state={state} onPress={() => undefined} />
-        <VoiceButton size='default' state={state} onPress={() => undefined} />
-        <VoiceButton size='lg' state={state} onPress={() => undefined} />
-        <VoiceButton size='icon' state={state} announceState={false} onPress={() => undefined} />
+        <VoiceButton size='sm' state={state} announceState={false} onPress={advance} />
+        <VoiceButton size='default' state={state} onPress={advance} />
+        <VoiceButton size='lg' state={state} announceState={false} onPress={advance} />
+        <VoiceButton size='icon' state={state} announceState={false} onPress={advance} />
       </div>
       <div className='flex flex-wrap gap-2'>
         {CYCLE.map((entry) => (
@@ -191,6 +202,21 @@ export function VoiceButtonSizes() {
  */
 export function VoiceButtonSurfaces() {
   const [state, setState] = useState<VoiceButtonState>('idle');
+  // The error button retries honestly: a press flashes 'connecting' for a
+  // beat, then the failure lands again — the retry path users actually take.
+  const [errorState, setErrorState] = useState<VoiceButtonState>('error');
+  const retryTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (retryTimer.current !== null) window.clearTimeout(retryTimer.current);
+    },
+    []
+  );
+  const retry = () => {
+    if (errorState !== 'error') return;
+    setErrorState('connecting');
+    retryTimer.current = window.setTimeout(() => setErrorState('error'), 900);
+  };
 
   return (
     <div className='w-full max-w-xl space-y-3'>
@@ -202,17 +228,18 @@ export function VoiceButtonSurfaces() {
           onPress={() => setState((value) => (value === 'idle' ? 'listening' : 'idle'))}
         />
         <VoiceButton
-          state='error'
+          state={errorState}
           variant='outline'
           announceState={false}
           labels={{ error: 'Microphone blocked — check browser permissions' }}
-          onPress={() => undefined}
+          onPress={retry}
         />
         <VoiceButton state='idle' disabled announceState={false} onPress={() => undefined} />
       </div>
       <p className='text-muted-foreground text-xs'>
         Press the first button: the hint yields, the slot glides open, and releasing wipes the
-        waveform closed. The error button carries a custom retry label for screen readers.
+        waveform closed. The error button retries on press — and carries a custom retry label for
+        screen readers.
       </p>
     </div>
   );

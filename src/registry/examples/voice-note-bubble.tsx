@@ -144,9 +144,9 @@ export function VoiceNoteThread() {
         </MessageTimestamp>
       </Message>
       <p className='text-muted-foreground text-xs'>
-        Press play: the bright half of the waveform is the played fraction, painted straight from
+        Press play: the bright portion of the waveform is the played fraction, painted straight from
         the audio clock — zero React renders per frame. Click the waveform to seek; focus it and the
-        arrow keys walk it too.
+        arrow keys walk it too, announcing each position in seconds.
       </p>
     </div>
   );

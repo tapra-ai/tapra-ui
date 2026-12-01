@@ -90,8 +90,10 @@ export function ShimmeringTextPhrases() {
               aria-label={`Show phrase ${valueIndex + 1}`}
               aria-pressed={valueIndex === index}
               onClick={() => setIndex(valueIndex)}
-              className='bg-muted-foreground/30 aria-pressed:bg-primary size-1.5 rounded-full transition-colors'
-            />
+              className='text-muted-foreground/30 aria-pressed:text-primary -m-1.5 flex size-6 items-center justify-center transition-colors'
+            >
+              <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
+            </button>
           ))}
         </div>
       </div>

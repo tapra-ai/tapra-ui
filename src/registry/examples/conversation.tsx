@@ -183,7 +183,10 @@ export function ConversationStreaming() {
             <Message key={`${cycle}-${visibleCount}`} from={streamingMessage.from}>
               <MessageContent>
                 {streamed}
-                <span className='bg-foreground/70 ms-0.5 inline-block h-4 w-[2px] animate-pulse align-text-bottom' />
+                <span
+                  aria-hidden='true'
+                  className='bg-foreground/70 ms-0.5 inline-block h-4 w-[2px] animate-pulse align-text-bottom'
+                />
                 {streamingMessage.media ? (
                   <LateMediaTile seed={`${cycle}-${visibleCount}`} />
                 ) : null}

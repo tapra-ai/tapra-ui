@@ -123,7 +123,7 @@ export function SpeechInputBasic() {
         placeholder='Click the mic, or just type…'
         labels={{ input: 'Message' }}
       />
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
         The words above come from a <code>setInterval</code> fake — partials grow in the ghost
         overlay, finals smart-join into the text. Derja and French mix mid-sentence and the overlay
         follows the input direction. Type anything mid-dictation: the session ends and your edit
@@ -161,7 +161,7 @@ export function SpeechInputMicLevels() {
         placeholder='Dictation with live input level…'
         labels={{ input: 'Message' }}
       />
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
         {permission === 'denied'
           ? 'Microphone permission denied — dictation still works, the level indicator simply stays a stop square.'
           : 'Speak while dictating: the three bars inside the mic button are your real input level, written imperatively — zero React renders per frame.'}
@@ -209,7 +209,7 @@ export function SpeechInputEnterSubmit() {
     <div className='w-full max-w-xl space-y-3'>
       <div className='space-y-1.5'>
         {sent.length === 0 ? (
-          <p className='text-muted-foreground text-xs leading-5 italic'>
+          <p dir='auto' className='text-muted-foreground text-xs leading-5 italic'>
             Sent messages land here. Dictate or type, then press Enter.
           </p>
         ) : (
@@ -237,7 +237,7 @@ export function SpeechInputEnterSubmit() {
         placeholder='Message…'
         labels={{ input: 'Message' }}
       />
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
         Enter sends — except while an IME composition is open, where Enter belongs to the candidate
         window. The guard is one line in the consumer&rsquo;s keydown; the component&rsquo;s own
         Escape handling is guarded the same way internally.

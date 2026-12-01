@@ -158,7 +158,7 @@ export function ResponseStreaming() {
         <span className='text-muted-foreground text-xs'>
           {streaming
             ? 'Streaming — watch the caret, the half-built fence, the dashed provisional links.'
-            : 'Done — copy controls just woke up. Hover the code block or the table.'}
+            : 'Done — copy controls just woke up. Hover the code block or the table; the TypeScript is really highlighted (shiki, line numbers on).'}
         </span>
       </div>
     </div>

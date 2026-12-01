@@ -67,8 +67,8 @@ export function WaveformInteractive() {
         onBarClick={(index) => setPosition(index)}
         label='Seek in demo audio'
       />
-      <div className='text-muted-foreground flex items-center justify-between text-xs'>
-        <span dir='ltr' className='tabular-nums'>
+      <div className='text-muted-foreground flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs'>
+        <span dir='ltr' className='shrink-0 tabular-nums'>
           {position === null ? '--:--.-' : formatClockPrecise((position / peaks.length) * duration)}
           {' / '}
           {formatClockPrecise(duration)}
@@ -111,16 +111,18 @@ export function WaveformTheming() {
 /**
  * Sampling honesty: the same dense array renders losslessly, a sparse array
  * interpolates into a smooth envelope instead of blocky steps, and silence
- * still reads as a waveform.
+ * still reads as a waveform. The sparse row uses the smooth speech envelope
+ * rather than the bursty one — bursty speech decays to near-silence within
+ * 12 samples, which would demo nothing but the baseline.
  */
 export function WaveformDataShapes() {
   const dense = useMemo(() => voicePeaks(23, 640), []);
-  const sparse = useMemo(() => voicePeaks(23, 12), []);
+  const sparse = useMemo(() => demoPeaks(31, 12), []);
   const silent = useMemo(() => Array.from({ length: 90 }, () => 0), []);
   return (
     <div className='w-full max-w-xl space-y-5'>
       <div>
-        <p className='text-muted-foreground mb-1 text-xs'>
+        <p className='text-muted-foreground mb-1 text-xs text-pretty'>
           640 peaks — downsampled, loud moments survive
         </p>
         <Waveform
@@ -133,7 +135,7 @@ export function WaveformDataShapes() {
         />
       </div>
       <div>
-        <p className='text-muted-foreground mb-1 text-xs'>
+        <p className='text-muted-foreground mb-1 text-xs text-pretty'>
           12 peaks — upsampled into a smooth envelope, no steps
         </p>
         <Waveform
@@ -172,8 +174,8 @@ export function WaveformGeometry() {
         height={72}
         className='text-foreground'
       />
-      <label className='text-muted-foreground flex items-center gap-3 text-xs'>
-        Bar width
+      <label className='text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
+        <span className='min-w-14'>Bar width</span>
         <input
           aria-label='Bar width'
           type='range'
@@ -181,14 +183,15 @@ export function WaveformGeometry() {
           max={12}
           value={width}
           onChange={(event) => setWidth(Number(event.target.value))}
-          className='accent-primary w-36'
+          dir='ltr'
+          className='accent-primary w-36 max-w-full'
         />
         <span className='tabular-nums' dir='ltr'>
           {width}px
         </span>
       </label>
-      <label className='text-muted-foreground flex items-center gap-3 text-xs'>
-        Bar gap
+      <label className='text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs'>
+        <span className='min-w-14'>Bar gap</span>
         <input
           aria-label='Bar gap'
           type='range'
@@ -196,13 +199,14 @@ export function WaveformGeometry() {
           max={8}
           value={gap}
           onChange={(event) => setGap(Number(event.target.value))}
-          className='accent-primary w-36'
+          dir='ltr'
+          className='accent-primary w-36 max-w-full'
         />
         <span className='tabular-nums' dir='ltr'>
           {gap}px
         </span>
       </label>
-      <p className='text-muted-foreground text-xs'>
+      <p className='text-muted-foreground text-xs text-pretty'>
         Bars stretch their stride to cover the full width edge-to-edge — the rhythm stays uniform at
         any container size.
       </p>

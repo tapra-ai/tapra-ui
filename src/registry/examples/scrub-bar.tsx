@@ -42,10 +42,10 @@ export function ScrubBarBasic() {
         </ScrubBarTrack>
         <ScrubBarTimeLabel time={duration} className='ms-3' />
       </ScrubBar>
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
         Drag, use arrow keys (±1s, shift ±5s), Home/End. The left timestamp and the playhead follow
         your finger live; the committed readout only moves on release:{' '}
-        <span className='tabular-nums' dir='ltr'>
+        <span className='inline-block tabular-nums' dir='ltr'>
           {position.toFixed(1)}s
         </span>
         .
@@ -124,9 +124,9 @@ export function ScrubBarPlayback() {
           <ScrubBarTimeLabel time={duration} className='ms-3 w-10' />
         </ScrubBar>
       </div>
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
         Live channel (<code className='text-[11px]'>onScrub</code> → DOM, no renders):{' '}
-        <span ref={liveRef} className='tabular-nums' dir='ltr'>
+        <span ref={liveRef} className='inline-block tabular-nums' dir='ltr'>
           {formatClockPrecise(position)}
         </span>
         . The buffered wash sits between the rail and the fill; hover the rail or drag to watch the

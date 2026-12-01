@@ -86,6 +86,43 @@
   --orb-color-a: #d4621a;
   --orb-color-b: #1e5b50;
 
+  /* ------------------------------------------------------------------
+     The docs-chrome motion language — ONE canonical ease, adopted from
+     libraries.dev's system discipline (their --nav-ease), not invented:
+     cubic-bezier(0.22, 1, 0.36, 1) — strong ease-out, immediate response
+     with a long soft landing. Every interactive chrome element (sidebar,
+     preview-frame toggles, dropdowns, copy buttons, theme toggle)
+     transitions on it, so the whole app speaks with one voice. Durations
+     are honest asymmetric pairs: opening is slower than closing because
+     the user is watching the arrival, not the departure — 200ms open /
+     120ms close for panels, 150ms for micro-interactions (icon swaps,
+     color states). The pill slide itself rides the open duration: it is
+     always an arrival, never a departure.
+     ------------------------------------------------------------------ */
+  --ease-chrome: cubic-bezier(0.22, 1, 0.36, 1);
+  --chrome-open-dur: 200ms;
+  --chrome-close-dur: 120ms;
+  --chrome-micro-dur: 150ms;
+  --chrome-pill-dur: 200ms;
+
+  /* ------------------------------------------------------------------
+     Elevation for floating chrome, calibrated warm: the shadow hues lean
+     brown-black (60, 42, 20) because they sit on limestone cream — pure
+     black at these alphas reads cold and gray against it, exactly the
+     divergence the translation contract warns about. Three layers, the
+     libraries.dev material anatomy translated: the 1px ring does the
+     structural work (it survives on any wallpaper), the close layer
+     grounds, the far layer floats. Content surfaces stay hairline-flat;
+     only chrome that IS floating gets to float.
+     ------------------------------------------------------------------ */
+  --shadow-float:
+    0 0 0 1px rgb(60 42 20 / 0.05), 0 2px 6px rgb(60 42 20 / 0.07), 0 12px 32px rgb(60 42 20 / 0.12);
+  /* The resting frame elevation: far softer than floating chrome — the
+     preview frame sits ON the page rather than above it. No ring layer:
+     the frame already carries its structural hairline as a real border,
+     and doubling the ring in the shadow would paint it twice. */
+  --shadow-frame: 0 1px 2px rgb(60 42 20 / 0.03), 0 4px 14px rgb(60 42 20 / 0.04);
+
   --font-sans: 'Hanken Grotesk', 'Thmanyah Sans', ui-sans-serif, system-ui, sans-serif;
   --font-display: 'Exposure', 'Thmanyah Sans', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -144,6 +181,18 @@
 
   --orb-color-a: #e67e35;
   --orb-color-b: #7cc7b6;
+
+  /* Dark inversion of the elevation relationship, deliberate: in light the
+     ring shadow carries structure and the ambient layers carry float; in
+     dark the ambient layers must deepen (black on dark needs more alpha to
+     read at all) while structure moves INTO the surface as an inset top
+     highlight — the light-edge catch that separates a dark panel from a
+     dark page the way a hairline separates light ones. Same relationship,
+     inverted mechanism, exactly the inversion libraries.dev documents for
+     their material shadow. */
+  --shadow-float:
+    0 0 0 1px rgb(255 255 255 / 0.04), 0 2px 8px rgb(0 0 0 / 0.32), 0 16px 40px rgb(0 0 0 / 0.38);
+  --shadow-frame: 0 1px 2px rgb(0 0 0 / 0.22), 0 6px 18px rgb(0 0 0 / 0.22);
 }
 
 @theme inline {
@@ -202,6 +251,14 @@
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
+  /* The motion + elevation tokens as Tailwind utilities: `ease-chrome`,
+     `duration-open`/`duration-close`/`duration-micro`/`duration-pill`,
+     `shadow-float`/`shadow-frame`. chrome components reference the tokens
+     through these utilities rather than restating values — the canonical
+     ease is unrepresentable, not just unrepeated. */
+  --ease-chrome: var(--ease-chrome);
+  --shadow-float: var(--shadow-float);
+  --shadow-frame: var(--shadow-frame);
 }
 
 @font-face {
@@ -245,7 +302,13 @@
   src: url('/fonts/exposure/Exposure-latin.s0.woff2') format('woff2');
   font-weight: 100 900;
   font-style: normal;
-  font-display: swap;
+  /* Display face: optional, not swap — the libraries.dev discipline for
+     display type (their Saans). A heading that repaints into Exposure two
+     seconds late reads as instability, not polish; the fallback stack is
+     the same grotesque family the body uses, so a missed fetch degrades
+     invisibly where a swap would degrade loudly. Content fonts below stay
+     swap: body text in the wrong font is worse than body text arriving late. */
+  font-display: optional;
   unicode-range: U+0020-007F;
 }
 
@@ -263,11 +326,65 @@
     border-color: var(--border);
   }
 
+  html {
+    /* Mobile tap flash: the docs chrome paints its own pressed states, so
+       the platform's gray box only ever arrives as noise on fast taps. */
+    -webkit-tap-highlight-color: transparent;
+    /* In-page anchors glide; the reduced-motion block below restores the
+       instant jump. */
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
   body {
     background-color: var(--background);
     color: var(--foreground);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Typography discipline (the libraries.dev rule, same reasoning): headings
+     balance their lines so a short last line never dangles; prose uses
+     `pretty`, which only guards the orphan without equalising lengths.
+     `balance` is capped at six lines in Chromium, so it is deliberately kept
+     off paragraphs, where it would be silently ignored. */
+  h1,
+  h2,
+  h3,
+  h4 {
+    text-wrap: balance;
+  }
+  p,
+  li,
+  figcaption,
+  blockquote {
+    text-wrap: pretty;
+  }
+
+  /* One focus voice: any focusable element WITHOUT its own focus-visible
+     treatment gets the token ring as an outline. Component chrome overrides
+     this with its own ring utilities — this is the floor, not the ceiling. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Reduced motion is a hard contract for docs chrome: every transition snaps
+   instantly. `!important` is the point here — chrome declares motion on
+   specific utilities, and none of them may outvote the user. Transitions
+   (not animations) are the chrome mechanism, so transitions are what snap;
+   the scroll jump above restores instant anchoring too. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -278,16 +395,6 @@
 */
 [data-playing] {
   color: var(--transcript-active);
-}
-
-/* Reduced-motion contract: animation-heavy components read this once; canvas
-   loops idle to a static frame instead of ticking. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-  }
 }
 
 /* ==========================================================================

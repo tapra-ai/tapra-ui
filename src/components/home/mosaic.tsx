@@ -8,6 +8,10 @@ import { ArrowUpRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { OrbCardDemo } from '@/components/home/orb-card-demo';
 
+// Canonical chrome ease (cubic-bezier(0.22, 1, 0.36, 1)) — literal until the
+// token lands in globals.css; shared by every transition in the home surfaces.
+const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
 /**
  * Every demo on the mosaic is its own dynamic boundary, exactly like the
  * component pages: the home wall is live content (SSR stays on, chunks are
@@ -70,6 +74,47 @@ const VoiceButtonStates = dynamic(() =>
   import('@/registry/examples/voice-button').then((mod) => mod.VoiceButtonStates)
 );
 
+/**
+ * Card chrome, shared by the cell and band variants:
+ * - hairline at rest; on hover the border steps one shade darker and the
+ *   pre-declared elevation fades in — opacity transition on a constant-alpha
+ *   shadow, so the lift never repaints a shadow mid-gesture. Shadows are
+ *   warm-tinted (the palette's own brown at low alpha) — pure black reads as
+ *   dirt on limestone; dark mode deepens instead, the deliberate inverse.
+ * - the caption row IS the link: the name plus an arrow that slides on
+ *   hover. Whole-cell linking would fight the interactive demos inside, so
+ *   the wayfinding affordance lives entirely in the header.
+ */
+const cardChrome = cn(
+  'mosaic-card border-border bg-card group relative flex flex-col border',
+  'shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_0%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_0%,transparent)]',
+  'dark:shadow-[0_1px_2px_oklch(0_0_0/0),0_10px_28px_-10px_oklch(0_0_0/0)]'
+);
+
+function Caption({ name, slug }: { name: string; slug: string }) {
+  return (
+    <figcaption className='border-border flex h-11 items-stretch border-b'>
+      <Link
+        href={`/${slug}`}
+        className='group/caption focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center justify-between gap-3 px-4 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none focus-visible:ring-inset sm:px-5'
+      >
+        <span className='text-foreground/80 group-hover/caption:text-foreground truncate text-[13px] font-medium transition-colors duration-150'>
+          {name}
+        </span>
+        <span className='text-muted-foreground/60 group-hover/caption:text-foreground flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] uppercase transition-colors duration-150'>
+          <span className='opacity-0 transition-opacity duration-150 group-hover/caption:opacity-100'>
+            open docs
+          </span>
+          <ArrowUpRight
+            aria-hidden='true'
+            className='size-3.5 transition-transform duration-150 group-hover/caption:translate-x-0.5 group-hover/caption:-translate-y-0.5 rtl:-scale-x-100 rtl:group-hover/caption:-translate-x-0.5'
+          />
+        </span>
+      </Link>
+    </figcaption>
+  );
+}
+
 /** One framed cell of the mosaic: hairline shell, named header, live demo. */
 function MosaicCard({
   name,
@@ -83,21 +128,10 @@ function MosaicCard({
   className?: string;
 }) {
   return (
-    <figure className={cn('border-border bg-background group flex flex-col border', className)}>
-      <figcaption className='border-border flex h-10 items-center justify-between gap-3 border-b px-3'>
-        <span className='text-[13px] font-medium'>{name}</span>
-        <Link
-          href={`/${slug}`}
-          aria-label={`Open the ${name} documentation`}
-          className='text-muted-foreground/50 hover:text-foreground focus-visible:ring-ring/50 flex items-center p-1 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-        >
-          <ArrowUpRight
-            aria-hidden='true'
-            className='size-3.5 opacity-40 transition-opacity duration-150 group-hover:opacity-100'
-          />
-        </Link>
-      </figcaption>
-      <div className='flex flex-1 flex-col items-center justify-center overflow-x-clip p-4 sm:p-5'>
+    <figure className={cn(cardChrome, className)}>
+      <Caption name={name} slug={slug} />
+      <div className='mosaic-elevation pointer-events-none absolute inset-0 opacity-0 shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_14%,transparent)] transition-opacity duration-300 group-hover:opacity-100 dark:shadow-[0_1px_2px_oklch(0_0_0/0.4),0_10px_28px_-10px_oklch(0_0_0/0.5)]' />
+      <div className='relative flex flex-1 flex-col items-center justify-center overflow-x-clip p-5 sm:p-7'>
         {children}
       </div>
     </figure>
@@ -117,21 +151,10 @@ function BandCard({
   bleed?: boolean;
 }) {
   return (
-    <figure className='border-border bg-background group flex flex-col border'>
-      <figcaption className='border-border flex h-10 items-center justify-between gap-3 border-b px-3 sm:px-5'>
-        <span className='text-[13px] font-medium'>{name}</span>
-        <Link
-          href={`/${slug}`}
-          aria-label={`Open the ${name} documentation`}
-          className='text-muted-foreground/50 hover:text-foreground focus-visible:ring-ring/50 flex items-center p-1 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-        >
-          <ArrowUpRight
-            aria-hidden='true'
-            className='size-3.5 opacity-40 transition-opacity duration-150 group-hover:opacity-100'
-          />
-        </Link>
-      </figcaption>
-      <div className={cn('overflow-x-clip', !bleed && 'flex justify-center p-4 sm:p-6')}>
+    <figure className={cardChrome}>
+      <Caption name={name} slug={slug} />
+      <div className='mosaic-elevation pointer-events-none absolute inset-0 opacity-0 shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_14%,transparent)] transition-opacity duration-300 group-hover:opacity-100 dark:shadow-[0_1px_2px_oklch(0_0_0/0.4),0_10px_28px_-10px_oklch(0_0_0/0.5)]' />
+      <div className={cn('relative overflow-x-clip', !bleed && 'flex justify-center p-5 sm:p-8')}>
         {children}
       </div>
     </figure>
@@ -139,7 +162,7 @@ function BandCard({
 }
 
 /**
- * The mosaic: the whole library, live, in one view. Vertical rhythm is the
+ * The mosaic: the library, live, in one view. Vertical rhythm is the
  * editorial move — a full-width band (the transcript, then the subtitles)
  * framing column groups of mixed-height cards, print-spread style. At md
  * the columns merge into two streams; on phones it becomes one quiet feed.
@@ -218,6 +241,21 @@ export function Mosaic() {
           <SubtitlesVideo />
         </div>
       </BandCard>
+
+      <style>{`
+        .mosaic-card {
+          transition: border-color 200ms ${EASE};
+        }
+        .mosaic-card:hover {
+          border-color: var(--line-strong);
+        }
+        .mosaic-elevation {
+          transition-timing-function: ${EASE};
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .mosaic-card, .mosaic-elevation { transition: none !important; }
+        }
+      `}</style>
     </div>
   );
 }

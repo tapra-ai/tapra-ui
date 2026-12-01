@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { PERSONAS, filedGaps, filedRejections, matrixStats } from '@/lib/personas';
 import { CoverageSummary, StatusLegend } from '@/components/personas/coverage-summary';
+import { MatrixStrip } from '@/components/personas/matrix-strip';
 import { PersonaSection } from '@/components/personas/persona-section';
 import { GapIndex, RejectionIndex } from '@/components/personas/gap-index';
 
@@ -17,6 +18,10 @@ export const metadata: Metadata = {
  * machine-audited verdict per job — covered, gap or rejected. All numbers on
  * this page derive from src/lib/personas.ts; the audit in
  * scripts/check-personas.mjs fails the test suite when the data rots.
+ *
+ * Composition: the strip first (the whole matrix at a glance, every cell a
+ * deep link), then the ledger (the jobs in the personas' own words), then
+ * the backlog and the boundary. One data source feeds all of it.
  */
 export default function PersonasPage() {
   const stats = matrixStats();
@@ -24,16 +29,16 @@ export default function PersonasPage() {
   const rejections = filedRejections();
 
   return (
-    <article className='mx-auto max-w-3xl space-y-14 pb-16'>
-      <header className='space-y-4'>
-        <p className='text-muted-foreground font-mono text-[10px] tracking-[0.16em] uppercase'>
-          persona × job × component
-        </p>
-        <h1 className='font-display text-3xl tracking-tight'>Who this registry serves</h1>
-        <p className='text-muted-foreground text-lg'>
+    <article className='mx-auto max-w-4xl space-y-16 pb-16'>
+      <header className='space-y-5'>
+        <h1 className='font-display text-3xl font-semibold tracking-tight text-balance sm:text-4xl'>
+          Who this registry serves —{' '}
+          <span className='text-muted-foreground font-light'>and what it refuses to fake.</span>
+        </h1>
+        <p className='max-w-2xl text-lg leading-8 text-pretty'>
           {stats.covered} of {stats.jobs} real jobs are covered by what ships today.
         </p>
-        <p className='text-muted-foreground max-w-2xl text-sm leading-6'>
+        <p className='text-muted-foreground max-w-2xl text-sm leading-6 text-pretty'>
           Every cell below is a job a real product must do — transcribing the interview, captioning
           the episode, answering the subscriber in Arabic on a weak handset. Covered jobs link to
           the components that do them. Jobs the registry cannot do yet are filed as gap specs with
@@ -46,23 +51,17 @@ export default function PersonasPage() {
 
       <CoverageSummary stats={stats} />
 
-      <nav aria-label='Jump to a persona' className='border-border border-y py-3'>
-        <ul className='flex flex-wrap gap-x-5 gap-y-1.5 px-1'>
-          {PERSONAS.map((persona, index) => (
-            <li key={persona.id}>
-              <a
-                href={`#${persona.id}`}
-                className='text-muted-foreground hover:text-foreground text-xs font-medium transition-colors'
-              >
-                <span className='text-muted-foreground/60 font-mono text-[10px]'>
-                  {String(index + 1).padStart(2, '0')}{' '}
-                </span>
-                {persona.name}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <section aria-label='The matrix at a glance' className='space-y-4'>
+        <div className='flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1'>
+          <h2 className='font-display text-xl font-semibold tracking-tight text-balance'>
+            The matrix at a glance
+          </h2>
+          <p className='text-muted-foreground font-mono text-[10px] tracking-[0.14em] uppercase'>
+            every cell deep-links into the ledger
+          </p>
+        </div>
+        <MatrixStrip />
+      </section>
 
       {PERSONAS.map((persona, index) => (
         <PersonaSection key={persona.id} persona={persona} index={index} />

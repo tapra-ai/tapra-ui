@@ -53,6 +53,17 @@ export function OrbStates() {
         <div className='size-44'>
           <Orb agentState={state} seed={3} />
         </div>
+        {/* The live readout: auto-cycling never shows aria-pressed, so without
+            this line the current state is invisible — motion is not a label.
+            Fixed-width tabular text keeps the row below from shifting. */}
+        <p className='flex h-5 items-baseline gap-1.5 text-sm'>
+          <span className='inline-block w-20 text-end font-medium tabular-nums' dir='ltr'>
+            {state}
+          </span>
+          <span className='text-muted-foreground text-xs'>
+            {cycling ? '· auto-cycling' : '· pinned'}
+          </span>
+        </p>
         <div className='flex flex-wrap justify-center gap-1.5'>
           {STATES.map((value) => (
             <button
@@ -76,15 +87,21 @@ export function OrbStates() {
         </div>
       </div>
 
-      <div className='grid w-full grid-cols-3 gap-x-4 gap-y-5 sm:grid-cols-6'>
-        {STATES.map((value) => (
-          <div key={value} className='flex flex-col items-center gap-2'>
-            <div className='size-16 sm:size-20'>
-              <Orb agentState={value} seed={3} />
+      {/* Container query, not viewport: this comparison also renders inside
+          narrow hosts (the studio wall), where six columns squeeze the state
+          labels into each other. The grid answers its own width, so the
+          labels never collide wherever the demo is embedded. */}
+      <div className='@container w-full'>
+        <div className='grid w-full grid-cols-3 gap-x-4 gap-y-5 @min-[540px]:grid-cols-6'>
+          {STATES.map((value) => (
+            <div key={value} className='flex min-w-0 flex-col items-center gap-2'>
+              <div className='size-16 @min-[540px]:size-20'>
+                <Orb agentState={value} seed={3} />
+              </div>
+              <span className='text-muted-foreground max-w-full truncate text-xs'>{value}</span>
             </div>
-            <span className='text-muted-foreground text-xs'>{value}</span>
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
     </div>
   );

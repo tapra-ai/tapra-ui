@@ -152,9 +152,10 @@ function useCatalog(): VoicePickerVoice[] {
 
 /**
  * Grid layout: audition voices (synthesized phrases, in this offline demo),
- * arrow around spatially — Right/Left follow reading order in both
- * directions, Up/Down are geometric. Clicking a voice selects it; previewing
- * never does. Shift+Space auditions the focused voice from the keyboard.
+ * arrow around spatially — all four arrows are physical (Right always moves
+ * visually right, in both writing directions; geometry decides, so no RTL
+ * inversion is ever needed). Clicking a voice selects it; previewing never
+ * does. Shift+Space auditions the focused voice from the keyboard.
  */
 export function VoicePickerGrid() {
   const voices = useCatalog();

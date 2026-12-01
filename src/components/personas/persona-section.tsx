@@ -20,7 +20,7 @@ function ComponentLinks({ job }: { job: PersonaJob }) {
         <Link
           key={name}
           href={`/${name}`}
-          className='border-border bg-card hover:border-line-strong hover:bg-accent/50 rounded-none border px-2 py-0.5 font-mono text-[11px] transition-colors'
+          className='border-border bg-card hover:border-line-strong hover:bg-accent/50 focus-visible:ring-ring/50 border px-2 py-0.5 font-mono text-[11px] transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
         >
           {catalogEntry(name)?.name ?? name}
         </Link>
@@ -28,12 +28,12 @@ function ComponentLinks({ job }: { job: PersonaJob }) {
       {coverage.demoSlug ? (
         <Link
           href={`/${coverage.demoSlug}`}
-          className='group/demo text-primary hover:text-primary-hover inline-flex items-center px-1 py-0.5 text-[11px] font-medium transition-colors'
+          className='group/demo text-primary hover:text-primary-hover focus-visible:ring-ring/50 inline-flex items-center px-1 py-0.5 text-[11px] font-medium transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
         >
           see it live
           <ArrowRight
             aria-hidden='true'
-            className='ms-1 size-3 transition-transform duration-150 group-hover/demo:translate-x-0.5'
+            className='ms-1 size-3 transition-transform duration-150 group-hover/demo:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/demo:-translate-x-0.5'
           />
         </Link>
       ) : null}
@@ -44,15 +44,19 @@ function ComponentLinks({ job }: { job: PersonaJob }) {
 /**
  * One job row: the job in the persona's product language, then the verdict.
  * Covered rows end in component links; gap rows point at the filed spec in
- * the index; rejected rows say why in one muted line.
+ * the index; rejected rows say why in one muted line. The row id is the
+ * deep-link anchor the matrix strip targets — do not rename without it.
  */
-function JobRow({ job, index }: { job: PersonaJob; index: number }) {
+function JobRow({ job, index, anchorId }: { job: PersonaJob; index: number; anchorId: string }) {
   const status = jobStatus(job);
   return (
-    <li className='border-border grid gap-x-6 border-t px-4 py-4 sm:grid-cols-[2.5rem_1fr] sm:px-5'>
+    <li
+      id={anchorId}
+      className='border-border grid scroll-mt-20 gap-x-6 border-t px-4 py-4 sm:grid-cols-[2.5rem_1fr] sm:px-5'
+    >
       <p
         aria-hidden='true'
-        className='text-muted-foreground/60 hidden pt-0.5 font-mono text-[10px] tracking-[0.14em] sm:block'
+        className='text-muted-foreground/60 hidden pt-0.5 font-mono text-[10px] tracking-[0.14em] tabular-nums sm:block'
       >
         {String(index + 1).padStart(2, '0')}
       </p>
@@ -66,24 +70,28 @@ function JobRow({ job, index }: { job: PersonaJob; index: number }) {
           <div className='space-y-2'>
             <ComponentLinks job={job} />
             {job.coverage.note ? (
-              <p className='text-muted-foreground text-xs leading-5'>{job.coverage.note}</p>
+              <p className='text-muted-foreground text-xs leading-5 text-pretty'>
+                {job.coverage.note}
+              </p>
             ) : null}
           </div>
         ) : null}
 
         {job.gap ? (
-          <p className='text-muted-foreground text-xs leading-5'>
+          <p className='text-muted-foreground text-xs leading-5 text-pretty'>
             <span className='text-foreground font-mono text-[11px]'>{job.gap.name}</span>
             {' — '}
             {job.gap.job}{' '}
             <a
               href={`#gap-${job.gap.name}`}
-              className='text-primary hover:text-primary-hover font-medium transition-colors'
+              className='text-primary hover:text-primary-hover font-medium transition-colors duration-150'
             >
               spec below
             </a>
             {' · '}
-            <span className='font-mono text-[10px] tracking-[0.1em]'>{job.gap.priority}</span>
+            <span className='font-mono text-[10px] tracking-[0.1em] uppercase'>
+              {job.gap.priority}
+            </span>
           </p>
         ) : null}
 
@@ -109,24 +117,26 @@ export function PersonaSection({ persona, index }: { persona: Persona; index: nu
 
   return (
     <section id={persona.id} aria-label={persona.name} className='scroll-mt-16'>
-      <header className='space-y-2'>
+      <header className='space-y-2.5'>
         <p className='text-muted-foreground font-mono text-[10px] tracking-[0.16em] uppercase'>
           {String(index + 1).padStart(2, '0')} — {persona.epithet}
         </p>
         <div className='flex flex-wrap items-baseline gap-x-4 gap-y-1'>
-          <h2 className='font-display text-2xl font-semibold tracking-tight text-balance'>
+          <h2 className='font-display text-2xl font-semibold tracking-tight text-balance sm:text-[1.7rem]'>
             {persona.name}
           </h2>
-          <p className='text-muted-foreground font-mono text-[10px] tracking-[0.12em] uppercase'>
+          <p className='text-muted-foreground font-mono text-[10px] tracking-[0.12em] uppercase tabular-nums'>
             {covered} covered · {gaps} gap{gaps === 1 ? '' : 's'} · {rejected} rejected
           </p>
         </div>
-        <p className='text-muted-foreground max-w-2xl text-sm leading-6'>{persona.context}</p>
+        <p className='text-muted-foreground max-w-2xl text-sm leading-6 text-pretty'>
+          {persona.context}
+        </p>
       </header>
 
-      <ul className='border-border mt-5 border-y'>
+      <ul className='border-border mt-6 border-y'>
         {persona.jobs.map((job, jobIndex) => (
-          <JobRow key={job.id} job={job} index={jobIndex} />
+          <JobRow key={job.id} job={job} index={jobIndex} anchorId={`${persona.id}-${job.id}`} />
         ))}
       </ul>
     </section>

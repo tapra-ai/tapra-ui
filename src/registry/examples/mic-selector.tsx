@@ -93,15 +93,18 @@ export function MicSelectorLocalized() {
  * patches navigator.mediaDevices (instance-level shadows, restored exactly)
  * so every viewer sees the SAME device zoo: realistic Windows-style noisy
  * labels, a bidi Arabic/French earbud name, one duplicated physical input
- * (same groupId + label — watch it collapse), and per-device loudness
- * profiles so the meter visibly prefers the right mic. Streams are silent
- * oscillators: the meter moves without a prompt and without a hot mic.
+ * (same groupId + label — watch it collapse), one pair of identical-label
+ * headsets (distinct groupIds — watch the occurrence suffixes), one driver
+ * that reports an empty label even when granted, one pathologically long
+ * device name, and per-device loudness profiles so the meter visibly
+ * prefers the right mic. Streams are silent oscillators: the meter moves
+ * without a prompt and without a hot mic.
  *
  * The patch is process-wide while active — the banner says so, and 'Real
  * devices' restores passthrough without unmounting.
  */
 
-type SimScenario = 'real' | 'unlock' | 'denied' | 'empty' | 'unsupported' | 'hotplug';
+type SimScenario = 'real' | 'unlock' | 'firefox' | 'denied' | 'empty' | 'unsupported' | 'hotplug';
 
 interface SimDevice {
   id: string;
@@ -144,6 +147,36 @@ const SIM_DEVICES: SimDevice[] = [
     groupId: 'sim-group-earbuds',
     noisyLabel: 'Sons Earbuds ميكروفون mains libres (1538:0a1b)',
     kind: 'normal'
+  },
+  {
+    // Two identical headsets: distinct hardware, identical cleaned label —
+    // the picker's occurrence suffixes are the only way to tell them apart
+    // before speaking.
+    id: 'sim-headset-a',
+    groupId: 'sim-group-headset-a',
+    noisyLabel: 'Microphone (Jabra EVOLVE 20) (0b0e:0301)',
+    kind: 'normal'
+  },
+  {
+    id: 'sim-headset-b',
+    groupId: 'sim-group-headset-b',
+    noisyLabel: 'Microphone (Jabra EVOLVE 20) (0b0e:0301)',
+    kind: 'quiet'
+  },
+  {
+    // A virtual driver that reports NO label even once permission is
+    // granted — the numbered fallback is its permanent name.
+    id: 'sim-cable',
+    groupId: 'sim-group-cable',
+    noisyLabel: '',
+    kind: 'normal'
+  },
+  {
+    id: 'sim-long',
+    groupId: 'sim-group-long',
+    noisyLabel:
+      'Microphone Array (Synaptics SmartAudio HD with Voice Isolation Technology, Second Generation USB-C Conference Speakerphone) (06cb:5207)',
+    kind: 'normal'
   }
 ];
 
@@ -151,12 +184,20 @@ interface SimState {
   scenario: SimScenario;
   granted: boolean;
   devices: SimDevice[];
+  /** Firefox models a prompt DISMISSAL, not a denial: the first burst of
+      captures rejects together (browsers merge concurrent requests into one
+      prompt), and captures after the dismissal window — the retry's prompt —
+      succeed. */
+  firefoxDismissedOnce: boolean;
+  firefoxDismissedAt: number;
 }
 
 function initialSimState(scenario: SimScenario): SimState {
   return {
     scenario,
     granted: scenario === 'hotplug',
+    firefoxDismissedOnce: false,
+    firefoxDismissedAt: 0,
     devices:
       scenario === 'empty' || scenario === 'unsupported'
         ? []
@@ -175,7 +216,11 @@ function makeSyntheticStream(kind: SimDevice['kind']): MediaStream {
   oscillator.frequency.value = kind === 'hot' ? 210 : 130;
 
   const gain = context.createGain();
-  const base = kind === 'quiet' ? 0.012 : kind === 'hot' ? 0.38 : 0.1;
+  // The hot profile genuinely clips: its loud syllables cross the meter's
+  // 0.45 RMS clipping gate while the soft ones fall back below the 0.3
+  // release — the clipping indicator visibly pulses with hysteresis, the
+  // behavior a real user sees on an overdriven input.
+  const base = kind === 'quiet' ? 0.012 : kind === 'hot' ? 0.95 : 0.1;
   const start = context.currentTime;
   // Speech-ish syllable pattern: loud-soft-soft-rest, every 280 ms. Ten
   // minutes of envelope so a stream forgotten open never goes quiet.
@@ -236,9 +281,14 @@ const SCENARIOS: Array<{ id: SimScenario; label: string; hint: string }> = [
     hint: 'Pre-permission enumeration: labels are empty, fallbacks are numbered. Open the picker — the unlock dance runs and names appear.'
   },
   {
+    id: 'firefox',
+    label: 'Firefox-style',
+    hint: 'Firefox has no permissions API for mic and enumerates one anonymous device pre-permission. The first prompt dismisses (NotAllowedError) — the recovery hint correctly says Try again re-prompts, not site settings — and the retry grants.'
+  },
+  {
     id: 'denied',
     label: 'Access denied',
-    hint: 'getUserMedia rejects with NotAllowedError: the popup becomes recovery instructions with a retry, never a dead end.'
+    hint: 'getUserMedia rejects with NotAllowedError and the permissions flag is sticky: the popup becomes site-settings recovery instructions with a retry, never a dead end.'
   },
   {
     id: 'empty',
@@ -248,7 +298,7 @@ const SCENARIOS: Array<{ id: SimScenario; label: string; hint: string }> = [
   {
     id: 'unsupported',
     label: 'Unsupported context',
-    hint: 'As if enumerateDevices did not exist (insecure origin): disabled, honest copy, no throw.'
+    hint: 'As if enumerateDevices did not exist (insecure origin): the control still opens and explains itself, no throw.'
   },
   {
     id: 'hotplug',
@@ -257,6 +307,209 @@ const SCENARIOS: Array<{ id: SimScenario; label: string; hint: string }> = [
   }
 ];
 
+/**
+ * The media patch is PROCESS-WIDE by design (the banner says so), so its
+ * bookkeeping lives at module scope — honestly. Two forcing constraints:
+ *
+ * 1. Install must happen during the first RENDER, not in an effect. The
+ *    picker's own effects query navigator.permissions synchronously on
+ *    mount, and child effects run BEFORE parent effects — an effect-installed
+ *    patch arrives one commit too late and the picker caches the viewer's
+ *    REAL permission state, stranding every scenario. Render-phase side
+ *    effects are defensible here precisely because the install is idempotent
+ *    and the children it must precede render in the same pass.
+ * 2. Restore must survive StrictMode's effect replay. StrictMode double-
+ *    invokes effects in development (mount → cleanup → setup) — a naive
+ *    effect cleanup deletes the patch during the REPLAY, and every query
+ *    after that hits the real implementations. The ref count below is the
+ *    classic escape hatch: the teardown decision defers one microtask, by
+ *    which time a replayed setup has re-acquired, while a real unmount has
+ *    not.
+ */
+const patchState: {
+  restore: (() => void) | null;
+  refCount: number;
+  simRef: { current: SimState } | null;
+  permissionListeners: Set<() => void> | null;
+  realMediaDevices: MediaDevices | null;
+} = { restore: null, refCount: 0, simRef: null, permissionListeners: null, realMediaDevices: null };
+
+function installPatchOnce() {
+  if (patchState.restore) return;
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices) return;
+  if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return;
+  if (typeof navigator.mediaDevices.getUserMedia !== 'function') return;
+  const realMediaDevices = navigator.mediaDevices;
+  patchState.realMediaDevices = realMediaDevices;
+  const mediaDevices = realMediaDevices as unknown as Record<string, unknown>;
+  const originalEnumerate = realMediaDevices.enumerateDevices.bind(realMediaDevices);
+  const originalGetUserMedia = realMediaDevices.getUserMedia.bind(realMediaDevices);
+
+  const fakeEnumerate = async (): Promise<MediaDeviceInfo[]> => {
+    const sim = patchState.simRef?.current;
+    if (!sim || sim.scenario === 'real' || sim.scenario === 'unsupported') {
+      return originalEnumerate();
+    }
+    if (sim.scenario === 'firefox' && !sim.granted) {
+      // Firefox pre-permission: exactly ONE anonymous audioinput entry —
+      // empty deviceId, empty label, empty groupId. Hardware does not
+      // exist as far as the page can tell until a capture succeeds.
+      const blank = { deviceId: '', kind: 'audioinput', label: '', groupId: '' };
+      return [{ ...blank, toJSON: () => ({ ...blank }) } as unknown as MediaDeviceInfo];
+    }
+    return sim.devices.map((device) => {
+      // Chrome-like locking: ids stable, labels empty pre-permission.
+      const label = sim.granted ? device.noisyLabel : '';
+      return {
+        deviceId: device.id,
+        kind: 'audioinput',
+        label,
+        groupId: device.groupId,
+        toJSON: () => ({
+          deviceId: device.id,
+          kind: 'audioinput',
+          label,
+          groupId: device.groupId
+        })
+      } as MediaDeviceInfo;
+    });
+  };
+
+  const fakeGetUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
+    const sim = patchState.simRef?.current;
+    if (!sim || sim.scenario === 'real' || sim.scenario === 'unsupported') {
+      return originalGetUserMedia(constraints);
+    }
+    if (sim.scenario === 'denied') {
+      throw new DOMException('Permission denied by user', 'NotAllowedError');
+    }
+    if (sim.scenario === 'firefox' && !sim.granted) {
+      // One prompt, one decision — browsers MERGE concurrent getUserMedia
+      // calls into a single user prompt, so a dismissal rejects every caller
+      // in the same burst, not just the first. Modelling the calls
+      // independently produces an impossible world: the unlock dance
+      // dismisses while the simultaneous meter capture "succeeds", and the
+      // picker never shows its recovery flow. After the burst, later calls
+      // (the retry) are a NEW prompt — and this one the user accepts.
+      if (!sim.firefoxDismissedOnce) {
+        sim.firefoxDismissedOnce = true;
+        sim.firefoxDismissedAt = performance.now();
+        throw new DOMException('The prompt was dismissed', 'NotAllowedError');
+      }
+      if (performance.now() - sim.firefoxDismissedAt < 300) {
+        throw new DOMException('The prompt was dismissed', 'NotAllowedError');
+      }
+    }
+    if (!sim.devices.length) {
+      throw new DOMException('Requested device not found', 'NotFoundError');
+    }
+    const requested = deviceIdConstraint(constraints);
+    const spec =
+      (requested ? sim.devices.find((device) => device.id === requested) : undefined) ??
+      sim.devices.find((device) => device.id === 'default') ??
+      sim.devices[0];
+    if (!spec) {
+      throw new DOMException('Requested device not found', 'NotFoundError');
+    }
+    // The unlock dance works by side effect: ANY successful capture flips
+    // the permission bit, and labels unlock on the next enumeration.
+    if (!sim.granted) {
+      sim.granted = true;
+      queueMicrotask(notifyDeviceChangeGlobal);
+    }
+    return makeSyntheticStream(spec.kind);
+  };
+
+  mediaDevices['enumerateDevices'] = fakeEnumerate;
+  mediaDevices['getUserMedia'] = fakeGetUserMedia;
+  const permissionListeners = new Set<() => void>();
+
+  // 'unsupported' means mediaDevices itself is absent — the honest way to
+  // fake that is a navigator-level shadow property, since the real one
+  // lives on the prototype. Failure (a hardened browser) degrades the
+  // scenario to 'empty', which is close enough for docs.
+  let mediaDevicesShadowed = false;
+  try {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      get: () => {
+        const sim = patchState.simRef?.current;
+        if (sim?.scenario === 'unsupported') return undefined;
+        return realMediaDevices;
+      }
+    });
+    mediaDevicesShadowed = true;
+  } catch {
+    // degrade silently: the scenario falls back to whatever real support is
+  }
+
+  // Permission query shadow: the demo's denied/prompt/granted truth must be
+  // independent of the viewer's real site permission, or the states are not
+  // deterministic.
+  const permissions = (typeof navigator.permissions === 'object'
+    ? navigator.permissions
+    : undefined) as unknown as Record<string, unknown> | undefined;
+  const originalQuery =
+    typeof navigator.permissions?.query === 'function'
+      ? navigator.permissions.query.bind(navigator.permissions)
+      : undefined;
+  const fakeQuery = async (descriptor: PermissionDescriptor): Promise<PermissionStatus> => {
+    const sim = patchState.simRef?.current;
+    if (descriptor.name !== 'microphone' || !sim || sim.scenario === 'real') {
+      if (originalQuery) return originalQuery(descriptor);
+    }
+    // Firefox does not implement the permissions API for microphone: the
+    // query REJECTS. That absence is exactly what the picker's 'unknown'
+    // permission state exists for — the unlock dance's rejection is the
+    // only honest denial signal in this world.
+    if (sim?.scenario === 'firefox') {
+      throw new TypeError("'microphone' is not a valid PermissionName");
+    }
+    // state is a live getter: the real PermissionStatus mutates when the OS
+    // permission flips, and the picker's change handler re-reads it — a
+    // snapshot frozen at query time would strand the watch on 'prompt'.
+    return {
+      get state(): PermissionState {
+        const live = patchState.simRef?.current;
+        if (!live) return 'prompt';
+        return live.scenario === 'denied' ? 'denied' : live.granted ? 'granted' : 'prompt';
+      },
+      name: descriptor.name,
+      onchange: null,
+      addEventListener: (_type: string, listener: () => void) => permissionListeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) =>
+        permissionListeners.delete(listener),
+      dispatchEvent: () => true
+    } as unknown as PermissionStatus;
+  };
+  if (permissions && originalQuery) permissions['query'] = fakeQuery;
+
+  patchState.restore = () => {
+    delete mediaDevices['enumerateDevices'];
+    delete mediaDevices['getUserMedia'];
+    if (permissions && originalQuery) delete permissions['query'];
+    if (mediaDevicesShadowed) {
+      try {
+        delete (navigator as unknown as Record<string, unknown>)['mediaDevices'];
+      } catch {
+        // nothing to do — the shadow dies with the page either way
+      }
+    }
+    patchState.realMediaDevices = null;
+    permissionListeners.clear();
+  };
+  patchState.permissionListeners = permissionListeners;
+}
+
+function notifyDeviceChangeGlobal() {
+  // During the 'unsupported' scenario navigator.mediaDevices reads as
+  // undefined — but the picker's listeners live on the real object, so the
+  // event must reach it either way.
+  const target = navigator.mediaDevices ?? patchState.realMediaDevices;
+  target?.dispatchEvent?.(new Event('devicechange'));
+  for (const listener of patchState.permissionListeners ?? []) listener();
+}
+
 export function MicSelectorSimulation() {
   // Default 'real': passthrough is zero-impact — the live demo above keeps
   // its own hardware until the viewer opts into a scenario.
@@ -264,155 +517,31 @@ export function MicSelectorSimulation() {
   const [deviceId, setDeviceId] = useState('default');
   const [earbudsPlugged, setEarbudsPlugged] = useState(false);
   const simRef = useRef<SimState>(initialSimState('real'));
-  const permissionListenersRef = useRef(new Set<() => void>());
-  const realMediaDevicesRef = useRef<MediaDevices | null>(null);
 
-  const notifyDeviceChange = () => {
-    // During the 'unsupported' scenario navigator.mediaDevices reads as
-    // undefined — but the picker's listeners live on the real object, so the
-    // event must reach it either way.
-    const target = navigator.mediaDevices ?? realMediaDevicesRef.current;
-    target?.dispatchEvent?.(new Event('devicechange'));
-    for (const listener of permissionListenersRef.current) listener();
-  };
-
-  // The patch: instance-level shadows over navigator.mediaDevices and
-  // navigator.permissions, installed once and restored exactly on unmount.
-  // Instance shadows (not prototype surgery) mean the real implementations
-  // are one `delete` away at all times.
+  // Wire this instance into the module-scope patch and install it NOW —
+  // during render, synchronously, before any child's mount effect can query
+  // the real permissions API. See the patchState contract above for why
+  // render-phase installation and ref-counted restoration are both required.
+  patchState.simRef = simRef;
+  installPatchOnce();
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices) return;
-    if (typeof navigator.mediaDevices.enumerateDevices !== 'function') return;
-    if (typeof navigator.mediaDevices.getUserMedia !== 'function') return;
-    const realMediaDevices = navigator.mediaDevices;
-    realMediaDevicesRef.current = realMediaDevices;
-    const mediaDevices = realMediaDevices as unknown as Record<string, unknown>;
-    const originalEnumerate = realMediaDevices.enumerateDevices.bind(realMediaDevices);
-    const originalGetUserMedia = realMediaDevices.getUserMedia.bind(realMediaDevices);
-
-    const fakeEnumerate = async (): Promise<MediaDeviceInfo[]> => {
-      const sim = simRef.current;
-      if (sim.scenario === 'real' || sim.scenario === 'unsupported') {
-        return originalEnumerate();
-      }
-      return sim.devices.map((device) => {
-        // Chrome-like locking: ids stable, labels empty pre-permission.
-        const label = sim.granted ? device.noisyLabel : '';
-        return {
-          deviceId: device.id,
-          kind: 'audioinput',
-          label,
-          groupId: device.groupId,
-          toJSON: () => ({
-            deviceId: device.id,
-            kind: 'audioinput',
-            label,
-            groupId: device.groupId
-          })
-        } as MediaDeviceInfo;
-      });
-    };
-
-    const fakeGetUserMedia = async (constraints?: MediaStreamConstraints): Promise<MediaStream> => {
-      const sim = simRef.current;
-      if (sim.scenario === 'real' || sim.scenario === 'unsupported') {
-        return originalGetUserMedia(constraints);
-      }
-      if (sim.scenario === 'denied') {
-        throw new DOMException('Permission denied by user', 'NotAllowedError');
-      }
-      if (!sim.devices.length) {
-        throw new DOMException('Requested device not found', 'NotFoundError');
-      }
-      const requested = deviceIdConstraint(constraints);
-      const spec =
-        (requested ? sim.devices.find((device) => device.id === requested) : undefined) ??
-        sim.devices.find((device) => device.id === 'default') ??
-        sim.devices[0];
-      if (!spec) {
-        throw new DOMException('Requested device not found', 'NotFoundError');
-      }
-      // The unlock dance works by side effect: ANY successful capture flips
-      // the permission bit, and labels unlock on the next enumeration.
-      if (!sim.granted) {
-        sim.granted = true;
-        queueMicrotask(notifyDeviceChange);
-      }
-      return makeSyntheticStream(spec.kind);
-    };
-
-    mediaDevices['enumerateDevices'] = fakeEnumerate;
-    mediaDevices['getUserMedia'] = fakeGetUserMedia;
-    const permissionListeners = permissionListenersRef.current;
-
-    // 'unsupported' means mediaDevices itself is absent — the honest way to
-    // fake that is a navigator-level shadow property, since the real one
-    // lives on the prototype. Failure (a hardened browser) degrades the
-    // scenario to 'empty', which is close enough for docs.
-    let mediaDevicesShadowed = false;
-    try {
-      Object.defineProperty(navigator, 'mediaDevices', {
-        configurable: true,
-        get: () => {
-          const sim = simRef.current;
-          if (sim.scenario === 'unsupported') return undefined;
-          return realMediaDevices;
-        }
-      });
-      mediaDevicesShadowed = true;
-    } catch {
-      // degrade silently: the scenario falls back to whatever real support is
-    }
-
-    // Permission query shadow: the demo's denied/prompt/granted truth must be
-    // independent of the viewer's real site permission, or the states are not
-    // deterministic.
-    const permissions = (typeof navigator.permissions === 'object'
-      ? navigator.permissions
-      : undefined) as unknown as Record<string, unknown> | undefined;
-    const originalQuery =
-      typeof navigator.permissions?.query === 'function'
-        ? navigator.permissions.query.bind(navigator.permissions)
-        : undefined;
-    const fakeQuery = async (descriptor: PermissionDescriptor): Promise<PermissionStatus> => {
-      const sim = simRef.current;
-      if (descriptor.name !== 'microphone' || sim.scenario === 'real') {
-        if (originalQuery) return originalQuery(descriptor);
-      }
-      const listeners = permissionListenersRef.current;
-      // state is a live getter: the real PermissionStatus mutates when the OS
-      // permission flips, and the picker's change handler re-reads it — a
-      // snapshot frozen at query time would strand the watch on 'prompt'.
-      return {
-        get state(): PermissionState {
-          const live = simRef.current;
-          return live.scenario === 'denied' ? 'denied' : live.granted ? 'granted' : 'prompt';
-        },
-        name: descriptor.name,
-        onchange: null,
-        addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
-        removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
-        dispatchEvent: () => true
-      } as unknown as PermissionStatus;
-    };
-    if (permissions && originalQuery) permissions['query'] = fakeQuery;
-
+    patchState.refCount += 1;
     return () => {
-      delete mediaDevices['enumerateDevices'];
-      delete mediaDevices['getUserMedia'];
-      if (permissions && originalQuery) delete permissions['query'];
-      if (mediaDevicesShadowed) {
-        try {
-          delete (navigator as unknown as Record<string, unknown>)['mediaDevices'];
-        } catch {
-          // nothing to do — the shadow dies with the page either way
+      patchState.refCount -= 1;
+      // StrictMode replays cleanup→setup synchronously inside one commit:
+      // the ref count returns to 1 before this microtask runs. A REAL
+      // unmount leaves it at 0 — only then do the shadows come off.
+      queueMicrotask(() => {
+        if (patchState.refCount <= 0) {
+          patchState.restore?.();
+          patchState.restore = null;
+          patchState.refCount = 0;
         }
-      }
-      realMediaDevicesRef.current = null;
-      permissionListeners.clear();
+      });
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies, react-hooks/exhaustive-deps
   }, []);
+
+  const notifyDeviceChange = notifyDeviceChangeGlobal;
 
   // Scenario switching rewrites the simulation and broadcasts the change the
   // same way the OS would: a devicechange (plus permission re-query).
@@ -466,7 +595,17 @@ export function MicSelectorSimulation() {
           {earbudsPlugged ? '🔌 Unplug the earbuds' : '🎧 Plug in the earbuds'}
         </button>
       )}
-      <MicSelector value={deviceId} onValueChange={setDeviceId} />
+      {/*
+        key={scenario} remounts the picker on every scenario switch — this is
+        load-bearing, not cosmetic. A mounted picker queried the permissions
+        API ONCE at mount (when the scenario was still 'real' and the shadow
+        deferred to the viewer's genuine site permission); a live switch
+        would strand the simulation because browsers themselves never
+        re-query. Each scenario IS a different machine, so a fresh mount is
+        the honest model: enumeration, permission query, latches — everything
+        starts clean, exactly as a first-time visitor on that machine would.
+      */}
+      <MicSelector key={scenario} value={deviceId} onValueChange={setDeviceId} />
       <p className='text-muted-foreground text-xs leading-5'>
         Selected deviceId:{' '}
         <code dir='ltr' className='text-[11px]'>

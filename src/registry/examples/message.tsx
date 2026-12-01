@@ -35,6 +35,11 @@ export function MessageThread() {
   return (
     <div className='flex w-full max-w-xl flex-col gap-4'>
       <Message from='user'>
+        {/* Every message in a run renders its avatar: the cascade hides all
+            but the last, but the invisible footprint is what keeps every
+            bubble in the group aligned to the same edge. Omitting it mid-run
+            breaks that edge — no prop can repair it from outside. */}
+        <MessageAvatar name='Yassine Ben Ali' />
         <MessageContent>نحب نحجز تابليت لاربعة people for tonight</MessageContent>
         <MessageActions>
           <MessageAction label='Copy message'>
@@ -44,7 +49,8 @@ export function MessageThread() {
       </Message>
 
       {/* Second consecutive user message: no grouping prop exists — two
-          adjacent same-sender messages ARE a group. */}
+          adjacent same-sender messages ARE a group. The first avatar is
+          now invisible but still occupies its gutter; this one shows. */}
       <Message from='user'>
         <MessageAvatar name='Yassine Ben Ali' />
         <MessageContent>برشا ضيوف! — et dis-leur on arrive في 8.</MessageContent>

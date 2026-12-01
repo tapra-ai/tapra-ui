@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 
 import { SubtitlesPreview, type SubtitleCue } from '@/components/ui/subtitles-preview';
@@ -50,9 +50,20 @@ function demoCues(): SubtitleCue[] {
 const DURATION_MS = 16000;
 const DURATION_S = DURATION_MS / 1000;
 
+/*
+  Hoisted: an inline object literal here would be a new prop identity every
+  clock tick and defeat the caption surface's memoization.
+*/
+const ACTIVE_WORD_STYLE = {
+  '--subtitle-active-word': 'color-mix(in_oklab, var(--primary) 70%, white)'
+} as CSSProperties;
+
 /** Synthetic gradient "video" with a real scrub transport driving the captions. */
 export function SubtitlesVideo() {
-  const cues = demoCues();
+  // Memoized: the clock tick re-renders this demo 10 times a second. Without a
+  // stable array identity the captions receive a new `cues` prop every tick,
+  // their memoization never engages and the zero-render claim becomes a lie.
+  const cues = useMemo(demoCues, []);
   const positionRef = useRef(0);
   const [playing, setPlaying] = useState(false);
   // The scrub bar is controlled, so its value needs a React-visible clock.
@@ -77,7 +88,12 @@ export function SubtitlesVideo() {
   }, [playing]);
 
   useEffect(() => {
-    const interval = setInterval(() => setClock(positionRef.current / 1000), 100);
+    // A frozen transport does not need a ticker: writes are skipped while
+    // paused, so the interval costs zero renders when nothing is playing.
+    const interval = setInterval(() => {
+      const seconds = positionRef.current / 1000;
+      setClock((previous) => (previous === seconds ? previous : seconds));
+    }, 100);
     return () => clearInterval(interval);
   }, []);
 
@@ -87,7 +103,14 @@ export function SubtitlesVideo() {
         <div className='absolute inset-0 flex items-center justify-center text-sm text-white/20'>
           your video element lives here
         </div>
-        <SubtitlesPreview cues={cues} positionRef={positionRef} />
+        {/*
+          The active karaoke word carries the theme accent — lifted toward
+          white so it stays legible over the dark backing in both themes.
+          Without the token the emphasis falls back to bold full-strength
+          caption color: never a theme foreground, which is dark-on-dark in
+          dark themes.
+        */}
+        <SubtitlesPreview cues={cues} positionRef={positionRef} style={ACTIVE_WORD_STYLE} />
       </div>
       <div className='flex items-center gap-3'>
         <button
@@ -157,7 +180,7 @@ export function SubtitlesStates() {
       {freezes.map(({ ms, caption }) => (
         <div key={ms}>
           <div className='relative aspect-video overflow-hidden rounded-xl bg-[linear-gradient(135deg,#2d1b2e,#1a1a2e)]'>
-            <SubtitlesPreview cues={cues} currentTimeMs={ms} />
+            <SubtitlesPreview cues={cues} currentTimeMs={ms} style={ACTIVE_WORD_STYLE} />
           </div>
           <p className='text-muted-foreground mt-1.5 text-xs'>{caption}</p>
         </div>

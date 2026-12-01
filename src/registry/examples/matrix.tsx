@@ -178,7 +178,7 @@ export function MatrixAnimations() {
       </div>
       <p className='text-muted-foreground max-w-md text-center text-xs leading-5'>
         Frame sequences are hard data — the continuous motion you see is the per-cell phosphor
-        envelope: fast attack, slow release, crossfading through sprite steps.
+        envelope: fast attack, slow release, stamped through exact alpha scaling.
       </p>
     </div>
   );
@@ -269,7 +269,10 @@ export function MatrixDigits() {
   return (
     <div className='flex w-full max-w-xl flex-col items-center gap-4'>
       <Bezel>
-        <div className='flex items-center gap-1.5'>
+        {/* Numbers never mirror: the digit pair is a numeric display, so its
+            cell order is physical — tens always left of ones, in every
+            locale. Logical-order composition would read 05 as 50 in RTL. */}
+        <div className='flex items-center gap-1.5' dir='ltr'>
           <Matrix
             rows={7}
             cols={5}

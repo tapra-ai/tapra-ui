@@ -23,20 +23,41 @@ const themeInitScript = `(function(){try{var stored=window.localStorage.getItem(
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang='en' suppressHydrationWarning>
+      <head>
+        {/* Exposure is the brand face AND font-display: optional — that
+            pairing only works if the font arrives inside the first-render
+            window. Preloading pulls the fetch before CSS parse, so optional
+            finds it ready: no flaky sans-first hero, and no late repaint
+            either (the reason optional was chosen). React hoists this into
+            the document head. */}
+        <link
+          rel='preload'
+          href='/fonts/exposure/Exposure-latin.s0.woff2'
+          as='font'
+          type='font/woff2'
+          crossOrigin='anonymous'
+        />
+      </head>
       <body className='bg-background text-foreground min-h-screen antialiased'>
         {/* Blocking one-liner: theme class before first paint, no flash. */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <ThemeProvider>
+          {/* The header floats on translucency rather than a solid bar: the
+              backdrop blur carries the separation and the hairline only
+              confirms it — the quietest possible chrome over scrolling docs. */}
           <header className='border-border bg-background/80 sticky top-0 z-40 border-b backdrop-blur'>
             <div className='mx-auto flex h-13 max-w-7xl items-center gap-4 px-4 sm:px-6'>
-              <Link href='/' className='font-display flex items-baseline gap-1.5 text-lg'>
-                <span className='font-semibold tracking-tight'>Tapra</span>
+              <Link
+                href='/'
+                className='font-display ease-chrome flex items-baseline gap-1.5 text-lg tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] focus-visible:outline-none'
+              >
+                <span className='font-semibold'>Tapra</span>
                 <span className='text-muted-foreground font-light'>UI</span>
               </Link>
               <div className='flex-1' />
               <a
                 href='https://tapra.tn'
-                className='text-muted-foreground hover:text-foreground hidden text-xs transition-colors sm:block'
+                className='text-muted-foreground hover:text-foreground ease-chrome hidden text-xs tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] focus-visible:outline-none sm:block'
               >
                 tapra.tn
               </a>

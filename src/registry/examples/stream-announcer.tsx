@@ -26,10 +26,10 @@ const REPLY =
 /**
  * The demo is honest about what you can NOT see: the announcer renders
  * nothing — its output is what a screenreader says. The mirrored "announced"
- * log below reproduces the same sentence boundaries visually (it reads the
- * DOM the announcer appends), so sighted developers can watch token streams
- * become sentence batches. Run an actual screenreader and compare: polite,
- * once per sentence, never a word cascade.
+ * log below reproduces the same sentence boundaries visually (it accumulates
+ * the exact additions the live region commits), so sighted developers can
+ * watch token streams become sentence batches. Run an actual screenreader
+ * and compare: polite, once per sentence, never a word cascade.
  */
 export function AnnouncerStreaming() {
   const [text, setText] = useState('');
@@ -37,16 +37,28 @@ export function AnnouncerStreaming() {
   const [running, setRunning] = useState(false);
   const [spoken, setSpoken] = useState<string[]>([]);
   const observerRef = useRef<HTMLDivElement | null>(null);
+  // Cumulative additions since the last restart — what a screenreader SAID,
+  // not what the region's trimmed DOM happens to hold right now.
+  const spokenAccRef = useRef<string[]>([]);
 
-  // Demo-only mirror: watch the announcer's live region and copy additions
-  // into a visible log. The announcer itself never needs this.
+  // Demo-only mirror: watch the announcer's live region and copy ADDITIONS
+  // into a visible log. Announcement semantics are additions-only, so the
+  // mirror must be too — reading the whole DOM would re-list stale trimmed
+  // history after a restart. The announcer itself never needs any of this.
   useEffect(() => {
     const root = observerRef.current;
     if (!root) return;
     const region = root.querySelector('[data-slot="stream-announcer"]');
     if (!region) return;
-    const observer = new MutationObserver(() => {
-      setSpoken(Array.from(region.querySelectorAll('span'), (span) => span.textContent ?? ''));
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        mutation.addedNodes.forEach((node) => {
+          if (node instanceof HTMLElement) {
+            spokenAccRef.current.push(node.textContent ?? '');
+          }
+        });
+      }
+      setSpoken([...spokenAccRef.current]);
     });
     observer.observe(region, { childList: true });
     return () => observer.disconnect();
@@ -65,14 +77,21 @@ export function AnnouncerStreaming() {
         setRunning(false);
       }
     }, 90);
+    // Restart mid-stream must kill the in-flight interval, or the orphaned
+    // timer keeps overwriting the restarted stream from its own index.
     return () => window.clearInterval(timer);
   }, [running]);
 
   const restart = () => {
+    // Stop first: the cleanup above detaches the old timer before the new
+    // run starts. Setting running true while it already was true is a no-op
+    // state write, so the stop/start pair is what guarantees a fresh effect.
+    setRunning(false);
     setText('');
     setFlushed(false);
+    spokenAccRef.current = [];
     setSpoken([]);
-    setRunning(true);
+    window.setTimeout(() => setRunning(true), 0);
   };
 
   return (

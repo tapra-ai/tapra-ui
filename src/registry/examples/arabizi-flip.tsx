@@ -2,12 +2,14 @@
 
 import { useState } from 'react';
 
-import { ArabiziFlip } from '@/components/ui/arabizi-flip';
+import { ArabiziFlip, type ArabiziConverter } from '@/components/ui/arabizi-flip';
+import { arabicToArabizi, arabiziToArabic } from '@/lib/voice-core';
 
 export const demoMeta = [
   { id: 'interactive', title: 'Interactive converter', component: 'ArabiziFlipInteractive' },
   { id: 'prefilled', title: 'Arabic input, auto-detected', component: 'ArabiziFlipArabicInput' },
-  { id: 'manual', title: 'Manual conversion (live off)', component: 'ArabiziFlipManual' }
+  { id: 'manual', title: 'Manual conversion (live off)', component: 'ArabiziFlipManual' },
+  { id: 'pinned', title: 'Pinned direction, injected converter', component: 'ArabiziFlipPinned' }
 ];
 
 /** Type Derja in Latin letters; watch the Arabic script appear live. */
@@ -51,6 +53,32 @@ export function ArabiziFlipManual() {
       <ArabiziFlip value={value} onValueChange={setValue} live={false} />
       <p className='text-muted-foreground mt-2 text-xs leading-5'>
         Press Convert — then edit the text and watch the frozen output dim until you commit again.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * direction pins the conversion and hides the flip button — a control that
+ * cannot change anything would be a lie. The convert prop is the injection
+ * point for a model-backed converter; production apps replace the bundled
+ * heuristic with their backend call here.
+ */
+export function ArabiziFlipPinned() {
+  const [value, setValue] = useState('نحب نحجز طاولة لأربعة الليلة');
+  const convert: ArabiziConverter = (text, direction) =>
+    direction === 'to-arabizi' ? arabicToArabizi(text) : arabiziToArabic(text);
+  return (
+    <div className='w-full max-w-2xl'>
+      <ArabiziFlip
+        value={value}
+        onValueChange={setValue}
+        direction='to-arabizi'
+        convert={convert}
+      />
+      <p className='text-muted-foreground mt-2 text-xs leading-5'>
+        Pinned to Arabic → Arabizi with the converter injected explicitly — the flip control steps
+        aside, and the output is whatever your converter returns.
       </p>
     </div>
   );

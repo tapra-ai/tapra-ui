@@ -105,7 +105,7 @@ const VOICE_NOTE_RECORDER: GapSpec = {
   name: 'voice-note-recorder',
   job: 'The hold-or-toggle gesture surface that produces a voice note.',
   acceptance:
-    'Press-and-hold or tap-toggle recording gesture with a live level readout from the injected analyser, slide-to-cancel affordance, elapsed time, and a MediaRecorder wiring contract where the host still owns getUserMedia. Commits a blob and its peaks, nothing more.',
+    'Press-and-hold recording gesture with slide-to-cancel and lock with a live level readout from the injected analyser, slide-to-cancel affordance, elapsed time, and a MediaRecorder wiring contract where the host still owns getUserMedia. Commits a blob and its peaks, nothing more.',
   priority: 'P1'
 };
 

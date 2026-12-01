@@ -6,9 +6,16 @@ import { ArrowRight } from 'lucide-react';
 
 import { Orb, type OrbAgentState } from '@/components/ui/orb';
 import { ShimmeringText } from '@/components/ui/shimmering-text';
+import { matrixStats } from '@/lib/personas';
 import { CopyStrip } from '@/components/home/copy-strip';
+import { HeroTiles } from '@/components/home/hero-tiles';
 
 const INSTALL_COMMAND = 'npx shadcn@latest add https://ui.tapra.tn/r/orb.json';
+
+// Canonical chrome ease (cubic-bezier(0.22, 1, 0.36, 1)) — declared here as a
+// literal until the token lands in globals.css; every transition in the home
+// surfaces uses this exact curve.
+export const HOME_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
 /**
  * The hero performance: one orb walking the canonical voice-agent cycle on a
@@ -48,12 +55,35 @@ function useAgentCycle(): OrbAgentState {
 }
 
 const primaryCta =
-  'group/cta bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active inline-flex h-10 items-center ps-4 pe-3.5 text-sm font-medium transition-colors duration-150 focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none';
+  'group/cta bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active inline-flex h-11 items-center ps-5 pe-4 text-sm font-medium transition-[background-color,transform] duration-150 focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97]';
 const secondaryCta =
-  'border-border hover:border-line-strong hover:bg-accent/40 inline-flex h-10 items-center px-4 text-sm font-medium transition-colors duration-150 border focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none';
+  'border-line-strong hover:border-foreground/40 hover:bg-accent/40 inline-flex h-11 items-center px-5 text-sm font-medium transition-[color,background-color,border-color,transform] duration-150 border focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97]';
 
-export function HomeHero() {
+interface HeroFact {
+  value: string;
+  label: string;
+  href: string;
+}
+
+/**
+ * The hero: one serif statement, one live agent performing its state machine,
+ * a scatter of four live component tiles on wide screens. Everything moving
+ * on this page is the product moving — no decoration.
+ */
+export function HomeHero({ moduleCount }: { moduleCount: number }) {
   const state = useAgentCycle();
+  // Every numeral derives from the data it cites: the catalog, the persona
+  // matrix. A hand-written count here is a lie waiting to happen.
+  const facts: HeroFact[] = [
+    { value: String(moduleCount), label: 'copy-paste modules', href: '#mosaic' },
+    { value: '0', label: 'react renders per playback frame', href: '/transcript-viewer' },
+    {
+      value: String(matrixStats().jobs),
+      label: 'cells in the machine-audited matrix',
+      href: '/personas'
+    },
+    { value: 'rtl', label: 'first, not mirrored after', href: '/voice-core' }
+  ];
 
   return (
     <section className='border-border relative overflow-hidden border-b'>
@@ -71,51 +101,76 @@ export function HomeHero() {
         }}
       />
 
-      <div className='relative mx-auto flex max-w-4xl flex-col items-center px-4 pt-16 pb-14 sm:pt-24 sm:pb-20'>
+      {/* The scatter: library modules running their own loops, anchored to
+          the centered composition plane. xl and up only — the composition
+          plane needs its full width to keep tiles clear of the copy; below
+          it, the hero is one calm column and the mosaic carries the proof.
+          The field itself is pointer-transparent so it can never swallow a
+          CTA click; only the tiles take input. */}
+      <div className='pointer-events-none absolute inset-0 hidden xl:block'>
+        <HeroTiles />
+      </div>
+
+      <div className='relative mx-auto flex max-w-3xl flex-col items-center px-4 pt-14 pb-16 sm:pt-16 sm:pb-20 xl:pb-24'>
         <Link
           href='/voice-call'
-          className='group border-line-strong bg-card hover:border-foreground/40 focus-visible:ring-ring/50 inline-flex items-center gap-2.5 border py-1 ps-1 pe-2.5 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
+          className='hero-enter border-line-strong bg-card hover:border-foreground/40 focus-visible:ring-ring/50 group inline-flex items-center gap-2.5 border py-1 ps-1 pe-3 transition-[border-color] duration-150 focus-visible:ring-3 focus-visible:outline-none'
+          style={{ animationDelay: '0ms' }}
         >
           <span className='bg-brand-tint text-primary px-1.5 py-px font-mono text-[10px] font-semibold tracking-[0.14em] uppercase'>
-            new
+            new block
           </span>
           <span className='text-muted-foreground group-hover:text-foreground text-xs font-medium transition-colors duration-150'>
-            The Voice Call block — a full agent session, composed
+            Voice Call — a complete agent session, composed
           </span>
           <ArrowRight
             aria-hidden='true'
-            className='text-muted-foreground size-3 transition-transform duration-150 group-hover:translate-x-0.5'
+            className='text-muted-foreground size-3 transition-transform duration-150 group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5'
           />
         </Link>
 
-        <h1 className='font-display mt-8 flex items-baseline justify-center gap-3 text-center text-6xl leading-[0.95] tracking-[-0.025em] text-balance sm:gap-4 sm:text-7xl md:text-8xl'>
-          <span className='font-semibold'>Tapra</span>
-          <span className='text-muted-foreground/80 font-light'>UI</span>
+        <h1
+          className='hero-enter font-display mt-9 max-w-xl text-center text-[2.65rem] leading-[1.04] font-semibold tracking-[-0.02em] text-balance sm:text-6xl sm:leading-[1.02] lg:text-[4.35rem]'
+          style={{ animationDelay: '70ms' }}
+        >
+          Voice interfaces that carry every script they hear
         </h1>
 
-        <p className='text-ink-2 mt-6 max-w-xl text-center text-base leading-7 text-balance sm:text-lg sm:leading-8'>
-          A copy-paste registry of voice-agent, transcription and audio components. RTL-first,
-          bidi-correct by construction, provider-agnostic — every visual below is live on this page.
+        <p
+          className='hero-enter text-ink-2 mt-6 max-w-xl text-center text-base leading-7 text-pretty sm:text-lg sm:leading-8'
+          style={{ animationDelay: '140ms' }}
+        >
+          A copy-paste registry of voice-agent, transcription and audio components — RTL-first,
+          bidi-correct by construction, provider-agnostic. Every visual on this page is live.
         </p>
 
-        <div className='mt-8 flex flex-wrap items-center justify-center gap-3'>
+        <div
+          className='hero-enter mt-8 flex flex-wrap items-center justify-center gap-3'
+          style={{ animationDelay: '210ms' }}
+        >
           <Link href='/voice-core' className={primaryCta}>
-            Get started
+            Read the docs
             <ArrowRight
               aria-hidden='true'
-              className='ms-2 size-3.5 transition-transform duration-150 group-hover/cta:translate-x-0.5'
+              className='ms-2.5 size-3.5 transition-transform duration-150 group-hover/cta:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/cta:-translate-x-0.5'
             />
           </Link>
           <Link href='#mosaic' className={secondaryCta}>
-            Browse components
+            Browse the library
           </Link>
         </div>
 
-        <div className='mt-6 w-full max-w-md'>
+        <div className='hero-enter mt-6 w-full max-w-lg' style={{ animationDelay: '270ms' }}>
           <CopyStrip command={INSTALL_COMMAND} />
         </div>
 
-        <div className='mt-12 flex flex-col items-center gap-3'>
+        {/* The performance: the orb cycles its canonical states and the mono
+            readout names the beat. One vocabulary across the whole library —
+            the tiles, the mosaic and every docs demo walk the same machine. */}
+        <div
+          className='hero-enter mt-10 flex flex-col items-center gap-2.5'
+          style={{ animationDelay: '340ms' }}
+        >
           <div className='size-24 sm:size-28'>
             <Orb agentState={state} seed={3} />
           </div>
@@ -130,16 +185,58 @@ export function HomeHero() {
             </span>
           )}
         </div>
+
+        {/* Proof points as bare numerals — the honest receipts of the design
+            contract, each linked to where it is demonstrated. */}
+        <dl
+          className='hero-enter border-border mt-10 grid w-full max-w-2xl grid-cols-2 border-t sm:grid-cols-4 sm:gap-x-6'
+          style={{ animationDelay: '430ms' }}
+        >
+          {facts.map((fact) => (
+            <div
+              key={fact.label}
+              className='flex flex-col pt-5 max-sm:pb-1 max-sm:odd:pe-3 max-sm:even:ps-3'
+            >
+              <dt className='order-2 mt-1.5'>
+                <Link
+                  href={fact.href}
+                  className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 font-mono text-[10px] leading-4 tracking-[0.1em] uppercase transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
+                >
+                  {fact.label}
+                </Link>
+              </dt>
+              <dd className='order-1'>
+                <Link
+                  href={fact.href}
+                  className='font-display hover:text-primary focus-visible:ring-ring/50 block text-[1.7rem] leading-none font-semibold tracking-tight tabular-nums transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
+                >
+                  {fact.value}
+                </Link>
+              </dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
-      {/* Scoped keyframes: the state readout enters through blur, once per
-          state change. Reduced-motion users never cycle, so it never fires. */}
+      {/* Scoped keyframes. The entrance: split, staggered, once — blur out of
+          the ground into focus, transform and opacity composited. Reduced
+          motion collapses the whole sequence to nothing: the content is never
+          hidden behind an effect. */}
       <style>{`
         @keyframes home-hero-state-in {
           from { opacity: 0; filter: blur(3px); transform: translateY(3px); }
           to { opacity: 1; filter: blur(0); transform: translateY(0); }
         }
-        .hero-state-enter { animation: home-hero-state-in 260ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+        .hero-state-enter { animation: home-hero-state-in 260ms ${HOME_EASE} both; }
+
+        @keyframes home-hero-enter {
+          from { opacity: 0; filter: blur(2px); transform: translateY(10px); }
+          to { opacity: 1; filter: blur(0); transform: translateY(0); }
+        }
+        .hero-enter { animation: home-hero-enter 420ms ${HOME_EASE} backwards; }
+        @media (prefers-reduced-motion: reduce) {
+          .hero-enter, .hero-state-enter { animation: none !important; }
+        }
       `}</style>
     </section>
   );

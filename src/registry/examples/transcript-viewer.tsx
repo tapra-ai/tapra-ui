@@ -276,7 +276,7 @@ export function TranscriptPlayback() {
       </div>
       <p className='text-muted-foreground text-xs leading-5'>
         Two speakers, overlapping turns, confidence tiers, one correction, untimed interlude words,
-        and a 31-letter French word. Playback paint is imperative — the React tree never re-renders.
+        and a 20-letter French word. Playback paint is imperative — the React tree never re-renders.
       </p>
     </div>
   );
@@ -344,8 +344,9 @@ export function TranscriptStreaming() {
       </div>
       <p className='text-muted-foreground text-xs leading-5'>
         Committed words are plain text — untimed, no playback claims. The dotted-italic tail is the
-        in-flight recognition: it revises itself, gains punctuation only when it commits, and each
-        new word materializes with a blur-in. Watch the frontier word correct itself mid-stream.
+        in-flight recognition: it revises itself, gains punctuation only when it commits, and the
+        frontier word pulses gently as a state, not a mount — committing never flashes the tail.
+        Watch the frontier word correct itself mid-stream.
       </p>
     </div>
   );

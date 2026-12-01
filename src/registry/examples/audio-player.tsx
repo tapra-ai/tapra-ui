@@ -129,34 +129,42 @@ export function AudioPlayerTransport() {
             <AudioPlayerWaveformProgress peaks={audio.peaks} height={56} />
           </div>
         </div>
-        <div className='mt-3 flex items-center gap-3'>
-          <AudioPlayerTime />
-          <span className='text-muted-foreground text-xs'>/</span>
-          <AudioPlayerDuration />
-          <AudioPlayerTime showRemaining className='text-muted-foreground/70' />
-          <div className='flex-1' />
-          <AudioPlayerSpeed />
-          <AudioPlayerVolume>
-            <AudioPlayerMuteButton>
-              {({ muted }) =>
-                muted ? <VolumeX className='size-4' /> : <Volume2 className='size-4' />
-              }
-            </AudioPlayerMuteButton>
-            <AudioPlayerVolumeSlider />
-          </AudioPlayerVolume>
-          <a
-            href={audio.url}
-            download='tapra-demo.wav'
-            aria-label='Download'
-            className='hover:bg-muted inline-flex size-8 items-center justify-center rounded-md transition-colors'
-          >
-            <Download className='size-4' />
-          </a>
+        <div className='mt-3 flex flex-wrap items-center gap-x-3 gap-y-2'>
+          {/* Two semantic groups, so a narrow row breaks cleanly instead of
+              crushing the volume rail: readouts stay with readouts, transport
+              controls stay with transport controls. One line where it fits,
+              two honest lines where it does not. */}
+          <div className='flex items-center gap-1.5'>
+            <AudioPlayerTime />
+            <span className='text-muted-foreground text-xs'>/</span>
+            <AudioPlayerDuration />
+            <AudioPlayerTime showRemaining className='text-muted-foreground/70 ms-1' />
+          </div>
+          <div className='ms-auto flex items-center gap-2'>
+            <AudioPlayerSpeed />
+            <AudioPlayerVolume>
+              <AudioPlayerMuteButton>
+                {({ muted }) =>
+                  muted ? <VolumeX className='size-4' /> : <Volume2 className='size-4' />
+                }
+              </AudioPlayerMuteButton>
+              <AudioPlayerVolumeSlider />
+            </AudioPlayerVolume>
+            <a
+              href={audio.url}
+              download='tapra-demo.wav'
+              aria-label='Download'
+              className='hover:bg-muted focus-visible:ring-ring/50 relative inline-flex size-8 items-center justify-center rounded-md transition-colors before:absolute before:-inset-1 before:rounded-lg before:content-[""] focus-visible:ring-3 focus-visible:outline-none'
+            >
+              <Download className='size-4' />
+            </a>
+          </div>
         </div>
       </AudioPlayer>
       <p className='text-muted-foreground px-1 text-xs'>
         Focus the waveform and scrub with arrow keys (shift for bigger steps), Home/End for the
-        edges, space to play and pause.
+        edges, space to play and pause. Screen readers hear the position in time — "0:42 of 2:15" —
+        tracking playback live, never a raw slider number.
       </p>
     </div>
   );

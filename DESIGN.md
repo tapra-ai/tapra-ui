@@ -76,14 +76,23 @@ spacing optically balanced, and let crisp edges align to the grid.
   ALWAYS consumed with use-site fallbacks — `var(--voice-user, var(--muted))` —
   so components work in any stock shadcn theme with zero global writes, and a
   user re-theming `--voice-user` changes everything in one place. Never ship
-  unprefixed global cssVars; the optional `tapra-voice-theme` registry item is
-  the only thing that writes globals.
+  unprefixed global cssVars; the optional `voice-theme-tokens` registry item is
+  the only thing that writes globals. **Token semantics are strict**:
+  `--voice-user`/`--voice-agent` are SURFACE colors (lane backgrounds) — never
+  paint ink, glyphs or meter bars with them (they collide with the background
+  and vanish). Ink-level capture presence (meter bars, recording glyphs, live
+  accents) uses `--voice-ring` with `--primary` fallback.
 - **No Tapra-brand tokens in registry components** (`--brand`, `--link`,
   `--ink-2`…). Those belong to tapra.tn, not to users. Exception: the docs app
   itself uses them freely.
 - **State is data**: every state machine writes `data-state`, `data-active`,
-  `data-playing`… attributes. CSS does the reacting. Never sniff themes in JS
-  (no MutationObserver on `<html>`, no media queries in JS for color decisions).
+  `data-playing`… attributes. CSS does the reacting. Never make color DECISIONS
+  in JS (no media queries for color logic, colors always resolve from computed
+  CSS at paint time). The one sanctioned exception: canvas components may
+  observe ancestor-chain `class`/`style` mutations purely as a REPAINT TRIGGER
+  — a theme flip must reschedule painting or the frozen frame stays stale
+  (waveform/orb pattern: observer marks dirty, resolution still happens in
+  CSS terms at paint time). Parked loops (reduced motion) need this most.
 - **Visual parameters are props with defaults and documented ranges**:
   `barWidth`, `barGap`, `colors`, `seed`, `speed`, `sensitivity`. Clamp and
   sanitize every numeric input. `seed` makes randomness deterministic.
@@ -133,6 +142,18 @@ spacing optically balanced, and let crisp edges align to the grid.
 - Every interactive surface: correct role, label, keyboard. Scrubbers are
   `role="slider"` with tabIndex, arrow keys (±1s, shift ±5s), Home/End —
   discrete input commits immediately.
+- **Media sliders announce TIME in human units.** `aria-valuetext` speaks
+  "0:42 of 2:15" — position with duration context — through voice-core's
+  `formatTimePosition`, the one formatter every write path (drag, keys,
+  playback pump, React commits) shares. `aria-valuemax` is the duration in
+  seconds, never a raster or peak count. Surfaces whose value is not a media
+  time re-phrase through the `formatValueText` prop (a volume slider speaks
+  percent) — patching the attribute behind the bar's back is forbidden.
+  Positions track playback live in compositions that play, imperatively,
+  through the same pump that moves the playhead — a screen reader user hears
+  the note advance, never a frozen cursor beside a moving wipe. Peak indices
+  and bucket counts are raster coordinates: they never reach a screen reader
+  as quantities.
 - Pointer events, never mouse events: touch and pen scrub the same way.
   Pointer capture on drag start; the owning pointer id filters multi-touch.
 - `prefers-reduced-motion` disables sweeps, pulses, smooth-scroll.

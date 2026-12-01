@@ -37,27 +37,43 @@ const PILLARS: Pillar[] = [
 ];
 
 /**
- * The differentiators as an editorial spread: the invariant in mono, the
- * claim in serif, the proof in prose. Vertical hairlines land exactly where
+ * The differentiators as an editorial spread: a serif claim, then the
+ * invariants as a hairline ledger — the invariant in mono, the claim in
+ * display type, the proof in prose. Vertical hairlines land exactly where
  * columns meet at lg and vanish on small screens, where whitespace alone
  * carries the rhythm.
  */
 export function Pillars() {
   return (
-    <section aria-label='Why Tapra UI'>
-      <div className='grid gap-x-10 gap-y-10 lg:grid-cols-3 lg:gap-y-0'>
+    <div className='mx-auto max-w-5xl px-4 py-16 sm:px-6 sm:py-20'>
+      <div className='max-w-2xl'>
+        <h2 className='font-display text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'>
+          Correct in the ways you will never notice.{' '}
+          <span className='text-muted-foreground font-light'>That is the point.</span>
+        </h2>
+        <p className='text-ink-2 mt-4 text-base leading-7 text-pretty'>
+          Three invariants hold across every module — measurable, testable, and enforced before a
+          component may ship.
+        </p>
+      </div>
+
+      <div className='border-border mt-12 grid gap-x-10 gap-y-10 border-t pt-10 lg:grid-cols-3 lg:gap-y-0 lg:pt-0'>
         {PILLARS.map((pillar, index) => (
           <article
             key={pillar.invariant}
-            className={cn(index > 0 && 'lg:border-border lg:border-s lg:ps-10')}
+            className={cn(
+              'lg:pt-10',
+              index > 0 && 'lg:border-border lg:border-s lg:ps-10',
+              index === 0 && 'lg:-me-px'
+            )}
           >
-            <p className='text-muted-foreground font-mono text-[10px] tracking-[0.16em] uppercase'>
+            <p className='text-muted-foreground font-mono text-[10px] leading-4 tracking-[0.16em] uppercase'>
               {pillar.invariant}
             </p>
-            <h2 className='font-display mt-3.5 text-2xl leading-tight font-semibold tracking-tight text-balance'>
+            <h3 className='font-display mt-3.5 text-[1.35rem] leading-snug font-semibold tracking-tight text-balance'>
               {pillar.title}
-            </h2>
-            <p className='text-ink-2 mt-3 text-sm leading-6'>{pillar.body}</p>
+            </h3>
+            <p className='text-ink-2 mt-3 text-sm leading-6 text-pretty'>{pillar.body}</p>
             {pillar.href ? (
               <Link
                 href={pillar.href}
@@ -66,13 +82,13 @@ export function Pillars() {
                 {pillar.hrefLabel}
                 <ArrowRight
                   aria-hidden='true'
-                  className='ms-1.5 size-3 transition-transform duration-150 group-hover/link:translate-x-0.5'
+                  className='ms-1.5 size-3 transition-transform duration-150 group-hover/link:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/link:-translate-x-0.5'
                 />
               </Link>
             ) : null}
           </article>
         ))}
       </div>
-    </section>
+    </div>
   );
 }

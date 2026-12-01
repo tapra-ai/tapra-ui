@@ -18,6 +18,17 @@ world's conversations don't happen in one script.
   `use-stable-callback`.
 - `src/registry/examples/` — docs-only demos. Never shipped.
 - `src/blocks/` — composed blocks (voice-call).
+- `src/app/studio/` + `src/components/studio/` — the theme studio: live-edit
+  the token layer over a wall of real components, presets (including the
+  Libraries.dev-look proof that the token surface reproduces other products'
+  identities), save/export, and a copy-prompt that hands the theme to a
+  coding agent in one paste.
+- `src/app/personas/` — the public correctness matrix: 8 personas × real
+  jobs, machine-audited. Proof, not marketing.
+- `src/lib/copy-prompt.ts` — per-component agent prompts generated from the
+  catalog and the manifest (never hand-written): install chain, usage
+  skeleton from the real examples, props from the TypeScript, theming and
+  RTL notes. One click on every component page.
 - `scripts/build-registry.mjs` — bakes `public/r/<name>.json` per the shadcn
   registry-item schema, with a packaging-honesty gate (forbidden imports,
   undeclared dependencies, missing files fail the build).
@@ -39,7 +50,7 @@ bun run build        # registry bake + production build
 
 - `tsc --noEmit` — zero errors across app, registry sources and examples.
 - `oxlint` — zero errors, zero warnings (config in `.oxlintrc.json`).
-- `node --test tests/` — 45 unit tests over voice-core.
+- `node --test tests/` — 83 unit tests over voice-core and the audio analyser.
 - Consumer install E2E — real `shadcn add` of every item into a stock
   scaffold: files land at exact target paths, chained internal dependencies
   resolve, installed tree is byte-identical to the registry sources, and the

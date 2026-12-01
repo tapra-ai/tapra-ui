@@ -68,7 +68,7 @@ export function LiveWaveformMic() {
         </button>
         <ModeToggle mode={mode} onChange={setMode} />
         <label className='text-muted-foreground flex items-center gap-2 text-xs'>
-          sensitivity
+          Sensitivity
           <input
             aria-label='sensitivity'
             type='range'
@@ -122,9 +122,10 @@ export function LiveWaveformProcessing() {
   );
 }
 
-/** Both layout modes fed by the same live input. */
+/** Both layout modes fed by the same live input. Capture starts on press —
+ *  a demo must never auto-prompt for microphone permission on page load. */
 export function LiveWaveformModes() {
-  const [active, setActive] = useState(true);
+  const [active, setActive] = useState(false);
   const { stream } = useMicrophoneStream({ active });
   const { binding } = useStreamAnalyser(stream);
 
