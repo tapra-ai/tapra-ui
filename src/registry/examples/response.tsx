@@ -51,31 +51,81 @@ console.log(table.terrace) // true
  *   code is physical content, prose is logical. Flip the frame's RTL switch
  *   and watch what moves (prose) versus what doesn't (the fence).
  */
+/**
+ * The stream simulation and the render engine are deliberately decoupled:
+ * characters are produced on the original ~3-per-28ms cadence into a REF
+ * (the network simulation), while rendering is driven by one rAF loop that
+ * commits state at most once per animation frame — and only when characters
+ * actually arrived since the last frame.
+ *
+ * Why this shape, measured on this page: React-commit-per-setInterval-tick
+ * scheduled at most one rAF callback per commit (through streamdown's own
+ * scroll-follow effect), so the compositor never beat faster than the
+ * commit cadence — 12-13fps sustained on the unthrottled baseline with the
+ * main thread 94% IDLE. The stream was never CPU-starved; it was frame-
+ * starved by its own scheduling. rAF-paced reveal fixes both ends at once:
+ * every animation frame carries a real content change (the text genuinely
+ * grows — this is content growth, not animation chrome, so the registry's
+ * no-render-per-frame contract does not apply), smoothness is exactly
+ * display-vsync, and React never renders faster than frames can paint. When
+ * the stream completes the loop stops entirely — a finished demo is a
+ * parked demo.
+ *
+ * The caret, the half-finished fence, the provisional links: unchanged —
+ * markdown still re-parses per commit, but streamdown memoizes completed
+ * blocks, so per-frame cost is bounded by the trailing open block only.
+ */
 // Chunked on code points, never raw UTF-16 indices: slicing through a
 // surrogate pair would corrupt emoji and Arabic presentation forms mid-stream.
 const STREAM_POINTS = Array.from(STREAM_SOURCE);
 const STREAM_TOTAL = STREAM_POINTS.length;
+const STREAM_MS_PER_CHAR = 28 / 3;
 
 export function ResponseStreaming() {
   const [length, setLength] = useState(0);
-  const timerRef = useRef<number | undefined>(undefined);
   const scrollRef = useRef<HTMLDivElement>(null);
+  /** Characters produced by the simulated network — state trails behind. */
+  const producedRef = useRef(0);
+  const lastTickRef = useRef(0);
+  const rafRef = useRef(0);
+
+  const stopLoop = useCallback(() => {
+    cancelAnimationFrame(rafRef.current);
+    rafRef.current = 0;
+  }, []);
 
   const start = useCallback(() => {
-    window.clearInterval(timerRef.current);
+    stopLoop();
+    producedRef.current = 0;
+    lastTickRef.current = 0;
     setLength(0);
-    let count = 0;
-    timerRef.current = window.setInterval(() => {
-      count = Math.min(STREAM_TOTAL, count + 3);
-      setLength(count);
-      if (count >= STREAM_TOTAL) window.clearInterval(timerRef.current);
-    }, 28);
-  }, []);
+
+    const pump = (now: number) => {
+      // Produce characters at the original pace against wall-clock time, so
+      // a dropped frame or a backgrounded tab never slows the stream — the
+      // elapsed budget is owed, not per-frame fixed.
+      if (lastTickRef.current === 0) lastTickRef.current = now;
+      const owed = Math.floor((now - lastTickRef.current) / STREAM_MS_PER_CHAR);
+      if (owed > 0) {
+        lastTickRef.current += owed * STREAM_MS_PER_CHAR;
+        producedRef.current = Math.min(STREAM_TOTAL, producedRef.current + owed);
+      }
+      // Commit at most once per frame, only on growth. The one-place state
+      // write: every render of the demo comes through here.
+      setLength((current) => (current === producedRef.current ? current : producedRef.current));
+      if (producedRef.current >= STREAM_TOTAL) {
+        rafRef.current = 0;
+        return;
+      }
+      rafRef.current = requestAnimationFrame(pump);
+    };
+    rafRef.current = requestAnimationFrame(pump);
+  }, [stopLoop]);
 
   useEffect(() => {
     start();
-    return () => window.clearInterval(timerRef.current);
-  }, [start]);
+    return stopLoop;
+  }, [start, stopLoop]);
 
   // Follow the stream — the frame is fixed-height so the demo doesn't shove
   // the page down as the answer grows.
@@ -91,7 +141,7 @@ export function ResponseStreaming() {
     <div className='w-full max-w-xl space-y-3'>
       <div
         ref={scrollRef}
-        className='border-border bg-card h-72 overflow-y-auto rounded-none border p-4'
+        className='border-border bg-card h-72 overflow-y-auto rounded-xl border p-4'
       >
         <Response isAnimating={streaming} caret='block' className='text-sm'>
           {content}
@@ -101,7 +151,7 @@ export function ResponseStreaming() {
         <button
           type='button'
           onClick={start}
-          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
+          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
         >
           Replay stream
         </button>
@@ -119,7 +169,7 @@ export function ResponseStreaming() {
 export function ResponseStatic() {
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card rounded-none border p-4'>
+      <div className='border-border bg-card rounded-xl border p-4'>
         <Response className='text-sm'>
           {`الحجز متاعك مؤكد ✅
 
@@ -158,7 +208,7 @@ See you tonight — **نلقاوكم الليلة!**`}
 export function ResponseEdgeCases() {
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card max-h-96 overflow-y-auto rounded-none border p-4'>
+      <div className='border-border bg-card max-h-96 overflow-y-auto rounded-xl border p-4'>
         <Response className='text-sm'>
           {`### خطة الترحيل — migration plan
 

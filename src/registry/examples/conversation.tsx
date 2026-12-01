@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { ImageIcon, MessageSquare } from 'lucide-react';
 
 import {
@@ -76,29 +76,70 @@ export function ConversationStreaming() {
     const intervals: number[] = [];
     let messageIndex = 0;
 
+    /**
+     * The token simulation and the render engine are decoupled, same as the
+     * response demo: tokens are produced into a REF on the original 45ms
+     * cadence, while rendering is driven by one rAF loop that commits state
+     * at most once per animation frame — and only when text actually grew.
+     * Measured on this page: commit-per-timer-tick capped the compositor at
+     * the commit cadence (13fps sustained, main thread idle) because the
+     * follow observers schedule at most one rAF per commit batch. rAF-paced
+     * reveal aligns content growth with vsync — the words paint as fast as
+     * the display can show them — and when the stream ends the loop stops,
+     * leaving a parked page.
+     */
+    let bufferedText = '';
+    let flushRaf = 0;
+    const flush = () => {
+      flushRaf = 0;
+      setStreamed((current) => (current === bufferedText ? current : bufferedText));
+    };
+    const pump = () => {
+      flush();
+      if (!cancelled && bufferedText !== '') {
+        flushRaf = requestAnimationFrame(pump);
+      }
+    };
+    const startPump = () => {
+      if (!flushRaf && !cancelled) flushRaf = requestAnimationFrame(pump);
+    };
+    const stopPump = () => {
+      if (flushRaf) cancelAnimationFrame(flushRaf);
+      flushRaf = 0;
+    };
+
     const streamNext = () => {
       if (cancelled || messageIndex >= SCRIPT.length) return;
       const message = SCRIPT[messageIndex]!;
       messageIndex += 1;
 
       if (message.from === 'user') {
+        stopPump();
+        bufferedText = '';
         setStreamed('');
         setVisibleCount(messageIndex);
         timers.push(window.setTimeout(streamNext, PAUSE_MS));
         return;
       }
 
-      // Assistant messages stream word by word, like token deltas.
+      // Assistant messages stream word by word, like token deltas. The
+      // interval only fills the buffer — it never touches React state.
       const tokens = message.text.split(/(?<=\s)/);
       let tokenIndex = 0;
+      bufferedText = '';
       const interval = window.setInterval(() => {
         if (cancelled) return;
         tokenIndex += 1;
         if (tokenIndex <= tokens.length) {
-          setStreamed(tokens.slice(0, tokenIndex).join(''));
+          bufferedText = tokens.slice(0, tokenIndex).join('');
+          startPump();
         }
         if (tokenIndex > tokens.length) {
           window.clearInterval(interval);
+          stopPump();
+          // The final state write commits the complete text synchronously,
+          // so the bubble never settles a frame short of its last token.
+          bufferedText = '';
           setStreamed('');
           setVisibleCount(messageIndex);
           timers.push(window.setTimeout(streamNext, PAUSE_MS));
@@ -110,6 +151,7 @@ export function ConversationStreaming() {
     timers.push(window.setTimeout(streamNext, 600));
     return () => {
       cancelled = true;
+      stopPump();
       timers.forEach((timer) => window.clearTimeout(timer));
       intervals.forEach((interval) => window.clearInterval(interval));
     };
@@ -119,20 +161,21 @@ export function ConversationStreaming() {
     visibleCount < SCRIPT.length && SCRIPT[visibleCount]?.from === 'assistant' && streamed !== ''
       ? SCRIPT[visibleCount]
       : null;
-  const settled = SCRIPT.slice(0, visibleCount);
+
+  /**
+   * The settled slice is referentially stable across token commits — and
+   * SettledMessages is memoized on it — so a streaming token re-renders ONLY
+   * the streaming bubble, never the whole thread. Before this memoization
+   * every 45ms token re-rendered every settled message in the log; the cost
+   * per commit is now bounded by one small bubble.
+   */
+  const settled = useMemo(() => SCRIPT.slice(0, visibleCount), [visibleCount]);
 
   return (
     <div className='w-full max-w-xl space-y-2'>
-      <Conversation className='border-border bg-card h-80 rounded-none border'>
+      <Conversation className='border-border bg-card h-80 rounded-xl border'>
         <ConversationContent>
-          {settled.map((message, index) => (
-            <Message key={`${cycle}-${index}`} from={message.from}>
-              <MessageContent>
-                {message.text}
-                {message.media ? <LateMediaTile seed={`${cycle}-${index}`} /> : null}
-              </MessageContent>
-            </Message>
-          ))}
+          <SettledMessages cycle={cycle} messages={settled} />
           {streamingMessage ? (
             // Same key as the settled render of this message: the streaming
             // bubble morphs into the final one without a remount, so the
@@ -158,7 +201,7 @@ export function ConversationStreaming() {
             setStreamed('');
             setCycle((value) => value + 1);
           }}
-          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
+          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
         >
           Replay stream
         </button>
@@ -170,6 +213,32 @@ export function ConversationStreaming() {
     </div>
   );
 }
+
+/**
+ * The settled thread, memoized: re-renders only when a message settles or
+ * the replay cycle restarts — never per token. Keys compose cycle+index so
+ * a replay rebuilds the DOM honestly rather than diffing stale bubbles.
+ */
+const SettledMessages = memo(function SettledMessages({
+  cycle,
+  messages
+}: {
+  cycle: number;
+  messages: DemoMessage[];
+}) {
+  return (
+    <>
+      {messages.map((message, index) => (
+        <Message key={`${cycle}-${index}`} from={message.from}>
+          <MessageContent>
+            {message.text}
+            {message.media ? <LateMediaTile seed={`${cycle}-${index}`} /> : null}
+          </MessageContent>
+        </Message>
+      ))}
+    </>
+  );
+});
 
 /**
  * A placeholder tile that starts small and expands after a delay — the same
@@ -189,7 +258,7 @@ function LateMediaTile({ seed }: { seed: string }) {
   return (
     <span
       data-slot='demo-late-media'
-      className='bg-muted text-muted-foreground border-border mt-2 flex w-full items-center justify-center gap-1.5 rounded-none border border-dashed text-xs transition-[height] duration-500'
+      className='bg-muted text-muted-foreground border-border mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs transition-[height] duration-500'
       style={{ height: grown ? 120 : 28 }}
     >
       <ImageIcon className='size-3.5' aria-hidden='true' />
@@ -201,7 +270,7 @@ function LateMediaTile({ seed }: { seed: string }) {
 /** The zero-message surface. */
 export function ConversationEmpty() {
   return (
-    <Conversation className='border-border bg-card h-64 w-full max-w-xl rounded-none border'>
+    <Conversation className='border-border bg-card h-64 w-full max-w-xl rounded-xl border'>
       <ConversationEmptyState
         icon={<MessageSquare />}
         title='ابدا المحادثة'

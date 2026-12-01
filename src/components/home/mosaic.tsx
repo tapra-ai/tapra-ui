@@ -1,28 +1,74 @@
 'use client';
 
 import type { ReactNode } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { ArrowUpRight } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { OrbCardDemo } from '@/components/home/orb-card-demo';
-import { BarVisualizerStates } from '@/registry/examples/bar-visualizer';
-import { WaveformInteractive } from '@/registry/examples/waveform';
-import { LiveWaveformProcessing } from '@/registry/examples/live-waveform';
-import { MatrixTheming } from '@/registry/examples/matrix';
-import { VoicePickerGrid } from '@/registry/examples/voice-picker';
-import { ShimmeringTextPhrases } from '@/registry/examples/shimmering-text';
-import { TranscriptPlayback } from '@/registry/examples/transcript-viewer';
-import { SpeechInputBasic } from '@/registry/examples/speech-input';
-import { ConversationStreaming } from '@/registry/examples/conversation';
-import { ConversationBarStates } from '@/registry/examples/conversation-bar';
-import { AudioPlayerTransport } from '@/registry/examples/audio-player';
-import { ArabiziFlipInteractive } from '@/registry/examples/arabizi-flip';
-import { EmotionEditorPrefilled } from '@/registry/examples/emotion-tag-editor';
-import { SubtitlesVideo } from '@/registry/examples/subtitles-preview';
-import { MessageThread } from '@/registry/examples/message';
-import { ResponseStreaming } from '@/registry/examples/response';
-import { VoiceButtonStates } from '@/registry/examples/voice-button';
+
+/**
+ * Every demo on the mosaic is its own dynamic boundary, exactly like the
+ * component pages: the home wall is live content (SSR stays on, chunks are
+ * preloaded for this route), but the example modules must never enter the
+ * static module graph — a single static import edge is what used to merge
+ * all 21 modules into the app-wide shared chunks every route paid for.
+ * Keeping every edge dynamic confines each module's bytes to the routes
+ * that actually mount it. The import() specifier must sit syntactically
+ * inside dynamic() for Next's preload matching.
+ */
+const BarVisualizerStates = dynamic(() =>
+  import('@/registry/examples/bar-visualizer').then((mod) => mod.BarVisualizerStates)
+);
+const WaveformInteractive = dynamic(() =>
+  import('@/registry/examples/waveform').then((mod) => mod.WaveformInteractive)
+);
+const LiveWaveformProcessing = dynamic(() =>
+  import('@/registry/examples/live-waveform').then((mod) => mod.LiveWaveformProcessing)
+);
+const MatrixTheming = dynamic(() =>
+  import('@/registry/examples/matrix').then((mod) => mod.MatrixTheming)
+);
+const VoicePickerGrid = dynamic(() =>
+  import('@/registry/examples/voice-picker').then((mod) => mod.VoicePickerGrid)
+);
+const ShimmeringTextPhrases = dynamic(() =>
+  import('@/registry/examples/shimmering-text').then((mod) => mod.ShimmeringTextPhrases)
+);
+const TranscriptPlayback = dynamic(() =>
+  import('@/registry/examples/transcript-viewer').then((mod) => mod.TranscriptPlayback)
+);
+const SpeechInputBasic = dynamic(() =>
+  import('@/registry/examples/speech-input').then((mod) => mod.SpeechInputBasic)
+);
+const ConversationStreaming = dynamic(() =>
+  import('@/registry/examples/conversation').then((mod) => mod.ConversationStreaming)
+);
+const ConversationBarStates = dynamic(() =>
+  import('@/registry/examples/conversation-bar').then((mod) => mod.ConversationBarStates)
+);
+const AudioPlayerTransport = dynamic(() =>
+  import('@/registry/examples/audio-player').then((mod) => mod.AudioPlayerTransport)
+);
+const ArabiziFlipInteractive = dynamic(() =>
+  import('@/registry/examples/arabizi-flip').then((mod) => mod.ArabiziFlipInteractive)
+);
+const EmotionEditorPrefilled = dynamic(() =>
+  import('@/registry/examples/emotion-tag-editor').then((mod) => mod.EmotionEditorPrefilled)
+);
+const SubtitlesVideo = dynamic(() =>
+  import('@/registry/examples/subtitles-preview').then((mod) => mod.SubtitlesVideo)
+);
+const MessageThread = dynamic(() =>
+  import('@/registry/examples/message').then((mod) => mod.MessageThread)
+);
+const ResponseStreaming = dynamic(() =>
+  import('@/registry/examples/response').then((mod) => mod.ResponseStreaming)
+);
+const VoiceButtonStates = dynamic(() =>
+  import('@/registry/examples/voice-button').then((mod) => mod.VoiceButtonStates)
+);
 
 /** One framed cell of the mosaic: hairline shell, named header, live demo. */
 function MosaicCard({

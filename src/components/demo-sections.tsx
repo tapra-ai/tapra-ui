@@ -1,26 +1,15 @@
 'use client';
 
-import { demosFor } from '@/lib/demos';
-import { PreviewFrame } from '@/components/preview-frame';
+import { demoSectionsFor } from '@/lib/demos';
 
 /**
- * The demo sections of a component page. Client-side because example modules
- * are client components: their non-component exports (demoMeta) do not cross
- * the RSC boundary as values.
+ * The demo sections of a component page. Each slug resolves to one
+ * next/dynamic component that renders the whole example module's sections
+ * (titles + PreviewFrames) in the module's own demoMeta order. Dynamic per
+ * module: the page ships only its own demos, SSR'd — see lib/demos.ts.
  */
 export function DemoSections({ slug }: { slug: string }) {
-  const demos = demosFor(slug);
-  if (!demos.length) return null;
-  return (
-    <>
-      {demos.map((demo) => (
-        <section key={demo.id} className='space-y-3'>
-          <h2 className='text-sm font-semibold'>{demo.title}</h2>
-          <PreviewFrame>
-            <demo.Component />
-          </PreviewFrame>
-        </section>
-      ))}
-    </>
-  );
+  const Sections = demoSectionsFor(slug);
+  if (!Sections) return null;
+  return <Sections />;
 }
