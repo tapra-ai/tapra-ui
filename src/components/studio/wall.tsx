@@ -8,6 +8,25 @@ import type { TranscriptWord } from '@/lib/voice-core';
 import { TranscriptViewer } from '@/components/ui/transcript-viewer';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle
+} from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue
+} from '@/components/ui/select';
 
 import { OrbStates } from '@/registry/examples/orb';
 import { VoiceButtonSizes } from '@/registry/examples/voice-button';
@@ -35,8 +54,9 @@ function WallPanel({
 }) {
   return (
     <figure
+      data-slot='card'
       className={cn(
-        'border-border bg-card text-card-foreground mb-4 flex flex-col border break-inside-avoid',
+        'border-border bg-card text-card-foreground mb-4 flex flex-col overflow-hidden rounded-xl border break-inside-avoid',
         className
       )}
     >
@@ -183,6 +203,59 @@ function ChipsSurface() {
 }
 
 /* ------------------------------------------------------------------------ */
+/*  Surfaces — the elevation mount. A real shadcn Card plus the interactive  */
+/*  primitives that make surface judgment possible: inputs, a select whose   */
+/*  floating panel is the overlay-elevation evaluand, a textarea state.      */
+/* ------------------------------------------------------------------------ */
+
+function SurfacesMount() {
+  return (
+    <div className='w-full max-w-sm space-y-3'>
+      <Card>
+        <CardHeader>
+          <CardTitle>Voice plan</CardTitle>
+          <CardDescription>Monthly usage across the studio services.</CardDescription>
+          <CardAction>
+            <Badge variant='secondary'>pro</Badge>
+          </CardAction>
+        </CardHeader>
+        <CardContent className='space-y-3'>
+          <div className='space-y-1.5'>
+            <label htmlFor='studio-surface-input' className='text-muted-foreground text-xs'>
+              Agent name
+            </label>
+            <Input id='studio-surface-input' defaultValue='Receptionist' />
+          </div>
+          <div className='space-y-1.5'>
+            <span className='text-muted-foreground text-xs'>Voice</span>
+            <Select defaultValue='sarra'>
+              <SelectTrigger className='w-full'>
+                <SelectValue placeholder='Pick a voice' />
+              </SelectTrigger>
+              <SelectContent data-studio-overlay>
+                <SelectGroup>
+                  <SelectLabel>Tunisian voices</SelectLabel>
+                  <SelectItem value='sarra'>Sarra — warm</SelectItem>
+                  <SelectItem value='yassine'>Yassine — deep</SelectItem>
+                  <SelectItem value='meriem'>Meriem — bright</SelectItem>
+                  <SelectItem value='karim'>Karim — calm</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+        <CardFooter className='gap-1.5'>
+          <Button size='sm'>Save</Button>
+          <Button size='sm' variant='outline'>
+            Cancel
+          </Button>
+        </CardFooter>
+      </Card>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
 
 export function StudioWall() {
   return (
@@ -198,6 +271,9 @@ export function StudioWall() {
       </WallPanel>
       <WallPanel name='Messages' note='--voice-user · --voice-agent'>
         <MessageThread />
+      </WallPanel>
+      <WallPanel name='Surfaces' note='--card · --shadow-card · inputs' className='w-full'>
+        <SurfacesMount />
       </WallPanel>
       <WallPanel name='Scrub Bar' note='--primary progress · --muted rail' className='w-full'>
         <div className='w-full'>

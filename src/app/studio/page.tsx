@@ -23,11 +23,12 @@ export default function StudioPage() {
         </p>
         <h1 className='font-display text-3xl tracking-tight'>Theme Studio</h1>
         <p className='text-muted-foreground text-sm leading-6'>
-          Every panel on the right is a real registry component, unmodified. Edit a token — radius,
-          a surface, the voice layer — and the wall repaints because the components read their look
-          off CSS custom properties, not because anything re-rendered. What you export is exactly
-          what the scope carries: paste it into a stock shadcn project and the library wears your
-          brand, behavior untouched.
+          Every panel on the right is a real registry component, unmodified. Pick a preset — the
+          docs' own rectangular look, the libraries.dev surface language, the darks and lights
+          companies ship in 2026 — or edit a token yourself and watch the wall repaint, because the
+          components read their look off CSS custom properties, not because anything re-rendered.
+          What you export is exactly what the scope carries: Copy CSS for your globals.css, or Copy
+          prompt for a single paste your coding agent turns into install plus theme in one go.
         </p>
       </header>
       <ThemeStudio />

@@ -1,7 +1,7 @@
 /**
  * Studio verification — machine proof that theming is real.
  *
- * Against the docs dev server on :4200 this script:
+ * Against a running docs dev server this script:
  *
  *   1. reads the preset tables off the studio root (the same data the
  *      export generator serializes — no parallel truth),
@@ -14,26 +14,44 @@
  *      exactly: radius 0 vs 8px on real component surfaces, background and
  *      voice-layer colors exact, the pill/thumb flattening override engaged
  *      at radius 0,
- *   5. drives the studio's own UI once (the Neutral preset button) and
+ *   5. applies the Libraries preset and proves the elevation layer reaches
+ *      real card surfaces: exact hex surfaces, transparent borders, the
+ *      ring-bearing shadow present — the preset's raison d'être,
+ *   6. drives the studio's own UI (preset menu, sliding-pill toggles) and
  *      asserts the same claims land through the user path,
- *   6. asserts zero console errors across every swap.
+ *   7. proves the copy-prompt: the live attribute on the studio root is
+ *      non-empty, carries the install command AND the generated CSS — the
+ *      exact payload Copy prompt ships,
+ *   8. asserts zero console errors across every swap.
  *
  * Screenshots land in /var/tmp/agent-scratch/studio/.
  *
  * Run: node ui/scripts/check-studio.mjs            (server must be on :4200)
- *      node ui/scripts/check-studio.mjs --base http://localhost:4200
+ *      node ui/scripts/check-studio.mjs --base http://localhost:4303
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { chromium } from '/root/work/personal/tapra-website/node_modules/playwright/index.mjs';
+/* Playwright is a repo-root dev dependency, hoisted outside ui/. The bare
+   specifier walks node_modules up from this script — correct in every real
+   checkout layout. A scratch copy of ui/ that drops the hoisted link must
+   symlink playwright into its own node_modules (one line, see the README
+   comment below), which is exactly what the real repo does through hoisting. */
+let chromium;
+try {
+  const resolved = await import('playwright');
+  chromium = resolved.chromium ?? resolved.default?.chromium;
+} catch {
+  /* fall through to the hard error below */
+}
+if (!chromium) {
+  console.error(
+    'playwright is not resolvable from this script — install it at the repo root, or symlink it into a copied worktree: ln -s <repo>/node_modules/playwright* <copy>/node_modules/'
+  );
+  process.exit(1);
+}
 
-import {
-  flatteningCss,
-  restoreCss,
-  radiusWrites,
-  flatteningEngaged
-} from '../src/components/studio/theme-state.ts';
+import { radiusWrites, surfaceSystemCss } from '../src/components/studio/theme-state.ts';
 
 const OUT_DIR = '/var/tmp/agent-scratch/studio';
 const BASE = process.argv.includes('--base')
@@ -66,6 +84,10 @@ function hexToRgb(hex) {
   return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`;
 }
 
+/* The page-evaluated helpers re-declare small closures inside the browser —
+   hoisting them for the linter is wrong by design (evaluate serializes the
+   function), so the module keeps no parallel implementations. */
+
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true });
   const browser = await chromium.launch();
@@ -85,25 +107,27 @@ async function main() {
     const root = document.querySelector('[data-slot="studio-root"]');
     return JSON.parse(root?.getAttribute('data-preset-defs') ?? '[]');
   });
-  check('preset tables exposed on the studio root', defs.length >= 5, `${defs.length} presets`);
+  check('preset tables exposed on the studio root', defs.length >= 8, `${defs.length} presets`);
 
   const neutral = defs.find((preset) => preset.id === 'neutral');
   const tapra = defs.find((preset) => preset.id === 'tapra-rectangular');
-  if (!neutral || !tapra) {
-    check('neutral and tapra-rectangular presets present', false);
+  const libraries = defs.find((preset) => preset.id === 'libraries');
+  if (!neutral || !tapra || !libraries) {
+    check('neutral, tapra-rectangular and libraries presets present', false);
     await finish(browser, consoleErrors);
     return;
   }
-  check('neutral and tapra-rectangular presets present', true);
+  check('neutral, tapra-rectangular and libraries presets present', true);
 
   /**
    * Apply a preset exactly the way a consumer's paste would land: custom
-   * properties on the scope, the radius ladder derived from the master, the
-   * flattening stylesheet present only when the radius engages it.
+   * properties on the scope, the radius ladder derived from the master, and
+   * the full surface-system stylesheet — shape flattening (or the inverse
+   * restore) plus the elevation layer the preset carries.
    */
   async function applyPreset(preset, mode) {
     await page.evaluate(
-      ({ preset: definition, mode: modeName, radiusEntries, shapeCss }) => {
+      ({ preset: definition, mode: modeName, radiusEntries, surfaceCss }) => {
         const scope = document.querySelector('[data-slot="studio-preview-scope"]');
         if (!(scope instanceof HTMLElement)) throw new Error('no preview scope');
         // Simulate a fresh consumer install: wipe prior writes first.
@@ -116,21 +140,19 @@ async function main() {
           scope.style.setProperty(token, value);
         }
         scope.classList.toggle('dark', modeName === 'dark');
-        // The studio's shape node is stable — overwrite, never remove. The
-        // same both-directions logic the studio itself runs: flatten when the
-        // radius engages it, restore pills against the page preset otherwise.
+        // The studio's shape node is stable — overwrite, never remove. Same
+        // both-directions logic the studio itself runs, now with the
+        // elevation layer folded in: one surface system, one composition.
         const shapeNode = scope.querySelector('[data-slot="studio-shape-system"]');
         if (shapeNode) {
-          shapeNode.textContent = shapeCss;
+          shapeNode.textContent = surfaceCss;
         }
       },
       {
         preset,
         mode,
         radiusEntries: radiusWrites(preset.radius),
-        shapeCss: flatteningEngaged(preset.radius)
-          ? flatteningCss('#studio-preview-scope')
-          : restoreCss('#studio-preview-scope')
+        surfaceCss: surfaceSystemCss('#studio-preview-scope', preset.radius, preset.elevation)
       }
     );
     // Two rAF turns plus a beat: paints land, canvas color resolvers re-read.
@@ -148,10 +170,13 @@ async function main() {
       const scope = document.querySelector('[data-slot="studio-preview-scope"]');
       if (!(scope instanceof HTMLElement)) return { error: 'no scope' };
       // `read` stays inside: page.evaluate serializes this function, so the
-      // helper cannot live at module scope no matter how the linter feels.
+      // helper cannot live at module scope — hoisting it would break the
+      // browser, not please the linter.
+      // oxlint-disable-next-line consistent-function-scoping
       const read = (element, property) =>
         element ? getComputedStyle(element).getPropertyValue(property).trim() : null;
       const first = (selector) => scope.querySelector(selector);
+      const card = first('[data-slot="card"]');
       return {
         scopeBackground: read(scope, 'background-color'),
         scopeRadiusMaster: read(scope, '--radius'),
@@ -172,7 +197,11 @@ async function main() {
         userBubbleBackground: read(
           first('[data-slot="message"][data-from="user"] [data-slot="message-content"]'),
           'background-color'
-        )
+        ),
+        // The elevation layer, live on a real card surface.
+        cardBoxShadow: read(card, 'box-shadow'),
+        cardBorderColor: read(card, 'border-top-color'),
+        cardSurface: read(card, 'background-color')
       };
     });
   }
@@ -224,6 +253,11 @@ async function main() {
     'neutral: user bubble wears zinc muted (#f4f4f5) via --voice-user',
     neutralMeasure.userBubbleBackground === hexToRgb('#f4f4f5'),
     String(neutralMeasure.userBubbleBackground)
+  );
+  check(
+    'neutral: no custom elevation — no ring layer on cards',
+    !neutralMeasure.cardBoxShadow?.includes('0px 0px 0px 1px'),
+    String(neutralMeasure.cardBoxShadow).slice(0, 80)
   );
 
   /* ---- Tapra Rectangular, light ---- */
@@ -299,28 +333,127 @@ async function main() {
   );
   await shotRegion('studio-tapra-dark');
 
+  /* ---- Libraries, light: the elevation proof ---- */
+  await applyPreset(libraries, 'light');
+  await page.waitForTimeout(400);
+  const libMeasure = await measure();
+  const libShot = await shotRegion('studio-libraries');
+
+  check(
+    'libraries: scope background exact (#fdfdfd)',
+    libMeasure.scopeBackground === hexToRgb('#fdfdfd'),
+    String(libMeasure.scopeBackground)
+  );
+  check(
+    'libraries: card surface exact (#ffffff)',
+    libMeasure.cardSurface === hexToRgb('#ffffff'),
+    String(libMeasure.cardSurface)
+  );
+  check(
+    'libraries: transport wears CTA blue (#0071fc)',
+    libMeasure.primaryButtonBackground === hexToRgb('#0071fc'),
+    String(libMeasure.primaryButtonBackground)
+  );
+  check(
+    'libraries: card carries the layered ring shadow (0 0 0 1px …)',
+    typeof libMeasure.cardBoxShadow === 'string' &&
+      libMeasure.cardBoxShadow.includes('rgba(0, 0, 0, 0.06)') &&
+      libMeasure.cardBoxShadow !== 'none',
+    String(libMeasure.cardBoxShadow).slice(0, 110)
+  );
+  check(
+    'libraries: elevated card border steps back to transparent',
+    libMeasure.cardBorderColor === 'rgba(0, 0, 0, 0)' ||
+      libMeasure.cardBorderColor === 'transparent',
+    String(libMeasure.cardBorderColor)
+  );
+  check(
+    'libraries: radius master is 12',
+    parseFloat(libMeasure.scopeRadiusMaster ?? '') === 12,
+    String(libMeasure.scopeRadiusMaster)
+  );
+  check(
+    'libraries: user bubble wears their chip grey (#f4f4f4)',
+    libMeasure.userBubbleBackground === hexToRgb('#f4f4f4'),
+    String(libMeasure.userBubbleBackground)
+  );
+
+  /* Libraries vs rectangular must differ — the elevation is visible paint. */
+  const c = pngSignature(libShot);
+  check(
+    'libraries vs rectangular screenshots differ substantially',
+    c.length !== b.length || c.hash !== b.hash,
+    `len ${c.length}/${b.length}, hash ${c.hash}/${b.hash}`
+  );
+
+  /* ---- Libraries, dark: the inversion carries ---- */
+  await applyPreset(libraries, 'dark');
+  await page.waitForTimeout(400);
+  const libDarkMeasure = await measure();
+  check(
+    'libraries dark: scope background exact (#121212)',
+    libDarkMeasure.scopeBackground === hexToRgb('#121212'),
+    String(libDarkMeasure.scopeBackground)
+  );
+  check(
+    'libraries dark: transport wears inverted accent (#55cfff)',
+    libDarkMeasure.primaryButtonBackground === hexToRgb('#55cfff'),
+    String(libDarkMeasure.primaryButtonBackground)
+  );
+  check(
+    'libraries dark: card carries the inset-highlight inversion',
+    typeof libDarkMeasure.cardBoxShadow === 'string' &&
+      libDarkMeasure.cardBoxShadow.includes('inset') &&
+      libDarkMeasure.cardBoxShadow.includes('rgba(255, 255, 255, 0.04)'),
+    String(libDarkMeasure.cardBoxShadow).slice(0, 110)
+  );
+  await shotRegion('studio-libraries-dark');
+
+  /* ---- The overlay contract: authored CSS selects real overlay slots ---- */
+  const overlayRule = await page.evaluate(() => {
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    const node = scope?.querySelector('[data-slot="studio-shape-system"]');
+    const text = node?.textContent ?? '';
+    return {
+      hasSelectContent: text.includes("[data-slot='select-content']"),
+      hasCard: text.includes("[data-slot='card']")
+    };
+  });
+  check(
+    'surface system targets card and select-content slots',
+    overlayRule.hasCard && overlayRule.hasSelectContent,
+    JSON.stringify(overlayRule)
+  );
+
   /* ---- The studio UI itself drives the same mechanism ---- */
   await applyPreset(tapra, 'light'); // restore light before driving the UI
-  const uiApplied = await page.evaluate(async () => {
-    const buttons = [...document.querySelectorAll('button')];
-    const neutralButton = buttons.find((button) => button.textContent?.includes('Neutral'));
-    neutralButton?.click();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+  await page.waitForTimeout(300);
+  // The preset menu: open the dropdown, choose Neutral by its menu item.
+  const menuState = await page.evaluate(async () => {
+    const trigger = document.querySelector('button[aria-haspopup="menu"]');
+    trigger?.click();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const items = [...document.querySelectorAll('[role="menuitemradio"]')];
+    const neutralItem = items.find((item) => item.textContent?.includes('Neutral'));
+    neutralItem?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
     const scope = document.querySelector('[data-slot="studio-preview-scope"]');
     return {
       preset: scope?.getAttribute('data-preset'),
       radius: scope?.getAttribute('data-radius'),
       flattening: scope?.getAttribute('data-flattening'),
+      elevation: scope?.getAttribute('data-elevation'),
       scopeBackground: scope ? getComputedStyle(scope).backgroundColor : null
     };
   });
   check(
-    'clicking the Neutral preset re-themes the live scope',
-    uiApplied.preset === 'neutral' &&
-      uiApplied.radius === '8' &&
-      uiApplied.flattening === 'false' &&
-      uiApplied.scopeBackground === hexToRgb('#fafafa'),
-    JSON.stringify(uiApplied)
+    'preset menu drives Neutral onto the live scope',
+    menuState.preset === 'neutral' &&
+      menuState.radius === '8' &&
+      menuState.flattening === 'false' &&
+      menuState.elevation === 'false' &&
+      menuState.scopeBackground === hexToRgb('#fafafa'),
+    JSON.stringify(menuState)
   );
   const uiMeasure = await measure();
   check(
@@ -330,6 +463,96 @@ async function main() {
     `button ${uiMeasure.chipsButtonRadius}, badge ${uiMeasure.badgeRadius}`
   );
   await shotRegion('studio-ui-neutral');
+
+  /* ---- The sliding-pill toggles: click dark, the scope turns dark ---- */
+  const pillState = await page.evaluate(async () => {
+    const groups = [...document.querySelectorAll('[role="group"]')];
+    const modeGroup = groups.find((group) => group.getAttribute('aria-label') === 'Mode');
+    const darkButton = [...(modeGroup?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent?.toLowerCase() === 'dark'
+    );
+    darkButton?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    return {
+      mode: scope?.getAttribute('data-mode'),
+      darkClass: scope?.classList.contains('dark') ?? false
+    };
+  });
+  check(
+    'sliding-pill mode toggle switches the scope dark',
+    pillState.mode === 'dark' && pillState.darkClass,
+    JSON.stringify(pillState)
+  );
+  // Flip back for a clean final state.
+  await page.evaluate(async () => {
+    const groups = [...document.querySelectorAll('[role="group"]')];
+    const modeGroup = groups.find((group) => group.getAttribute('aria-label') === 'Mode');
+    const lightButton = [...(modeGroup?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent?.toLowerCase() === 'light'
+    );
+    lightButton?.click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+
+  /* ---- The copy-prompt: the exact payload, verified in the DOM ---- */
+  const promptCheck = await page.evaluate(() => {
+    const root = document.querySelector('[data-slot="studio-root"]');
+    const prompt = root?.getAttribute('data-copy-prompt') ?? '';
+    return {
+      length: prompt.length,
+      hasInstall:
+        prompt.includes('npx shadcn@latest add') &&
+        prompt.includes('https://ui.tapra.tn/r/orb.json'),
+      hasCss: prompt.includes(':root {') && prompt.includes('--background'),
+      hasInstruction: prompt.includes('globals.css'),
+      hasAllWallComponents:
+        prompt.includes('/r/orb.json') &&
+        prompt.includes('/r/voice-button.json') &&
+        prompt.includes('/r/transcript-viewer.json') &&
+        prompt.includes('/r/message.json') &&
+        prompt.includes('/r/scrub-bar.json') &&
+        prompt.includes('/r/bar-visualizer.json')
+    };
+  });
+  check(
+    'copy-prompt payload is non-empty and complete',
+    promptCheck.length > 800 &&
+      promptCheck.hasInstall &&
+      promptCheck.hasCss &&
+      promptCheck.hasInstruction &&
+      promptCheck.hasAllWallComponents,
+    JSON.stringify({ ...promptCheck, length: promptCheck.length })
+  );
+
+  /* ---- The export CSS carries elevation when the preset does ---- */
+  const exportCheck = await page.evaluate(async () => {
+    const trigger = document.querySelector('button[aria-haspopup="menu"]');
+    trigger?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const items = [...document.querySelectorAll('[role="menuitemradio"]')];
+    const librariesItem = items.find((item) => item.textContent?.includes('Libraries'));
+    librariesItem?.click();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const pre = document.querySelector('[data-slot="studio-export-css"]');
+    const css = pre?.textContent ?? '';
+    return {
+      hasElevationComment: css.includes('Elevation'),
+      hasCardSlot: css.includes("[data-slot='card']"),
+      hasOverlaySlot: css.includes("[data-slot='select-content']"),
+      hasRingShadow: css.includes('0 0 0 1px rgba(0, 0, 0, 0.06)'),
+      hasCtaBlue: css.includes('#0071fc')
+    };
+  });
+  check(
+    'export CSS carries the elevation layer and exact libraries tokens',
+    exportCheck.hasElevationComment &&
+      exportCheck.hasCardSlot &&
+      exportCheck.hasOverlaySlot &&
+      exportCheck.hasRingShadow &&
+      exportCheck.hasCtaBlue,
+    JSON.stringify(exportCheck)
+  );
 
   check(
     'zero console errors across all theme swaps',

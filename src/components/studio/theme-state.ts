@@ -6,17 +6,35 @@
  * a color while six canvas loops run never re-renders a single component.
  */
 
-/** Every token the studio exposes, in export order. */
+/** Every token the studio exposes, in export order. This is the COMPLETE
+    contract the registry components consume — audited against the source:
+    surfaces, accents, brand (including the hover/active extensions Tapra's
+    button contract adds), destructive, the voice layer, orb. A preset that
+    cannot reach all of these leaks the host theme into the preview — the
+    limestone input borders that betrayed the first Libraries attempt. */
 export const TOKEN_KEYS = [
   '--background',
   '--foreground',
   '--card',
+  '--card-foreground',
+  '--popover',
+  '--popover-foreground',
   '--muted',
   '--muted-foreground',
+  '--secondary',
+  '--secondary-foreground',
+  '--accent',
+  '--accent-foreground',
   '--border',
+  '--input',
   '--primary',
   '--primary-foreground',
+  '--primary-hover',
+  '--primary-active',
   '--ring',
+  '--destructive',
+  '--destructive-foreground',
+  '--destructive-tint',
   '--voice-user',
   '--voice-user-foreground',
   '--voice-agent',
@@ -27,6 +45,114 @@ export const TOKEN_KEYS = [
 ] as const;
 
 export type TokenKey = (typeof TOKEN_KEYS)[number];
+
+/**
+ * The elevation layer — the second authored-CSS system, sibling to the shape
+ * system, born of an honest discovery: Tailwind v4 compiles shadow utilities
+ * to static values inside `--tw-shadow`, a registered `@property` with
+ * `inherits: false`. Overriding `--shadow-xs` on a theme scope changes
+ * NOTHING (verified live in Chromium) — so shadows cannot ride the token
+ * ladder the way colors and radii do. A preset that wants the layered soft
+ * depth of a libraries.dev or a Linear needs elevation written as scoped
+ * rules against the data-slot surface contract — exactly the mechanism the
+ * rectangular preset already uses for pill flattening.
+ *
+ * Two roles, mirroring how product surfaces actually ship:
+ * - `--shadow-card`: content cards on the page surface.
+ * - `--shadow-overlay`: floating chrome — popovers, pickers, dropdowns.
+ *
+ * A preset WITHOUT elevation declares nothing: stock component shadows stand
+ * (the shadcn default), which is what the docs site's own look does. The
+ * flat-versus-elevated decision is the preset's, never the component's.
+ */
+export interface Elevation {
+  card: string;
+  overlay: string;
+}
+
+export interface ModeElevation {
+  light?: Elevation;
+  dark?: Elevation;
+}
+
+/** Every surface the elevation layer reaches, in export order. Cards are
+    content surfaces (they may shadow); content stays hairline-flat only in
+    flat presets. Overlays float in every theme — the calibration question is
+    how warm/deep, never whether. */
+export const ELEVATION_CARD_SLOTS = ['card'] as const;
+
+export const ELEVATION_OVERLAY_SLOTS = [
+  'select-content',
+  'mic-selector-content',
+  'voice-picker-content'
+] as const;
+
+function scopedSelector(root: string | null, selector: string): string {
+  return root ? `${root} ${selector}` : `:root ${selector}`;
+}
+
+/**
+ * The elevation block for one mode, or the empty string when the preset is
+ * flat. `dark` selects on `.dark` in export and on the scope's own class in
+ * the studio: `#scope.dark` for live preview, `:root.dark` for consumer paste.
+ * Shadows ship inside the rules rather than as custom properties because the
+ * values are theme constants — a var indirection would pretend a tunability
+ * the utility layer cannot honor anyway.
+ */
+export function elevationCss(
+  root: string | null,
+  elevation: Elevation | undefined,
+  mode: 'light' | 'dark'
+): string {
+  if (!elevation) return '';
+  const modeRoot = mode === 'dark' ? (root ? `${root}.dark` : ':root.dark') : root;
+  const cardTargets = ELEVATION_CARD_SLOTS.map((slot) =>
+    scopedSelector(modeRoot, `[data-slot='${slot}']`)
+  );
+  const overlayTargets = ELEVATION_OVERLAY_SLOTS.map((slot) =>
+    scopedSelector(modeRoot, `[data-slot='${slot}']`)
+  );
+  return [
+    `/* Elevation — the shadow layer tokens cannot reach. Tailwind v4 compiles`,
+    `   shadow utilities to static --tw-shadow values (inherits: false), so a`,
+    `   theme scope cannot retune them; the layered depth below is written as`,
+    `   authored CSS against the same data-slot contract the radius preset uses.`,
+    `   Borders are declared structural elsewhere, so on elevated surfaces they`,
+    `   step back to transparent — the shadow's ring layer carries the edge and`,
+    `   the two never double. */`,
+    `${cardTargets.join(',\n')} {`,
+    `  border-color: transparent;`,
+    `  box-shadow: ${elevation.card};`,
+    `}`,
+    `${overlayTargets.join(',\n')} {`,
+    `  border-color: transparent;`,
+    `  box-shadow: ${elevation.overlay};`,
+    `}`
+  ].join('\n');
+}
+
+/**
+ * The complete surface-system stylesheet for one theme state: shape flattening
+ * (or the inverse restore) plus both modes of the elevation layer. This is the
+ * exact text the studio scope carries live AND what the export block appends —
+ * one composition, so the wall never lies about what ships.
+ */
+export function surfaceSystemCss(
+  root: string | null,
+  radius: number,
+  elevation: ModeElevation | null | undefined
+): string {
+  const blocks: string[] = [
+    flatteningEngaged(radius) ? flatteningCss(root) : root ? restoreCss(root) : ''
+  ];
+  if (elevation) {
+    const light = elevationCss(root, elevation.light, 'light');
+    const dark = elevationCss(root, elevation.dark, 'dark');
+    if (light) blocks.push(light);
+    if (dark) blocks.push(dark);
+  }
+  return blocks.filter(Boolean).join('\n\n');
+}
 
 export interface ModeTokens {
   light: Partial<Record<TokenKey, string>>;
@@ -42,6 +168,13 @@ export interface StudioTheme {
   /** Radius master in px; the scale below derives from it deterministically. */
   radius: number;
   colors: ModeTokens;
+  /**
+   * The preset's shadow truth. Not user-editable — color and radius edits
+   * diverge the preset name but KEEP the elevation, because "flat versus
+   * layered" is a structural decision orthogonal to a color tweak. A preset
+   * without elevation has null here and inherits stock component shadows.
+   */
+  elevation: ModeElevation | null;
 }
 
 /**
@@ -150,10 +283,6 @@ export const SHAPE_ENTRIES: ShapeEntry[] = [
     restore: 'calc(var(--radius, 0.5rem) - 2px)'
   }
 ];
-
-function scopedSelector(root: string | null, selector: string): string {
-  return root ? `${root} ${selector}` : `:root ${selector}`;
-}
 
 /**
  * The flattening block: pill- and thumb-shaped chrome squares with the
@@ -272,12 +401,18 @@ export function setDir(dir: StudioTheme['dir']) {
   commit({ ...current, dir });
 }
 
-export function applyPreset(name: string, radius: number, colors: ModeTokens) {
+export function applyPreset(
+  name: string,
+  radius: number,
+  colors: ModeTokens,
+  elevation: ModeElevation | null = null
+) {
   const current = getStudioTheme();
   commit({
     ...current,
     preset: name,
     radius,
+    elevation,
     colors: {
       light: { ...colors.light },
       dark: { ...colors.dark }

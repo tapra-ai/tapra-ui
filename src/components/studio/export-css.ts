@@ -1,5 +1,6 @@
 import {
   TOKEN_KEYS,
+  elevationCss,
   flatteningCss,
   flatteningEngaged,
   radiusWrites,
@@ -9,7 +10,7 @@ import {
   type TokenKey
 } from './theme-state';
 
-export { flatteningCss, restoreCss };
+export { elevationCss, flatteningCss, restoreCss };
 
 /**
  * The generated CSS — the studio's deliverable. A consumer pastes this block
@@ -65,6 +66,14 @@ export function generateThemeCss(theme: StudioTheme): string {
   if (flatteningEngaged(theme.radius)) {
     lines.push(``, flatteningCss(null));
   }
+  /* Elevation is exportable surface, not garnish: when the preset carries
+     shadows, the paste carries them verbatim, scoped to the same data-slot
+     contract the live preview uses. Unlayered author CSS beats the layered
+     utilities, so the paste wins without !important. */
+  const elevationLight = elevationCss(null, theme.elevation?.light, 'light');
+  const elevationDark = elevationCss(null, theme.elevation?.dark, 'dark');
+  if (elevationLight) lines.push(``, elevationLight);
+  if (elevationDark) lines.push(``, elevationDark);
   return lines.join('\n');
 }
 
