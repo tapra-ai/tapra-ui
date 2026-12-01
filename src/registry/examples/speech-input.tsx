@@ -219,7 +219,7 @@ export function SpeechInputEnterSubmit() {
             <div
               key={`${index}-${message.slice(0, 12)}`}
               dir='auto'
-              className='bg-muted w-fit max-w-full rounded-none px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap'
+              className='bg-muted w-fit max-w-full rounded-lg px-2.5 py-1.5 text-sm break-words whitespace-pre-wrap'
             >
               {message}
             </div>

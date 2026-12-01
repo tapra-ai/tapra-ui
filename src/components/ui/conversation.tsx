@@ -499,7 +499,7 @@ export function ConversationScrollButton({
           size='sm'
           onClick={scrollToBottom}
           aria-label={label}
-          className='border-border/60 -translate-y-full gap-1.5 rounded-none border shadow-lg active:scale-[0.96]'
+          className='border-border/60 -translate-y-full gap-1.5 rounded-full border shadow-lg active:scale-[0.96]'
         >
           {children ?? (
             <>

@@ -37,7 +37,7 @@ export interface WaveformProps extends HTMLAttributes<HTMLDivElement> {
   barWidth?: number;
   /** Gap between bars in CSS pixels. 0-16, default 2. */
   barGap?: number;
-  /** Corner radius per bar in CSS pixels. 0-8, default 0 (Tapra rectangular); raise up to 8 for rounded bars. */
+  /** Corner radius per bar in CSS pixels. 0-8, default 2. */
   barRadius?: number;
   /** Minimum bar height in CSS pixels, so silence still reads as a waveform. Default 3. */
   minBarHeight?: number;
@@ -167,7 +167,7 @@ export function Waveform({
 
   const widthBar = clampNumber(barWidth, 4, 1, 16);
   const widthGap = clampNumber(barGap, 2, 0, 16);
-  const radiusBar = clampNumber(barRadius, 0, 0, 8);
+  const radiusBar = clampNumber(barRadius, 2, 0, 8);
   const heightMin = clampNumber(minBarHeight, 3, 0, 32);
 
   const interactive = typeof onBarClick === 'function' && data.length > 0;
@@ -467,7 +467,7 @@ export function Waveform({
       aria-orientation='horizontal'
       dir='ltr'
       className={cn(
-        'relative cursor-pointer rounded-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        'relative cursor-pointer rounded-sm focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         className
       )}
       style={heightStyle}

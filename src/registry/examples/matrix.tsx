@@ -24,17 +24,17 @@ export const demoMeta = [
 ];
 
 const PRIMARY_BUTTON =
-  'bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold';
-const TOGGLE_BUTTON = 'rounded-none px-2.5 py-1 text-xs font-medium transition-colors';
+  'bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold';
+const TOGGLE_BUTTON = 'rounded-md px-2.5 py-1 text-xs font-medium transition-colors';
 
 /**
  * The LED housing every demo instance sits in: hairline border, inset depth,
- * sharp bezel. The matrix itself is unopinionated — the surface is the app's.
+ * rounded bezel. The matrix itself is unopinionated — the surface is the app's.
  */
 function Bezel({ children, color }: { children: ReactNode; color?: string }) {
   return (
     <div
-      className='border-border bg-card text-foreground inline-flex rounded-none border p-4 shadow-[inset_0_1px_3px_oklch(0_0_0/0.12)]'
+      className='border-border bg-card text-foreground inline-flex rounded-xl border p-4 shadow-[inset_0_1px_3px_oklch(0_0_0/0.12)]'
       style={color ? { color } : undefined}
     >
       {children}

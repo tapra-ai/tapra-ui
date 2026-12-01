@@ -22,14 +22,16 @@ import { Button } from '@/components/ui/button';
  *   single rtl: class — there is not one physical left/right in this file.
  * - The avatar rides the bottom of the bubble row (items-end), iMessage-style,
  *   and consecutive messages from the same sender form a GROUP automatically:
- *   the sibling selectors below tighten the vertical rhythm and hide every
- *   avatar but the last one in the run. No prop, no context, no bookkeeping —
- *   two adjacent Message elements with the same `from` ARE a group.
- * - Tapra rectangular: every bubble corner is sharp (rounded-none), so the
- *   sender-side cue is carried by color and alignment alone. The grouping
- *   data-attribute cascade below stays in place — it still drives rhythm and
- *   avatar visibility, and it is the hook a future theme re-attaches corner
- *   shaping to without touching the DOM.
+ *   the sibling selectors below tighten the vertical rhythm, zip the
+ *   sender-side corners into a cascade, and hide every avatar but the last
+ *   one in the run. No prop, no context, no bookkeeping — two adjacent
+ *   Message elements with the same `from` ARE a group.
+ * - Bubble corners are asymmetric on the sender side (xs) and large on the
+ *   outer side (2xl), the universal "whose message is this" cue. In a run,
+ *   the tail corner (xs, 2px) belongs to the LAST bubble only; the ones above
+ *   relax to sm (4px) so the zip reads as nested rather than squared-off.
+ *   Every corner is token-derived — a theme that zeroes `--radius` gets
+ *   rectangular bubbles with the cascade intact, no overrides needed.
  *
  * The grouping selectors assume the parent separates messages with the
  * standard gap-4 (16px): the compaction margin subtracts 12px of it, leaving
@@ -107,15 +109,26 @@ export function MessageContent({
           // text-pretty belongs on bubbles: chat messages are one to three
           // lines, where a single dangling word on the last line is the most
           // visible typographic defect there is.
-          'text-pretty rounded-none px-3.5 py-2',
+          'text-pretty rounded-2xl px-3.5 py-2',
           'group-data-[from=user]/message:bg-[var(--voice-user,var(--primary))] group-data-[from=user]/message:text-[var(--voice-user-foreground,var(--primary-foreground))]',
-          'group-data-[from=assistant]/message:bg-[var(--voice-agent,var(--muted))] group-data-[from=assistant]/message:text-[var(--voice-agent-foreground,var(--foreground))]'
-          // Tapra rectangular: the grouping corner cascade (rounded-ee-xs tail,
-          // sm relaxation mid-run) controlled radius only — with every corner
-          // sharp there is nothing left to shape, so the radius classes are
-          // gone. The data-attribute sibling architecture above stays: it is
-          // logical-corner aware (rounded-ee/es mirror themselves in RTL) and
-          // a theme that re-introduces radius re-hooks the cascade there.
+          'group-data-[from=assistant]/message:bg-[var(--voice-agent,var(--muted))] group-data-[from=assistant]/message:text-[var(--voice-agent-foreground,var(--foreground))]',
+          // The tail: sender-side bottom corner tightens to xs. Logical corner
+          // utilities (rounded-ee = end-end) mirror themselves in RTL — in an
+          // Arabic thread the user's tail moves to the bottom-left, which is
+          // exactly where it belongs.
+          'group-data-[from=user]/message:rounded-ee-xs',
+          'group-data-[from=assistant]/message:rounded-es-xs',
+          // Grouping, the cascade. Followed-by-same-sender: the tail relaxes
+          // from xs to sm (this bubble is not the end of the run). Preceded-
+          // by-same-sender: the sender-side TOP corner tightens to sm, so
+          // consecutive bubbles nest into each other instead of floating as
+          // two unrelated pills. (:has() is Baseline 2024; in older browsers
+          // the corners stay at their single-message values — a graceful
+          // degradation to the ungrouped look, never a break.)
+          '[[data-slot=message][data-from=user]:has(+[data-slot=message][data-from=user])_&]:rounded-ee-sm',
+          '[[data-slot=message][data-from=assistant]:has(+[data-slot=message][data-from=assistant])_&]:rounded-es-sm',
+          '[[data-slot=message][data-from=user]+[data-slot=message][data-from=user]_&]:rounded-se-sm',
+          '[[data-slot=message][data-from=assistant]+[data-slot=message][data-from=assistant]_&]:rounded-ss-sm'
         ],
         // Flat is for long-form prose: the 85% bubble cap makes no sense there.
         variant === 'flat' && 'max-w-full py-1',

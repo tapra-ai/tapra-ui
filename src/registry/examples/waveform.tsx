@@ -41,7 +41,7 @@ export function WaveformBasic() {
   const peaks = useMemo(() => demoPeaks(7, 180), []);
   return (
     <div className='text-foreground w-full max-w-xl'>
-      <Waveform data={peaks} />
+      <Waveform data={peaks} barRadius={0} />
     </div>
   );
 }
@@ -62,6 +62,7 @@ export function WaveformInteractive() {
         data={peaks}
         height={72}
         fadeEdges={false}
+        barRadius={0}
         className='text-foreground'
         onBarClick={(index) => setPosition(index)}
         label='Seek in demo audio'
@@ -84,23 +85,24 @@ export function WaveformTheming() {
     <div className='w-full max-w-xl space-y-5'>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Default (currentColor)</p>
-        <Waveform data={peaks} height={56} className='text-foreground' />
+        <Waveform data={peaks} height={56} barRadius={0} className='text-foreground' />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Utility class</p>
-        <Waveform data={peaks} height={56} className='text-primary' />
+        <Waveform data={peaks} height={56} barRadius={0} className='text-primary' />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Per-instance CSS variable</p>
         <Waveform
           data={peaks}
           height={56}
+          barRadius={0}
           style={{ ['--waveform-color' as string]: 'var(--info)' }}
         />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Explicit barColor prop (wins over all)</p>
-        <Waveform data={peaks} height={56} barColor='var(--destructive)' />
+        <Waveform data={peaks} height={56} barColor='var(--destructive)' barRadius={0} />
       </div>
     </div>
   );
@@ -121,21 +123,34 @@ export function WaveformDataShapes() {
         <p className='text-muted-foreground mb-1 text-xs'>
           640 peaks — downsampled, loud moments survive
         </p>
-        <Waveform data={dense} height={48} barWidth={2} barGap={1} className='text-foreground' />
+        <Waveform
+          data={dense}
+          height={48}
+          barWidth={2}
+          barGap={1}
+          barRadius={0}
+          className='text-foreground'
+        />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>
           12 peaks — upsampled into a smooth envelope, no steps
         </p>
-        <Waveform data={sparse} height={48} fadeEdges={false} className='text-foreground' />
+        <Waveform
+          data={sparse}
+          height={48}
+          fadeEdges={false}
+          barRadius={0}
+          className='text-foreground'
+        />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Silence — a visible flat baseline</p>
-        <Waveform data={silent} height={48} className='text-foreground' />
+        <Waveform data={silent} height={48} barRadius={0} className='text-foreground' />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Empty data — same baseline, no crash</p>
-        <Waveform data={[]} height={48} className='text-foreground' />
+        <Waveform data={[]} height={48} barRadius={0} className='text-foreground' />
       </div>
     </div>
   );
@@ -151,8 +166,8 @@ export function WaveformGeometry() {
         data={peaks}
         barWidth={width}
         barGap={gap}
-        // barRadius defaults to 0 (Tapra rectangular) — coupled to width here
-        // to demo the opt-in roundness knob alongside the other geometry.
+        // barRadius couples to width here to demo the roundness knob alongside
+        // the other geometry — at the default width this lands on the default 2.
         barRadius={Math.min(2, width / 2)}
         height={72}
         className='text-foreground'

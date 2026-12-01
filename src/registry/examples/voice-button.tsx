@@ -54,7 +54,7 @@ export function VoiceButtonMic() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card flex items-center gap-3 rounded-none border p-4'>
+      <div className='border-border bg-card flex items-center gap-3 rounded-xl border p-4'>
         <VoiceButton
           state={state}
           binding={binding}
@@ -104,7 +104,7 @@ export function VoiceButtonStates() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card flex items-center gap-3 rounded-none border p-4'>
+      <div className='border-border bg-card flex items-center gap-3 rounded-xl border p-4'>
         <VoiceButton
           state={state}
           label={state}
@@ -127,7 +127,7 @@ export function VoiceButtonStates() {
             type='button'
             aria-pressed={entry === state}
             onClick={() => setIndex(CYCLE.indexOf(entry))}
-            className={`h-7 rounded-none border px-2 text-xs ${
+            className={`h-7 rounded-md border px-2 text-xs ${
               entry === state
                 ? 'border-primary bg-primary text-primary-foreground'
                 : 'border-border text-muted-foreground'
@@ -156,7 +156,7 @@ export function VoiceButtonSizes() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-none border p-4'>
+      <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4'>
         <VoiceButton size='sm' state={state} onPress={() => undefined} />
         <VoiceButton size='default' state={state} onPress={() => undefined} />
         <VoiceButton size='lg' state={state} onPress={() => undefined} />
@@ -169,7 +169,7 @@ export function VoiceButtonSizes() {
             type='button'
             aria-pressed={entry === state}
             onClick={() => setState(entry)}
-            className={`h-7 rounded-none border px-2 text-xs ${
+            className={`h-7 rounded-md border px-2 text-xs ${
               entry === state
                 ? 'border-primary bg-primary text-primary-foreground'
                 : 'border-border text-muted-foreground'
@@ -194,7 +194,7 @@ export function VoiceButtonSurfaces() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-none border p-4'>
+      <div className='border-border bg-card flex flex-wrap items-center gap-3 rounded-xl border p-4'>
         <VoiceButton
           state={state}
           label='Press to speak'

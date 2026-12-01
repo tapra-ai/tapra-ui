@@ -35,7 +35,10 @@ export default async function ComponentPage({ params }: { params: Promise<{ slug
       <header className='space-y-3'>
         <div className='flex items-baseline gap-3'>
           <h1 className='font-display text-3xl tracking-tight'>{entry.name}</h1>
-          <span className='bg-muted text-muted-foreground rounded-none px-2 py-0.5 text-[11px] font-medium'>
+          <span
+            data-slot='docs-kind-chip'
+            className='bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] font-medium'
+          >
             {entry.tier === 'parity' ? 'component' : entry.kind}
           </span>
         </div>
@@ -47,7 +50,7 @@ export default async function ComponentPage({ params }: { params: Promise<{ slug
 
       <section className='space-y-3'>
         <h2 className='text-sm font-semibold'>Installation</h2>
-        <div className='border-border bg-muted flex items-center gap-2 rounded-none border px-3 py-2.5'>
+        <div className='border-border bg-muted flex items-center gap-2 rounded-lg border px-3 py-2.5'>
           <code dir='ltr' className='flex-1 overflow-x-auto font-mono text-xs whitespace-nowrap'>
             {install}
           </code>
@@ -64,7 +67,8 @@ export default async function ComponentPage({ params }: { params: Promise<{ slug
               <Link
                 key={dep}
                 href={`/${dep}`}
-                className='border-border bg-card hover:border-line-strong hover:bg-accent/50 rounded-none border px-2 py-0.5 font-mono text-[11px] transition-colors'
+                data-slot='docs-dep-chip'
+                className='border-border bg-card hover:border-line-strong hover:bg-accent/50 rounded-full border px-2 py-0.5 font-mono text-[11px] transition-colors'
               >
                 {dep}
               </Link>
@@ -77,7 +81,7 @@ export default async function ComponentPage({ params }: { params: Promise<{ slug
         <section className='space-y-3'>
           <h2 className='text-sm font-semibold'>Source</h2>
           {files.map((file) => (
-            <details key={file.target} className='group border-border rounded-none border'>
+            <details key={file.target} className='group border-border rounded-lg border'>
               <summary className='text-muted-foreground hover:text-foreground flex cursor-pointer items-center gap-2 px-3 py-2 text-xs font-medium select-none'>
                 <span className='transition-transform group-open:rotate-90 rtl:-scale-x-100'>
                   ▸

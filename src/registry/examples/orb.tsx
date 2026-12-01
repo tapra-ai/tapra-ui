@@ -22,7 +22,7 @@ const STATES: OrbAgentState[] = [
 ];
 
 const STATE_BUTTON =
-  'rounded-none px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
+  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
 
 /**
  * The state vocabulary, two ways: one large orb walking the states live —
@@ -144,7 +144,7 @@ export function OrbLive() {
       <button
         type='button'
         onClick={() => setActive((value) => !value)}
-        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
+        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
       >
         {active ? 'Stop microphone' : 'Start microphone'}
       </button>

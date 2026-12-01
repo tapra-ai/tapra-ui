@@ -89,7 +89,8 @@ export function ScrubBarPlayback() {
           aria-label={playing ? 'Pause' : 'Play'}
           aria-pressed={playing}
           onClick={() => setPlaying((previous) => !previous)}
-          className='bg-primary text-primary-foreground focus-visible:ring-ring/50 flex size-8 shrink-0 items-center justify-center rounded-none transition-colors focus-visible:ring-3 focus-visible:outline-none'
+          data-slot='demo-transport-play'
+          className='bg-primary text-primary-foreground focus-visible:ring-ring/50 flex size-8 shrink-0 items-center justify-center rounded-full transition-colors focus-visible:ring-3 focus-visible:outline-none'
         >
           {playing ? (
             <Pause className='size-3.5' fill='currentColor' aria-hidden='true' />

@@ -114,7 +114,7 @@ const CONVERSATION_BAR_CSS = `
 }
 [data-slot='conversation-bar-input']::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 0;
+  border-radius: 999px;
 }
 [data-slot='conversation-bar-input']::-webkit-scrollbar-track {
   background: transparent;
@@ -302,7 +302,7 @@ export function ConversationBar({
         // transition list includes box-shadow because the ring IS a shadow:
         // transition-colors alone would pop it in instantly instead of
         // letting it settle with the border.
-        'flex items-end gap-1 rounded-none border border-input bg-background p-1.5 transition-[color,background-color,border-color,box-shadow,opacity] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30',
+        'flex items-end gap-1 rounded-xl border border-input bg-background p-1.5 transition-[color,background-color,border-color,box-shadow,opacity] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 dark:bg-input/30',
         disabled && 'opacity-50',
         className
       )}

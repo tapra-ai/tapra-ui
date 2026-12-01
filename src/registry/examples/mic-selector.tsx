@@ -449,8 +449,8 @@ export function MicSelectorSimulation() {
             onClick={() => applyScenario(entry.id)}
             className={
               scenario === entry.id
-                ? 'bg-primary text-primary-foreground rounded-none px-2.5 py-1 text-xs font-medium transition-colors'
-                : 'bg-muted text-muted-foreground hover:text-foreground rounded-none px-2.5 py-1 text-xs font-medium transition-colors'
+                ? 'bg-primary text-primary-foreground rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
+                : 'bg-muted text-muted-foreground hover:text-foreground rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
             }
           >
             {entry.label}
@@ -461,7 +461,7 @@ export function MicSelectorSimulation() {
         <button
           type='button'
           onClick={toggleEarbuds}
-          className='bg-muted text-muted-foreground hover:text-foreground rounded-none px-2.5 py-1 text-xs font-medium transition-colors'
+          className='bg-muted text-muted-foreground hover:text-foreground rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
         >
           {earbudsPlugged ? '🔌 Unplug the earbuds' : '🎧 Plug in the earbuds'}
         </button>
@@ -474,7 +474,7 @@ export function MicSelectorSimulation() {
         </code>
       </p>
       {scenario !== 'real' && (
-        <p className='border-border bg-muted/50 text-muted-foreground m-0 rounded-none border px-2 py-1.5 text-xs leading-5'>
+        <p className='border-border bg-muted/50 text-muted-foreground m-0 rounded-md border px-2 py-1.5 text-xs leading-5'>
           Simulation active — mediaDevices is patched page-wide; the live demo above is affected
           until you switch back to Real devices. Streams are silent oscillators: the meter moves
           with no prompt and no hot mic. Each device has its own loudness, so switching mics while

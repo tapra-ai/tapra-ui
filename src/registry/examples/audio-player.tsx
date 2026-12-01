@@ -111,10 +111,10 @@ function useDemoAudio(seed = 42) {
 /** The full composition: waveform scrubber, transport, speed, volume, download. */
 export function AudioPlayerTransport() {
   const audio = useDemoAudio();
-  if (!audio) return <div className='bg-muted h-24 w-full max-w-xl animate-pulse rounded-none' />;
+  if (!audio) return <div className='bg-muted h-24 w-full max-w-xl animate-pulse rounded-lg' />;
   return (
     <div className='w-full max-w-xl space-y-2'>
-      <AudioPlayer src={audio.url} className='border-border bg-card rounded-none border p-4'>
+      <AudioPlayer src={audio.url} className='border-border bg-card rounded-xl border p-4'>
         <div className='flex items-center gap-3'>
           <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90'>
             {({ playing }) =>
@@ -148,7 +148,7 @@ export function AudioPlayerTransport() {
             href={audio.url}
             download='tapra-demo.wav'
             aria-label='Download'
-            className='hover:bg-muted inline-flex size-8 items-center justify-center rounded-none transition-colors'
+            className='hover:bg-muted inline-flex size-8 items-center justify-center rounded-md transition-colors'
           >
             <Download className='size-4' />
           </a>
@@ -165,11 +165,14 @@ export function AudioPlayerTransport() {
 /** Minimal composition: button, bar, time. */
 export function AudioPlayerCompact() {
   const audio = useDemoAudio(7);
-  if (!audio) return <div className='bg-muted h-12 w-full max-w-md animate-pulse rounded-none' />;
+  if (!audio) return <div className='bg-muted h-12 w-full max-w-md animate-pulse rounded-lg' />;
   return (
     <div className='w-full max-w-md'>
       <AudioPlayer src={audio.url}>
-        <div className='border-border bg-card flex items-center gap-2 rounded-none border py-1.5 ps-1 pe-2.5'>
+        <div
+          data-slot='demo-player-pill'
+          className='border-border bg-card flex items-center gap-2 rounded-full border py-1.5 ps-1 pe-2.5'
+        >
           <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90 size-8' />
           <AudioPlayerProgress />
           <AudioPlayerTime />
@@ -188,7 +191,7 @@ export function AudioPlayerDuel() {
   const first = useDemoAudio(13);
   const second = useDemoAudio(97);
   if (!first || !second) {
-    return <div className='bg-muted h-32 w-full max-w-xl animate-pulse rounded-none' />;
+    return <div className='bg-muted h-32 w-full max-w-xl animate-pulse rounded-lg' />;
   }
   return (
     <div className='w-full max-w-xl space-y-2'>
@@ -201,7 +204,7 @@ export function AudioPlayerDuel() {
             key={name}
             src={audio.url}
             label={`Audio player, ${name}`}
-            className='border-border bg-card rounded-none border p-3'
+            className='border-border bg-card rounded-xl border p-3'
           >
             <div className='mb-2 flex items-center gap-2'>
               <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90 size-8' />
@@ -243,13 +246,13 @@ export function AudioPlayerErrorState() {
     return () => URL.revokeObjectURL(url);
   }, []);
   if (!brokenUrl || !good) {
-    return <div className='bg-muted h-16 w-full max-w-md animate-pulse rounded-none' />;
+    return <div className='bg-muted h-16 w-full max-w-md animate-pulse rounded-lg' />;
   }
   return (
     <div className='w-full max-w-md space-y-2'>
       <AudioPlayer
         src={fixed ? good.url : brokenUrl}
-        className='border-border bg-card rounded-none border p-3'
+        className='border-border bg-card rounded-xl border p-3'
       >
         <AudioPlayerErrorBody />
       </AudioPlayer>
@@ -257,7 +260,7 @@ export function AudioPlayerErrorState() {
         <button
           type='button'
           onClick={() => setFixed((value) => !value)}
-          className='border-border hover:bg-muted rounded-none border px-2 py-1 text-xs transition-colors'
+          className='border-border hover:bg-muted rounded-md border px-2 py-1 text-xs transition-colors'
         >
           {fixed ? 'Break the source again' : 'Swap in a working clip'}
         </button>

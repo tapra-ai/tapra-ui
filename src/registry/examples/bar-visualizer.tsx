@@ -27,7 +27,7 @@ const STATES: VisualizerAgentState[] = [
 ];
 
 const STATE_BUTTON =
-  'rounded-none px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
+  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
 
 /**
  * The state vocabulary with zero audio input: each state paints its own
@@ -57,7 +57,7 @@ export function BarVisualizerStates() {
   return (
     <div className='flex w-full max-w-2xl flex-col items-center gap-6'>
       <div className='flex w-full flex-col items-center gap-3'>
-        <BarVisualizer state={state} seed={3} className='text-foreground h-24' />
+        <BarVisualizer state={state} seed={3} barRadius={0} className='text-foreground h-24' />
         <div className='flex flex-wrap justify-center gap-1.5'>
           {STATES.map((value) => (
             <button
@@ -84,7 +84,7 @@ export function BarVisualizerStates() {
       <div className='grid w-full grid-cols-1 gap-x-4 gap-y-5 sm:grid-cols-2'>
         {STATES.map((value) => (
           <div key={value} className='flex flex-col gap-1.5'>
-            <BarVisualizer state={value} seed={3} className='text-foreground h-12' />
+            <BarVisualizer state={value} seed={3} barRadius={0} className='text-foreground h-12' />
             <span className='text-muted-foreground text-center text-xs'>{value}</span>
           </div>
         ))}
@@ -112,26 +112,28 @@ export function BarVisualizerLive() {
 
   return (
     <div className='flex w-full max-w-xl flex-col items-center gap-4'>
-      <div className='border-border bg-card text-primary w-full rounded-none border p-4'>
+      <div className='border-border bg-card text-primary w-full rounded-lg border p-4'>
         <BarVisualizer
           binding={binding}
           state={active ? 'listening' : 'idle'}
           sensitivity={sensitivity}
+          barRadius={0}
           className='h-24'
         />
       </div>
-      <div className='border-border bg-card text-primary w-40 rounded-none border p-3'>
+      <div className='border-border bg-card text-primary w-40 rounded-lg border p-3'>
         <BarVisualizer
           binding={binding}
           state={active ? 'listening' : 'idle'}
           sensitivity={sensitivity}
+          barRadius={0}
           className='h-10'
         />
       </div>
       <button
         type='button'
         onClick={() => setActive((value) => !value)}
-        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
+        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
       >
         {active ? 'Stop microphone' : 'Start microphone'}
       </button>
@@ -196,17 +198,17 @@ export function BarVisualizerDataShapes() {
         <p className='text-muted-foreground mb-1 text-xs'>
           96 bands into ~60 bars — downsampled, formant spikes survive
         </p>
-        <BarVisualizer bands={dense} className='text-foreground h-16' />
+        <BarVisualizer bands={dense} barRadius={0} className='text-foreground h-16' />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>
           7 bands — upsampled into a smooth envelope, no steps
         </p>
-        <BarVisualizer bands={sparse} className='text-foreground h-16' />
+        <BarVisualizer bands={sparse} barRadius={0} className='text-foreground h-16' />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>Silence — a visible flat floor</p>
-        <BarVisualizer bands={silent} className='text-foreground h-16' />
+        <BarVisualizer bands={silent} barRadius={0} className='text-foreground h-16' />
       </div>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>
@@ -215,6 +217,7 @@ export function BarVisualizerDataShapes() {
         <BarVisualizer
           bands={dense}
           barCount={32}
+          barRadius={0}
           centerAlign={false}
           className='text-foreground h-16'
         />
@@ -236,7 +239,13 @@ export function BarVisualizerGeometry() {
 
   return (
     <div className='w-full max-w-xl space-y-4'>
-      <BarVisualizer bands={bands} barWidth={width} barGap={gap} className='text-foreground h-20' />
+      <BarVisualizer
+        bands={bands}
+        barWidth={width}
+        barGap={gap}
+        barRadius={0}
+        className='text-foreground h-20'
+      />
       <label className='text-muted-foreground flex items-center gap-3 text-xs'>
         Bar width
         <input
@@ -270,12 +279,13 @@ export function BarVisualizerGeometry() {
 
       <div className='grid grid-cols-1 gap-x-4 gap-y-4 pt-1 sm:grid-cols-3'>
         <div className='flex flex-col gap-1.5'>
-          <BarVisualizer bands={bands} className='text-primary h-12' />
+          <BarVisualizer bands={bands} barRadius={0} className='text-primary h-12' />
           <span className='text-muted-foreground text-center text-xs'>utility class</span>
         </div>
         <div className='flex flex-col gap-1.5'>
           <BarVisualizer
             bands={bands}
+            barRadius={0}
             className='h-12'
             style={{ ['--visualizer-color' as string]: 'var(--info)' }}
           />
@@ -285,10 +295,10 @@ export function BarVisualizerGeometry() {
           <BarVisualizer
             bands={bands}
             className='text-destructive h-12'
-            barRadius={3}
+            barRadius={0}
             centerAlign={false}
           />
-          <span className='text-muted-foreground text-center text-xs'>rounded bottom bars</span>
+          <span className='text-muted-foreground text-center text-xs'>square bottom bars</span>
         </div>
       </div>
       <p className='text-muted-foreground text-xs'>

@@ -175,7 +175,7 @@ const VOICE_PICKER_CSS = `
 [data-slot='voice-picker-eq'] > span {
   width: 2px;
   height: 11px;
-  border-radius: 0;
+  border-radius: 1px;
   background: currentColor;
   animation: tapra-voice-eq 0.9s ease-in-out infinite;
 }
@@ -493,21 +493,23 @@ export function VoicePicker({
               key={index}
               data-slot='voice-picker-skeleton'
               aria-hidden
-              className='border-border bg-card flex items-center gap-3 rounded-none border p-4'
+              className='border-border bg-card flex items-center gap-3 rounded-xl border p-4'
             >
-              {/* The disc stays circular: it stands in for the voice disc,
-                  which is keep-list. The text bars sharpen like all pills. */}
+              {/* The disc stands in for the voice disc — intrinsically
+                  circular, never flattened. The text bars are generic pills. */}
               <div
                 className='bg-muted size-10 shrink-0 animate-pulse rounded-full'
                 style={{ animationDelay: `${index * 90}ms` }}
               />
               <div className='min-w-0 flex-1 space-y-2'>
                 <div
-                  className='bg-muted h-3.5 w-2/5 animate-pulse rounded-none'
+                  data-slot='voice-picker-skeleton-line'
+                  className='bg-muted h-3.5 w-2/5 animate-pulse rounded-full'
                   style={{ animationDelay: `${index * 90 + 45}ms` }}
                 />
                 <div
-                  className='bg-muted/70 h-2.5 w-4/5 animate-pulse rounded-none'
+                  data-slot='voice-picker-skeleton-line'
+                  className='bg-muted/70 h-2.5 w-4/5 animate-pulse rounded-full'
                   style={{ animationDelay: `${index * 90 + 90}ms` }}
                 />
               </div>
@@ -516,7 +518,7 @@ export function VoicePicker({
         {empty && (
           <div
             data-slot='voice-picker-empty'
-            className='border-border col-[1/-1] flex flex-col items-center justify-center gap-2 rounded-none border border-dashed px-4 py-10 text-center'
+            className='border-border col-[1/-1] flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-10 text-center'
           >
             <AudioLines aria-hidden className='text-muted-foreground/60 size-5' />
             <p className='text-muted-foreground m-0 text-sm'>
@@ -571,7 +573,7 @@ export function VoicePicker({
             onClick={() => commit(voice.id)}
             style={{ '--card-index': index } as CSSProperties}
             className={cn(
-              'group/card relative flex cursor-pointer items-center gap-3 rounded-none border border-border bg-card p-4 text-start select-none',
+              'group/card relative flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-card p-4 text-start select-none',
               'transition-[background-color,border-color,scale] duration-150 outline-none',
               'hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50',
               'active:scale-[0.985] motion-reduce:active:scale-100'
@@ -684,7 +686,7 @@ export function VoicePicker({
                   <span
                     data-slot='voice-picker-check'
                     aria-hidden
-                    className='inline-flex size-5 shrink-0 items-center justify-center rounded-none bg-[var(--voice-accent,var(--primary))] text-[var(--voice-accent-foreground,var(--primary-foreground))]'
+                    className='inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--voice-accent,var(--primary))] text-[var(--voice-accent-foreground,var(--primary-foreground))]'
                   >
                     <Check className='size-3' strokeWidth={3} />
                   </span>

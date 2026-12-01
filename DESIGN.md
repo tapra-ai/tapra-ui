@@ -13,25 +13,57 @@ v4, React 19, Next.js. RTL-first and bidi-correct — the differentiator nobody
 else ships. All interactive logic is provider-agnostic: no API keys, no SDK,
 no backend assumptions.
 
-## The rectangular design language
+## Theme-neutral by default, brands live in presets
 
-**Tapra surfaces have square corners.** Cards, buttons, inputs, bubbles,
-chips, rails, thumbs, menus — `rounded-none`, hard-coded in component classes
-(not just zeroed tokens), so the rectangular look survives installation into a
-consumer project whose theme sets `--radius: 0.5rem`. The docs app additionally
-sets `--radius: 0` in globals.css for anything token-derived.
+**Shipped components carry no Tapra look.** Every radius is token-derived —
+`rounded-lg`/`md`/`sm` resolving against the consumer's `--radius` scale —
+or `rounded-full` on parts that are pill- or circle-shaped in the neutral
+theme. Out of the box, installed into a stock shadcn project (`--radius:
+0.5rem`), the registry renders rounded, the way ElevenLabs UI or shadcn
+itself renders. A component must never hard-code `rounded-none` or any other
+flat value to force a brand look: brand geometry is a THEME decision, and
+themes are CSS the consumer copies — not behavior baked into the component.
 
-The only elements that keep `rounded-full` are **intrinsically circular**:
+A brand look ships as a **preset**: a block of CSS a consumer pastes into
+their own stylesheet. The Tapra-rectangular preset lives at the end of the
+docs app's `src/app/globals.css`, annotated as copy-ready documentation. It
+has three mechanisms, each covering what the previous cannot:
 
-1. the orb disc and voice-disc visuals (they ARE circles),
-2. small avatar/person dots,
+1. `--radius: 0` plus explicit zeroing of the static scale steps
+   (`--radius-xs/xl/2xl/3xl/4xl`, which are static in Tailwind v4's default
+   theme). This flattens every token-derived radius — bubbles, cards,
+   buttons, inputs, the message grouping cascade — with no per-element work.
+   Negative `calc()` results clamp to zero per CSS Values 4, so derivation
+   chains never produce invalid declarations.
+2. `rounded-full` is not token-derived (`calc(infinity * 1px)`), so the
+   preset flattens pills and thumbs **by data-slot**: scrub/slider thumbs,
+   meter pills, chip pills, transport circles. The data-slot contract is
+   what makes this surgical rather than global.
+3. Fixed-pixel radii — arbitrary `rounded-[4px]`/`rounded-[2px]` and hard
+   px values in component-colocated CSS — cannot see tokens at all and get
+   their own lines in the preset table. (Bare `rounded` is a static 4px in
+   v4 and is therefore banned in shipped components: use `rounded-sm`,
+   which is the same 4px in the default theme but token-derived, so presets
+   can flatten it.)
+
+**The keep-list: intrinsically circular elements are never flattened, in any
+theme.** They stay `rounded-full` (or circular canvas) everywhere:
+
+1. the orb disc and voice-disc visuals (they ARE circles) — including the
+   voice-picker audition discs and their skeleton placeholders,
+2. avatars and speaker-initial circles,
 3. tiny status/presence dots (size ≤ size-2.5).
 
-Canvas bar radii (`barRadius` on waveform/live-waveform/bar-visualizer)
-default to `0`; the prop and roundRect path remain as an opt-in customization
-knob. Sharp corners must read as precision, not harshness: never drop the
-hairline border when dropping a radius, keep spacing optically balanced, and
-let crisp edges align to the grid.
+Everything else circular in the neutral theme — play/transport buttons,
+loading spinners, selection check circles — is a SHAPE, not an identity:
+it flattens with the preset like every pill.
+
+Canvas bar radii (`barRadius` on waveform/live-waveform/bar-visualizer) are
+pixel parameters, not CSS: their defaults are the neutral rounded look (2,
+1.5, and full-pill respectively) and a rectangular presentation passes
+`barRadius={0}` at the use site. Sharp corners must read as precision, not
+harshness: never drop the hairline border when dropping a radius, keep
+spacing optically balanced, and let crisp edges align to the grid.
 
 ## The five contracts
 
@@ -125,13 +157,13 @@ let crisp edges align to the grid.
 ## Registry layout
 
 ```
-ui/src/registry/
-  lib/voice-core.ts        # pure logic: bidi, time, scrub math, audio numerics
+ui/src/
+  lib/voice-core.ts          # pure logic: bidi, time, scrub math, audio numerics
   hooks/use-audio-analyser.ts
   hooks/use-stable-callback.ts
-  ui/<component>.tsx       # one file per component
-  blocks/voice-call/       # composed block
-  examples/                # docs-only demos (not shipped)
+  components/ui/<component>.tsx   # one file per component — the shipped sources
+  blocks/voice-call/         # composed block
+  registry/examples/         # docs-only demos (not shipped)
 ```
 
 Build (`scripts/build-registry.mjs`) inlines sources into `public/r/<name>.json`

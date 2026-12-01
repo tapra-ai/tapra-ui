@@ -102,7 +102,7 @@ const RESPONSE_STYLES = `
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
-  border-radius: 0;
+  border-radius: 2px;
   transition: text-decoration-color 150ms ease;
 }
 [data-slot='response'] a:hover,
@@ -152,9 +152,8 @@ const RESPONSE_STYLES = `
   50% { opacity: 0; }
 }
 
-/* — Code-block shell: a muted shell around a background-colored body.
-     Tapra rectangular: zero radius throughout, hairline borders carry the
-     precision. — */
+/* — Code-block shell: concentric radii (outer = inner + padding), a muted
+     shell around a background-colored body. — */
 [data-streamdown='code-block'] {
   position: relative;
   display: flex;
@@ -163,7 +162,7 @@ const RESPONSE_STYLES = `
   margin-block: 1em;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: calc(var(--radius, 0.5rem) + 4px);
   background: var(--muted);
 }
 [data-slot='response'] > [data-streamdown='code-block']:first-child { margin-block-start: 0; }
@@ -180,7 +179,7 @@ const RESPONSE_STYLES = `
   overflow-x: auto;
   padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
   background: var(--background);
   font-size: 0.8125em;
   line-height: 1.6;
@@ -257,7 +256,7 @@ const RESPONSE_STYLES = `
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
   background: color-mix(in oklab, var(--muted) 82%, transparent);
   backdrop-filter: blur(8px);
   opacity: 0;
@@ -283,7 +282,7 @@ const RESPONSE_STYLES = `
   width: 1.5rem;
   height: 1.5rem;
   padding: 0;
-  border-radius: 0;
+  border-radius: 4px;
   color: var(--muted-foreground);
   cursor: pointer;
   transition-property: color, background-color, transform;
@@ -320,7 +319,7 @@ const RESPONSE_STYLES = `
   margin-block: 1em;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: calc(var(--radius, 0.5rem) + 4px);
   background: var(--muted);
 }
 [data-slot='response'] > [data-streamdown='table-wrapper']:first-child { margin-block-start: 0; }
@@ -328,7 +327,7 @@ const RESPONSE_STYLES = `
 [data-streamdown='table-wrapper'] > div:last-child {
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
   background: var(--background);
 }
 [data-streamdown='table-wrapper'] table {
@@ -350,7 +349,7 @@ const RESPONSE_STYLES = `
   margin-block-start: 4px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: calc(var(--radius, 0.5rem) - 2px);
   background: var(--popover, var(--background));
   color: var(--popover-foreground, var(--foreground));
   box-shadow:
@@ -529,7 +528,7 @@ function ResponseCode({ node, className, children, ...props }: AnyComponentProps
       ...props,
       dir: 'ltr',
       className: cn(
-        'wrap-break-word box-decoration-clone rounded-none border border-border/70 bg-muted px-[0.3em] py-[0.1em] font-mono text-[0.875em]',
+        'wrap-break-word box-decoration-clone rounded-[4px] border border-border/70 bg-muted px-[0.3em] py-[0.1em] font-mono text-[0.875em]',
         className as string | undefined
       )
     },
