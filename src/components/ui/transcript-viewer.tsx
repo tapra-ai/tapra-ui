@@ -384,7 +384,7 @@ const WordSpan = memo(
             : undefined
         }
         className={cn(
-          'rounded px-0.5 py-0.5 wrap-break-word [unicode-bidi:isolate]',
+          'rounded-none px-0.5 py-0.5 wrap-break-word [unicode-bidi:isolate]',
           'transition-[color,background-color] duration-100',
           interactive &&
             'cursor-pointer hover:bg-[color-mix(in_oklab,var(--transcript-active,var(--primary))_12%,transparent)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
@@ -854,7 +854,7 @@ export function TranscriptViewer({
         aria-label={label}
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        className='focus-visible:ring-ring/40 max-h-full [scrollbar-gutter:stable] overflow-y-auto overscroll-contain rounded-md focus-visible:ring-2 focus-visible:outline-none'
+        className='focus-visible:ring-ring/40 max-h-full [scrollbar-gutter:stable] overflow-y-auto overscroll-contain rounded-none focus-visible:ring-2 focus-visible:outline-none'
       >
         <div ref={rootRef} className='space-y-5 text-base leading-7'>
           {turns.map((turn) => {
@@ -880,12 +880,12 @@ export function TranscriptViewer({
                     <span
                       data-slot='transcript-turn-lane'
                       aria-hidden='true'
-                      className='absolute inset-y-1 start-0 w-[3px] rounded-full bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_60%,transparent)]'
+                      className='absolute inset-y-1 start-0 w-[3px] rounded-none bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_60%,transparent)]'
                     />
                     <header className='mb-1.5 flex items-center gap-2 select-none'>
                       <span
                         data-slot='transcript-speaker-chip'
-                        className='inline-flex items-center gap-1.5 rounded-full bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_12%,transparent)] py-0.5 ps-1.5 pe-2.5'
+                        className='inline-flex items-center gap-1.5 rounded-none bg-[color-mix(in_oklab,var(--transcript-speaker,var(--muted-foreground))_12%,transparent)] py-0.5 ps-1 pe-2'
                       >
                         <bdi
                           aria-hidden='true'
@@ -1011,7 +1011,7 @@ export function TranscriptViewer({
             type='button'
             data-slot='transcript-follow'
             onClick={resumeFollow}
-            className='bg-primary text-primary-foreground focus-visible:ring-ring/50 pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full ps-2.5 pe-3.5 text-xs font-semibold shadow-lg transition-[transform,box-shadow] duration-150 hover:shadow-xl focus-visible:ring-3 focus-visible:outline-none active:scale-95 motion-reduce:transition-none'
+            className='bg-primary text-primary-foreground focus-visible:ring-ring/50 pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-none ps-2 pe-3 text-xs font-semibold shadow-lg transition-[transform,box-shadow] duration-150 hover:shadow-xl focus-visible:ring-3 focus-visible:outline-none active:scale-95 motion-reduce:transition-none'
           >
             <ArrowDown aria-hidden='true' className='size-3.5' />
             {followLabel}

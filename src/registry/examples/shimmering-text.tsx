@@ -25,7 +25,7 @@ export const demoMeta = [
  */
 export function ShimmeringTextBasic() {
   return (
-    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-xl border p-4'>
+    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-none border p-4'>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>
           LTR — sweep follows the reading direction
@@ -76,8 +76,8 @@ export function ShimmeringTextPhrases() {
   const phrase = PHRASES[index];
 
   return (
-    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-xl border p-4'>
-      <div className='bg-muted/40 flex items-center justify-center rounded-lg px-4 py-8'>
+    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-none border p-4'>
+      <div className='bg-muted/40 flex items-center justify-center rounded-none px-4 py-8'>
         <ShimmeringText key={index} text={phrase.text} className='text-sm font-medium' />
       </div>
       <div className='flex items-center justify-between gap-2'>
@@ -111,7 +111,7 @@ export function ShimmeringTextControls() {
   const [spread, setSpread] = useState(1);
 
   return (
-    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-xl border p-4'>
+    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-none border p-4'>
       <div className='space-y-3'>
         <div>
           <p className='text-muted-foreground mb-1 text-xs'>Current settings</p>
@@ -182,7 +182,7 @@ export function ShimmeringTextControls() {
  */
 export function ShimmeringTextEdges() {
   return (
-    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-xl border p-4'>
+    <div className='border-border bg-card w-full max-w-xl space-y-4 rounded-none border p-4'>
       <div>
         <p className='text-muted-foreground mb-1 text-xs'>
           Long text wrapping — one synchronized wave across all lines

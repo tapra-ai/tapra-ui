@@ -62,7 +62,12 @@
   --chart-3: #c58a1e;
   --chart-4: #6b7f3a;
   --chart-5: #b5606e;
-  --radius: 0.5rem;
+  /* Tapra is a rectangular design language: surfaces have square corners by
+     decree. Components additionally hard-code rounded-none so consumers with
+     rounded themes still get the Tapra look by default; this zero governs
+     anything token-derived that remains. Only intrinsically circular elements
+     (the orb disc, avatar dots, tiny status dots) keep rounded-full. */
+  --radius: 0;
 
   /* Semantic voice layer: what conversation, transcript and voice components
      reference. Aliases only — re-point these to theme a product in one place. */

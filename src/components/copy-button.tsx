@@ -19,7 +19,7 @@ export function CopyButton({ text, className }: { text: string; className?: stri
         });
       }}
       className={cn(
-        'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        'inline-flex size-7 items-center justify-center rounded-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         className
       )}
     >

@@ -106,7 +106,7 @@ export function ConversationBarLive() {
         Press it mid-speech to barge in. Press the mic again to end the session.
       </p>
       {log.length > 0 && (
-        <div className='border-border bg-card text-muted-foreground rounded-lg border p-2 text-xs'>
+        <div className='border-border bg-card text-muted-foreground rounded-none border p-2 text-xs'>
           {log.map((line, index) => (
             <p key={index} dir='auto' className='m-0 text-start whitespace-pre-wrap'>
               {line}
@@ -147,7 +147,7 @@ export function ConversationBarTyping() {
         and watch each line pick its own direction. The input grows up to five lines, then scrolls.
       </p>
       {sent.length > 0 && (
-        <div className='border-border bg-card space-y-2 rounded-lg border p-2'>
+        <div className='border-border bg-card space-y-2 rounded-none border p-2'>
           {sent.map((item, index) => (
             <p
               key={index}
@@ -204,7 +204,7 @@ export function ConversationBarStates() {
             type='button'
             aria-pressed={entry === state}
             onClick={() => setState(entry)}
-            className={`h-7 rounded-md border px-2 text-xs ${
+            className={`h-7 rounded-none border px-2 text-xs ${
               entry === state
                 ? 'border-primary bg-primary text-primary-foreground'
                 : 'border-border text-muted-foreground'
@@ -217,7 +217,7 @@ export function ConversationBarStates() {
           type='button'
           aria-pressed={disabled}
           onClick={() => setDisabled((value) => !value)}
-          className={`h-7 rounded-md border px-2 text-xs ${
+          className={`h-7 rounded-none border px-2 text-xs ${
             disabled
               ? 'border-primary bg-primary text-primary-foreground'
               : 'border-border text-muted-foreground'

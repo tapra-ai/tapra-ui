@@ -28,7 +28,7 @@ export function DocsSidebar() {
                       href={`/${entry.slug}`}
                       aria-current={active ? 'page' : undefined}
                       className={cn(
-                        'block rounded-md px-2 py-1.5 transition-colors',
+                        'block rounded-none px-2 py-1.5 transition-colors',
                         active
                           ? 'bg-accent font-medium text-accent-foreground'
                           : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'

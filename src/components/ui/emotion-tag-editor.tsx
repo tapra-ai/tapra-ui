@@ -215,7 +215,7 @@ export function EmotionTagEditor({
             type='button'
             title={tag.hint}
             onClick={() => insertTag(tag)}
-            className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-6 items-center rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+            className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-6 items-center rounded-none border px-1.5 text-[11px] font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
           >
             {tag.label ?? tag.tag}
           </button>
@@ -232,7 +232,7 @@ export function EmotionTagEditor({
         aria-label={labels?.editor ?? 'Script editor'}
         placeholder={placeholder ?? 'Write your script… [whisper] tags switch the delivery'}
         className={cn(
-          'w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 font-mono text-sm leading-6 transition-colors',
+          'w-full resize-y rounded-none border border-input bg-transparent px-3 py-2 font-mono text-sm leading-6 transition-colors',
           'placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none'
         )}
       />
@@ -242,7 +242,7 @@ export function EmotionTagEditor({
           data-slot='emotion-tag-editor-preview'
           dir='auto'
           aria-label={labels?.preview ?? 'Script preview'}
-          className='border-border bg-muted/40 rounded-lg border px-3 py-2 text-sm leading-7'
+          className='border-border bg-muted/40 rounded-none border px-3 py-2 text-sm leading-7'
         >
           {segments.map((segment) =>
             segment.kind === 'tag' ? (
@@ -258,7 +258,7 @@ export function EmotionTagEditor({
                     : `Remove [${segment.tag?.tag}]`
                 }
                 className={cn(
-                  'mx-0.5 inline-flex h-5 cursor-pointer items-center rounded-full px-2 align-middle text-[11px] font-semibold transition-colors',
+                  'mx-0.5 inline-flex h-5 cursor-pointer items-center rounded-none px-1.5 align-middle text-[11px] font-semibold transition-colors',
                   'focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none',
                   segment.unknown
                     ? 'bg-[var(--emotion-unknown-bg,var(--destructive-tint))] text-[var(--emotion-unknown-fg,var(--destructive))] line-through decoration-dotted'

@@ -56,7 +56,7 @@ export interface LiveWaveformProps extends HTMLAttributes<HTMLDivElement> {
   barWidth?: number;
   /** Gap in CSS px. 0-12, default 1. */
   barGap?: number;
-  /** Bar corner radius in CSS px. 0-6, default 1.5. */
+  /** Bar corner radius in CSS px. 0-6, default 0 (Tapra rectangular); raise up to 6 for rounded bars. */
   barRadius?: number;
   /** Minimum bar height in CSS px, so silence still reads as a waveform. Default 3. */
   minBarHeight?: number;
@@ -233,7 +233,7 @@ export function LiveWaveform({
   mode = 'scrolling',
   barWidth = 3,
   barGap = 1,
-  barRadius = 1.5,
+  barRadius = 0,
   minBarHeight = 3,
   sensitivity = 1,
   historySize = 120,

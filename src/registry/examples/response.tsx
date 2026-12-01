@@ -91,7 +91,7 @@ export function ResponseStreaming() {
     <div className='w-full max-w-xl space-y-3'>
       <div
         ref={scrollRef}
-        className='border-border bg-card h-72 overflow-y-auto rounded-xl border p-4'
+        className='border-border bg-card h-72 overflow-y-auto rounded-none border p-4'
       >
         <Response isAnimating={streaming} caret='block' className='text-sm'>
           {content}
@@ -101,7 +101,7 @@ export function ResponseStreaming() {
         <button
           type='button'
           onClick={start}
-          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
+          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
         >
           Replay stream
         </button>
@@ -119,7 +119,7 @@ export function ResponseStreaming() {
 export function ResponseStatic() {
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card rounded-xl border p-4'>
+      <div className='border-border bg-card rounded-none border p-4'>
         <Response className='text-sm'>
           {`الحجز متاعك مؤكد ✅
 
@@ -158,7 +158,7 @@ See you tonight — **نلقاوكم الليلة!**`}
 export function ResponseEdgeCases() {
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card max-h-96 overflow-y-auto rounded-xl border p-4'>
+      <div className='border-border bg-card max-h-96 overflow-y-auto rounded-none border p-4'>
         <Response className='text-sm'>
           {`### خطة الترحيل — migration plan
 

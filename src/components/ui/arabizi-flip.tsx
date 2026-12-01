@@ -135,7 +135,7 @@ export function ArabiziFlip({
                   result: convertStable(text, effective)
                 })
               }
-              className='bg-primary text-primary-foreground focus-visible:ring-ring/50 inline-flex h-7 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+              className='bg-primary text-primary-foreground focus-visible:ring-ring/50 inline-flex h-7 items-center rounded-none px-2.5 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
             >
               {labels?.convert ?? 'Convert'}
             </button>
@@ -149,7 +149,7 @@ export function ArabiziFlip({
               })
             }
             aria-label={labels?.swap ?? 'Flip conversion direction'}
-            className='border-border hover:bg-muted focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
+            className='border-border hover:bg-muted focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 rounded-none border px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none'
           >
             <ArrowLeftRight className='size-3.5 rtl:-scale-x-100' />
             {effective === 'to-arabic' ? 'Arabizi → عربي' : 'عربي → Arabizi'}
@@ -170,7 +170,7 @@ export function ArabiziFlip({
           dir='auto'
           placeholder={placeholder ?? 'nheb nrod 7yetna a7la…'}
           className={cn(
-            'w-full resize-y rounded-lg border border-input bg-transparent px-3 py-2 text-sm transition-colors',
+            'w-full resize-y rounded-none border border-input bg-transparent px-3 py-2 text-sm transition-colors',
             'placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 focus-visible:outline-none'
           )}
           {...textareaProps}
@@ -180,7 +180,7 @@ export function ArabiziFlip({
           dir={outputIsArabic ? 'rtl' : 'ltr'}
           aria-live='polite'
           className={cn(
-            'min-h-24 w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap transition-colors',
+            'min-h-24 w-full rounded-none border border-border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap transition-colors',
             outputIsArabic && 'text-base leading-8',
             // Frozen output gone stale (input edited after the manual commit)
             // must not read as a current answer.

@@ -30,10 +30,10 @@ export function PreviewFrame({
   return (
     <div
       data-slot='preview-frame'
-      className={cn('overflow-hidden rounded-xl border border-border', className)}
+      className={cn('overflow-hidden rounded-none border border-border', className)}
     >
       <div className='border-border bg-muted flex items-center gap-1 border-b px-2 py-1.5'>
-        <div className='border-border bg-background flex items-center rounded-md border p-0.5 text-[11px] font-medium'>
+        <div className='border-border bg-background flex items-center rounded-none border p-0.5 text-[11px] font-medium'>
           {(['ltr', 'rtl'] as const).map((value) => (
             <button
               key={value}
@@ -41,7 +41,7 @@ export function PreviewFrame({
               aria-pressed={dir === value}
               onClick={() => setDir(value)}
               className={cn(
-                'rounded px-2 py-0.5 uppercase transition-colors',
+                'rounded-none px-2 py-0.5 uppercase transition-colors',
                 dir === value
                   ? 'bg-selection text-selection-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -52,7 +52,7 @@ export function PreviewFrame({
           ))}
         </div>
         {allowThemeToggle && (
-          <div className='border-border bg-background flex items-center rounded-md border p-0.5 text-[11px] font-medium'>
+          <div className='border-border bg-background flex items-center rounded-none border p-0.5 text-[11px] font-medium'>
             {(['light', 'dark'] as const).map((value) => {
               const active = dark === (value === 'dark');
               return (
@@ -62,7 +62,7 @@ export function PreviewFrame({
                   aria-pressed={active}
                   onClick={() => setDark(value === 'dark')}
                   className={cn(
-                    'rounded px-2 py-0.5 capitalize transition-colors',
+                    'rounded-none px-2 py-0.5 capitalize transition-colors',
                     active
                       ? 'bg-selection text-selection-foreground'
                       : 'text-muted-foreground hover:text-foreground'

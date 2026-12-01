@@ -272,7 +272,7 @@ export function SubtitlesPreview({
           key={view.key}
           data-cue-index={index}
           className={cn(
-            'hidden max-w-full rounded-md px-3 py-1 text-center',
+            'hidden max-w-full rounded-none px-3 py-1 text-center',
             'data-[active]:block',
             'bg-[var(--subtitle-bg,rgba(0,0,0,0.72))] text-[var(--subtitle-color,#ffffff)]'
           )}

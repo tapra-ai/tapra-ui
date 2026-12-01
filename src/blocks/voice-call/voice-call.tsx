@@ -117,7 +117,7 @@ export function VoiceCall({
       data-slot='voice-call'
       data-state={state}
       className={cn(
-        'flex min-h-0 w-full flex-col overflow-hidden rounded-xl border border-border bg-card',
+        'flex min-h-0 w-full flex-col overflow-hidden rounded-none border border-border bg-card',
         className
       )}
       {...props}

@@ -615,7 +615,7 @@ export function AudioPlayerButton({
       aria-pressed={playing}
       aria-busy={loading || undefined}
       className={cn(
-        'relative inline-flex size-9 items-center justify-center rounded-full transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50',
+        'relative inline-flex size-9 items-center justify-center rounded-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50',
         className
       )}
       onClick={(event) => {
@@ -637,7 +637,7 @@ export function AudioPlayerButton({
         <span className='absolute inset-0 flex items-center justify-center' aria-hidden='true'>
           {/* currentColor throughout: the button may carry any fill (primary,
               outline, ghost) and the spinner belongs to its text color. */}
-          <span className='size-3.5 animate-spin rounded-full border-2 border-current/20 border-t-current motion-reduce:animate-none motion-reduce:opacity-60' />
+          <span className='size-3.5 animate-spin rounded-none border-2 border-current/20 border-t-current motion-reduce:animate-none motion-reduce:opacity-60' />
         </span>
       ) : null}
     </button>
@@ -896,7 +896,7 @@ export function AudioPlayerSpeed({
       aria-label={`Playback speed: ${playbackRate}x. Activate to change.`}
       dir='ltr'
       className={cn(
-        'inline-flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium tabular-nums transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        'inline-flex h-7 items-center justify-center rounded-none px-2 text-xs font-medium tabular-nums transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         className
       )}
       onClick={(event) => {
@@ -955,7 +955,7 @@ export function AudioPlayerMuteButton({
       aria-label={silent ? 'Unmute' : 'Mute'}
       aria-pressed={silent}
       className={cn(
-        'inline-flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        'inline-flex size-8 items-center justify-center rounded-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         className
       )}
       onClick={(event) => {

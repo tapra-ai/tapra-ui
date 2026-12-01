@@ -75,7 +75,7 @@ export interface BarVisualizerProps extends HTMLAttributes<HTMLDivElement> {
   barWidth?: number;
   /** Gap between bars in CSS pixels. 0-12, default 3. */
   barGap?: number;
-  /** Corner radius per bar in CSS pixels, 0-8. Omit for full pills (half the bar width). */
+  /** Corner radius per bar in CSS pixels, 0-8, default 0 (Tapra rectangular); raise up to 8 for rounded bars (half the bar width for full pills). */
   barRadius?: number;
   /** Minimum bar height as a fraction of the track, 0-0.5. Default 0.08. */
   minHeight?: number;
@@ -226,7 +226,7 @@ export function BarVisualizer({
 
   const widthBar = clampNumber(barWidth, 4, 1, 16);
   const widthGap = clampNumber(barGap, 3, 0, 12);
-  const radiusBar = barRadius === undefined ? undefined : clampNumber(barRadius, 1, 0, 8);
+  const radiusBar = clampNumber(barRadius, 0, 0, 8);
   const minRatio = clampNumber(minHeight, 0.08, 0, 0.5);
   const gain = clampNumber(sensitivity, 1, 0.1, 8);
   const resolution = Math.round(clampNumber(fftBands, 48, 8, 256));
@@ -467,7 +467,7 @@ export function BarVisualizer({
       const barHeight = magnitude * height * HEIGHT_FILL;
       const x = bar * stride + Math.max(0, (stride - drawnWidth) / 2);
       const y = inputs.centerAlign ? (height - barHeight) / 2 : height - barHeight;
-      const radius = Math.min(inputs.radiusBar ?? drawnWidth / 2, drawnWidth / 2, barHeight / 2);
+      const radius = Math.min(inputs.radiusBar, drawnWidth / 2, barHeight / 2);
       // Alpha carries the energy too: loud bars lift forward, quiet bars sink.
       context.globalAlpha = 0.32 + clamp01(next) * 0.68;
       if (radius > 0 && typeof context.roundRect === 'function') {

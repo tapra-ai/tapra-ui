@@ -381,7 +381,7 @@ function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; 
           ref={(element) => {
             barRefs.current[index] = element;
           }}
-          className='h-full w-[3px] origin-center rounded-full bg-[var(--voice-user,var(--primary))]'
+          className='h-full w-[3px] origin-center rounded-none bg-[var(--voice-user,var(--primary))]'
           style={{ transform: 'scaleY(0.25)' }}
         />
       ))}
@@ -689,7 +689,7 @@ export function SpeechInput({
         // are unaffected — Space/Enter never produce a mousedown.
         onMouseDown={(event) => event.preventDefault()}
         className={cn(
-          'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md',
+          'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-none',
           // Explicit property list only: color/background for the hover tint,
           // scale for the press feedback. transform is untouched — it carries
           // the vertical centering and must never transition.
@@ -723,7 +723,7 @@ export function SpeechInput({
           {binding?.node ? (
             <LevelBars binding={binding} active={dictation.dictating} />
           ) : (
-            <span aria-hidden='true' className='size-2 rounded-[2px] bg-current' />
+            <span aria-hidden='true' className='size-2 rounded-none bg-current' />
           )}
         </span>
       </button>

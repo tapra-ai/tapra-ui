@@ -151,6 +151,8 @@ export function WaveformGeometry() {
         data={peaks}
         barWidth={width}
         barGap={gap}
+        // barRadius defaults to 0 (Tapra rectangular) — coupled to width here
+        // to demo the opt-in roundness knob alongside the other geometry.
         barRadius={Math.min(2, width / 2)}
         height={72}
         className='text-foreground'

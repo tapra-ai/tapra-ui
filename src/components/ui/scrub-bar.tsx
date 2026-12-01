@@ -296,7 +296,7 @@ export function ScrubBarTrack({
       aria-valuetext={formatClock(ariaNow)}
       aria-disabled={disabled || undefined}
       className={cn(
-        'group/track relative h-6 w-full cursor-pointer touch-pan-y rounded-full select-none',
+        'group/track relative h-6 w-full cursor-pointer touch-pan-y rounded-none select-none',
         'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
         disabled && 'pointer-events-none opacity-50',
         className
@@ -334,7 +334,7 @@ export function ScrubBarRail({ className, ...props }: HTMLAttributes<HTMLDivElem
     <div
       data-slot='scrub-bar-rail'
       className={cn(
-        'pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted',
+        'pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-none bg-muted',
         'transition-transform duration-150 ease-out motion-reduce:transition-none',
         'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
         className
@@ -353,7 +353,7 @@ export function ScrubBarProgress({ className, ...props }: HTMLAttributes<HTMLDiv
       data-slot='scrub-bar-progress'
       ref={progressRef}
       className={cn(
-        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-primary',
+        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-none bg-primary',
         'transition-transform duration-150 ease-out motion-reduce:transition-none',
         'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
         className
@@ -387,7 +387,7 @@ export function ScrubBarBuffered({ time = 0, className, ...props }: ScrubBarBuff
       data-slot='scrub-bar-buffered'
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-muted-foreground/25',
+        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-none bg-muted-foreground/25',
         'transition-transform duration-150 ease-out motion-reduce:transition-none',
         'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
         className
@@ -399,10 +399,11 @@ export function ScrubBarBuffered({ time = 0, className, ...props }: ScrubBarBuff
 }
 
 /**
- * The grab handle. Position is written imperatively during drags. At rest it
- * is a small dot on the rail; it grows to full size under hover, focus or
- * drag, and lifts its shadow while a drag is open — the same idiom YouTube
- * and pro editors use so the transport reads quiet until the hand arrives.
+ * The grab handle. Position is written imperatively during drags. Tapra
+ * rectangular: at rest it is a small sharp SQUARE marker on the rail; it
+ * grows to full size under hover, focus or drag, and lifts its shadow while
+ * a drag is open — the same bloom idiom YouTube and pro editors use so the
+ * transport reads quiet until the hand arrives.
  */
 export function ScrubBarThumb({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   const { thumbRef, value, duration } = useScrubBar('ScrubBarThumb');
@@ -413,7 +414,7 @@ export function ScrubBarThumb({ className, ...props }: HTMLAttributes<HTMLDivEle
       ref={thumbRef}
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary shadow-md',
+        'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-none border-2 border-background bg-primary shadow-md',
         'scale-[0.6] transition-[scale,box-shadow] duration-150 ease-out motion-reduce:transition-none',
         'pointer-fine:group-hover/track:scale-100 group-focus-visible/track:scale-100 group-data-[dragging=true]/track:scale-100 group-data-[dragging=true]/track:shadow-lg',
         className

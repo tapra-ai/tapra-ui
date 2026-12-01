@@ -462,7 +462,7 @@ function MicLevelMeter({
       data-state='silent'
       ref={rootRef}
       className={cn(
-        'group/meter relative h-1.5 flex-1 overflow-visible rounded-full bg-muted',
+        'group/meter relative h-1.5 flex-1 overflow-visible rounded-none bg-muted',
         className
       )}
     >
@@ -471,17 +471,17 @@ function MicLevelMeter({
           physical direction (unlike media time), so logical it is. Clipping
           recolors fill and tick through the data attribute: state is data,
           CSS does the reacting. */}
-      <div className='absolute inset-0 overflow-hidden rounded-full'>
+      <div className='absolute inset-0 overflow-hidden rounded-none'>
         <div
           ref={fillRef}
-          className='group-data-[clipping]/meter:bg-destructive h-full rounded-full bg-[var(--voice-user,var(--primary))] transition-colors duration-150'
+          className='group-data-[clipping]/meter:bg-destructive h-full rounded-none bg-[var(--voice-user,var(--primary))] transition-colors duration-150'
           style={{ width: '0%' }}
         />
       </div>
       <div
         ref={peakRef}
         aria-hidden='true'
-        className='bg-foreground/70 group-data-[clipping]/meter:bg-destructive absolute top-0 h-full w-px -translate-x-1/2 rounded-full opacity-0'
+        className='bg-foreground/70 group-data-[clipping]/meter:bg-destructive absolute top-0 h-full w-px -translate-x-1/2 rounded-none opacity-0'
         style={{ insetInlineStart: '0%' }}
       />
       <span ref={announcerRef} role='status' aria-live='polite' className='sr-only' />
@@ -854,7 +854,7 @@ export function MicSelector({
                 type='button'
                 data-slot='mic-selector-retry'
                 onClick={retryUnlock}
-                className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-7 items-center self-start rounded-md border bg-transparent px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97]'
+                className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-7 items-center self-start rounded-none border bg-transparent px-2 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97]'
               >
                 {labels?.tryAgain ?? 'Try again'}
               </button>

@@ -148,7 +148,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Chat message primitives, user/agent aligned, bidi-correct',
     description:
-      'Composable chat bubble with iMessage-grade anatomy: asymmetric tail corners, automatic grouping of consecutive same-sender runs (tightened rhythm, per-run avatars), delivery-state timestamps (sending → sent → delivered → read → error), and hover-revealed actions. Text direction re-resolves per paragraph — a Derja message and a French message share one thread, each correctly aligned, tails on the correct side in RTL. Zero client JavaScript.'
+      'Composable chat bubble with conversation-grade anatomy: automatic grouping of consecutive same-sender runs (tightened rhythm, per-run avatars), delivery-state timestamps (sending → sent → delivered → read → error), and hover-revealed actions. Text direction re-resolves per paragraph — a Derja message and a French message share one thread, each correctly aligned on the correct side in RTL. Zero client JavaScript.'
   },
   {
     slug: 'conversation',

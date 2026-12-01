@@ -123,7 +123,7 @@ export function ConversationStreaming() {
 
   return (
     <div className='w-full max-w-xl space-y-2'>
-      <Conversation className='border-border bg-card h-80 rounded-xl border'>
+      <Conversation className='border-border bg-card h-80 rounded-none border'>
         <ConversationContent>
           {settled.map((message, index) => (
             <Message key={`${cycle}-${index}`} from={message.from}>
@@ -158,7 +158,7 @@ export function ConversationStreaming() {
             setStreamed('');
             setCycle((value) => value + 1);
           }}
-          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
+          className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
         >
           Replay stream
         </button>
@@ -189,7 +189,7 @@ function LateMediaTile({ seed }: { seed: string }) {
   return (
     <span
       data-slot='demo-late-media'
-      className='bg-muted text-muted-foreground border-border mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed text-xs transition-[height] duration-500'
+      className='bg-muted text-muted-foreground border-border mt-2 flex w-full items-center justify-center gap-1.5 rounded-none border border-dashed text-xs transition-[height] duration-500'
       style={{ height: grown ? 120 : 28 }}
     >
       <ImageIcon className='size-3.5' aria-hidden='true' />
@@ -201,7 +201,7 @@ function LateMediaTile({ seed }: { seed: string }) {
 /** The zero-message surface. */
 export function ConversationEmpty() {
   return (
-    <Conversation className='border-border bg-card h-64 w-full max-w-xl rounded-xl border'>
+    <Conversation className='border-border bg-card h-64 w-full max-w-xl rounded-none border'>
       <ConversationEmptyState
         icon={<MessageSquare />}
         title='ابدا المحادثة'

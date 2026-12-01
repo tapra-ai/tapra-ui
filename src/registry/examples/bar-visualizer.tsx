@@ -27,7 +27,7 @@ const STATES: VisualizerAgentState[] = [
 ];
 
 const STATE_BUTTON =
-  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
+  'rounded-none px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
 
 /**
  * The state vocabulary with zero audio input: each state paints its own
@@ -112,7 +112,7 @@ export function BarVisualizerLive() {
 
   return (
     <div className='flex w-full max-w-xl flex-col items-center gap-4'>
-      <div className='border-border bg-card text-primary w-full rounded-lg border p-4'>
+      <div className='border-border bg-card text-primary w-full rounded-none border p-4'>
         <BarVisualizer
           binding={binding}
           state={active ? 'listening' : 'idle'}
@@ -120,7 +120,7 @@ export function BarVisualizerLive() {
           className='h-24'
         />
       </div>
-      <div className='border-border bg-card text-primary w-40 rounded-lg border p-3'>
+      <div className='border-border bg-card text-primary w-40 rounded-none border p-3'>
         <BarVisualizer
           binding={binding}
           state={active ? 'listening' : 'idle'}
@@ -131,7 +131,7 @@ export function BarVisualizerLive() {
       <button
         type='button'
         onClick={() => setActive((value) => !value)}
-        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
+        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold'
       >
         {active ? 'Stop microphone' : 'Start microphone'}
       </button>
@@ -285,10 +285,10 @@ export function BarVisualizerGeometry() {
           <BarVisualizer
             bands={bands}
             className='text-destructive h-12'
-            barRadius={0}
+            barRadius={3}
             centerAlign={false}
           />
-          <span className='text-muted-foreground text-center text-xs'>square bottom bars</span>
+          <span className='text-muted-foreground text-center text-xs'>rounded bottom bars</span>
         </div>
       </div>
       <p className='text-muted-foreground text-xs'>

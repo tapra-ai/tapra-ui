@@ -13,9 +13,9 @@ export const demoMeta = [
 
 type Mode = 'scrolling' | 'static';
 
-const TOGGLE_BUTTON = 'rounded-md px-2.5 py-1 text-xs font-medium transition-colors';
+const TOGGLE_BUTTON = 'rounded-none px-2.5 py-1 text-xs font-medium transition-colors';
 const PRIMARY_BUTTON =
-  'bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold';
+  'bg-primary text-primary-foreground inline-flex h-8 items-center rounded-none px-3 text-xs font-semibold';
 
 function ModeToggle({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
   return (
@@ -49,7 +49,7 @@ export function LiveWaveformMic() {
 
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card text-primary rounded-lg border p-4'>
+      <div className='border-border bg-card text-primary rounded-none border p-4'>
         <LiveWaveform binding={binding} mode={mode} sensitivity={sensitivity} height={72} />
       </div>
       <div className='flex flex-wrap items-center gap-3'>
@@ -92,7 +92,7 @@ export function LiveWaveformProcessing() {
   const [mode, setMode] = useState<Mode>('static');
   return (
     <div className='w-full max-w-xl space-y-3'>
-      <div className='border-border bg-card text-primary rounded-lg border p-4'>
+      <div className='border-border bg-card text-primary rounded-none border p-4'>
         <LiveWaveform processing={processing} mode={mode} height={72} seed={2} />
       </div>
       <div className='flex flex-wrap items-center gap-3'>
@@ -128,7 +128,7 @@ export function LiveWaveformModes() {
         <p className='text-muted-foreground mb-1 text-xs'>
           scrolling — amplitude tape, continuous slide, newest on the right
         </p>
-        <div className='border-border bg-card text-primary rounded-lg border p-3'>
+        <div className='border-border bg-card text-primary rounded-none border p-3'>
           <LiveWaveform binding={binding} mode='scrolling' height={64} />
         </div>
       </div>
@@ -136,7 +136,7 @@ export function LiveWaveformModes() {
         <p className='text-muted-foreground mb-1 text-xs'>
           static — mirrored spectrum, spike-preserving buckets
         </p>
-        <div className='border-border bg-card text-primary rounded-lg border p-3'>
+        <div className='border-border bg-card text-primary rounded-none border p-3'>
           <LiveWaveform binding={binding} mode='static' height={64} />
         </div>
       </div>

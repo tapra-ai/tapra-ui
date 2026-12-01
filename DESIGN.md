@@ -13,6 +13,26 @@ v4, React 19, Next.js. RTL-first and bidi-correct — the differentiator nobody
 else ships. All interactive logic is provider-agnostic: no API keys, no SDK,
 no backend assumptions.
 
+## The rectangular design language
+
+**Tapra surfaces have square corners.** Cards, buttons, inputs, bubbles,
+chips, rails, thumbs, menus — `rounded-none`, hard-coded in component classes
+(not just zeroed tokens), so the rectangular look survives installation into a
+consumer project whose theme sets `--radius: 0.5rem`. The docs app additionally
+sets `--radius: 0` in globals.css for anything token-derived.
+
+The only elements that keep `rounded-full` are **intrinsically circular**:
+
+1. the orb disc and voice-disc visuals (they ARE circles),
+2. small avatar/person dots,
+3. tiny status/presence dots (size ≤ size-2.5).
+
+Canvas bar radii (`barRadius` on waveform/live-waveform/bar-visualizer)
+default to `0`; the prop and roundRect path remain as an opt-in customization
+knob. Sharp corners must read as precision, not harshness: never drop the
+hairline border when dropping a radius, keep spacing optically balanced, and
+let crisp edges align to the grid.
+
 ## The five contracts
 
 ### 1. Customization without breakage
