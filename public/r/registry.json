@@ -165,10 +165,9 @@
       "hidden": false,
       "dependencies": ["lucide-react"],
       "registryDependencies": [
-        "input",
         "button",
         "https://ui.tapra.tn/r/voice-button.json",
-        "https://ui.tapra.tn/r/use-stable-callback.json",
+        "https://ui.tapra.tn/r/voice-core.json",
         "https://ui.tapra.tn/r/use-audio-analyser.json"
       ]
     },
@@ -176,7 +175,7 @@
       "name": "response",
       "type": "registry:ui",
       "hidden": false,
-      "dependencies": ["streamdown"],
+      "dependencies": ["streamdown", "@streamdown/code"],
       "registryDependencies": []
     },
     {
@@ -252,7 +251,7 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": [],
-      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json", "badge"]
+      "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json"]
     },
     {
       "name": "voice-call",
@@ -261,7 +260,6 @@
       "dependencies": ["lucide-react"],
       "registryDependencies": [
         "https://ui.tapra.tn/r/orb.json",
-        "https://ui.tapra.tn/r/conversation.json",
         "https://ui.tapra.tn/r/conversation-bar.json",
         "https://ui.tapra.tn/r/transcript-viewer.json",
         "https://ui.tapra.tn/r/voice-core.json",
