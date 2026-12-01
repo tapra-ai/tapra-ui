@@ -13,7 +13,9 @@ import {
   buildSpeakerTurns,
   clamp01,
   clampValue,
+  downsamplePeaks,
   endsSentence,
+  extractCompleteSentences,
   firstStrongDirection,
   formatClock,
   formatClockPrecise,
@@ -367,6 +369,88 @@ test('peakDecay: rises instantly, falls at decay rate', () => {
   assert.equal(peakDecay(0.2, 0.9, 0.1), 0.9);
   assert.equal(peakDecay(0.9, 0.2, 0.1), 0.8);
   assert.equal(peakDecay(0.25, 0.2, 0.1), 0.2); // never below target
+});
+
+/* ------------------------------ sentence extraction ---------------------- */
+
+test('extractCompleteSentences: complete sentences extract, tail stays unconsumed', () => {
+  const { sentences, consumed } = extractCompleteSentences('Hello there. How are');
+  assert.deepEqual(sentences, ['Hello there.']);
+  assert.equal(consumed, 'Hello there. '.length);
+});
+
+test('extractCompleteSentences: end-of-input closes the final sentence', () => {
+  const { sentences } = extractCompleteSentences('First. Second.');
+  assert.deepEqual(sentences, ['First.', 'Second.']);
+});
+
+test('extractCompleteSentences: mid-token dots never split (3.5, api.md)', () => {
+  const { sentences, consumed } = extractCompleteSentences('The price is 3.5 dinars. Done');
+  assert.deepEqual(sentences, ['The price is 3.5 dinars.']);
+  assert.equal(consumed, 'The price is 3.5 dinars. '.length);
+  // No sentence boundary inside "api.md" at all.
+  assert.deepEqual(extractCompleteSentences('see api.md for details').sentences, []);
+});
+
+test('extractCompleteSentences: Arabic punctuation terminates sentences', () => {
+  const { sentences } = extractCompleteSentences('شنوة؟ ماشي. باهي');
+  assert.deepEqual(sentences, ['شنوة؟', 'ماشي.']);
+});
+
+test('extractCompleteSentences: terminator runs and closers belong to their sentence', () => {
+  const { sentences } = extractCompleteSentences('really?! yes');
+  assert.deepEqual(sentences, ['really?!']);
+  const quoted = extractCompleteSentences('قال "مرحبا." ثم');
+  assert.deepEqual(quoted.sentences, ['قال "مرحبا."']);
+});
+
+test('extractCompleteSentences: empty and whitespace input extract nothing', () => {
+  assert.deepEqual(extractCompleteSentences(''), { sentences: [], consumed: 0 });
+  assert.deepEqual(extractCompleteSentences('   '), { sentences: [], consumed: 0 });
+});
+
+test('extractCompleteSentences: whitespace-less runaway flushes whole past the cap', () => {
+  const runaway = 'x'.repeat(700);
+  const { sentences, consumed } = extractCompleteSentences(runaway);
+  assert.deepEqual(sentences, [runaway]);
+  assert.equal(consumed, 700);
+  // But a capped-length sentence WITH whitespace keeps waiting for its end.
+  assert.deepEqual(extractCompleteSentences('word '.repeat(200).trim()).sentences, []);
+});
+
+/* ------------------------------ peak downsampling ------------------------ */
+
+test('downsamplePeaks: shorter input passes through as a copy', () => {
+  const input = [0.1, 0.5, 0.2];
+  const output = downsamplePeaks(input, 8);
+  assert.deepEqual(output, input);
+  assert.notEqual(output, input, 'must be a copy, not the same array');
+});
+
+test('downsamplePeaks: loud moments survive compression', () => {
+  // 100 peaks, one loud spike inside a bucket: the spike must survive.
+  const input = Array.from({ length: 100 }, () => 0.1);
+  input[23] = 1;
+  const output = downsamplePeaks(input, 10);
+  assert.equal(output.length, 10);
+  assert.ok(output.includes(1), 'the loudest peak survived its bucket');
+});
+
+test('downsamplePeaks: exact length and output shape', () => {
+  const input = Array.from({ length: 37 }, (_, index) => index / 37);
+  for (const target of [4, 16, 36, 37, 64]) {
+    const output = downsamplePeaks(input, target);
+    assert.equal(output.length, Math.min(target, input.length));
+    for (const value of output) {
+      assert.ok(value >= 0 && value <= 1);
+    }
+  }
+});
+
+test('downsamplePeaks: empty and degenerate input never throws', () => {
+  assert.deepEqual(downsamplePeaks([], 8), []);
+  assert.deepEqual(downsamplePeaks([0.5], 0), [0.5]);
+  assert.equal(downsamplePeaks([Number.NaN, 0.5], 1)[0], 0.5);
 });
 
 /* ------------------------------ arabizi flip ----------------------------- */

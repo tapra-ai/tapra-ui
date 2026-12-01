@@ -7,7 +7,7 @@ export interface CatalogEntry {
   slug: string;
   name: string;
   tier: 'foundation' | 'parity' | 'beyond';
-  kind: 'lib' | 'hook' | 'component' | 'block';
+  kind: 'lib' | 'hook' | 'component' | 'block' | 'theme';
   tagline: string;
   description: string;
   dependencies?: string[];
@@ -15,6 +15,15 @@ export interface CatalogEntry {
 }
 
 export const CATALOG: CatalogEntry[] = [
+  {
+    slug: 'voice-theme-tokens',
+    name: 'Voice Theme Tokens',
+    tier: 'foundation',
+    kind: 'theme',
+    tagline: 'The semantic voice layer, installable as globals',
+    description:
+      'The optional global token layer the design contract sanctions: --voice-user/--voice-agent bubble lanes, ring/read/accent surfaces, the transcript honesty palette, speaker lanes and orb colors — pure aliases over your own shadcn tokens, registered as Tailwind utilities too. Components read every token through use-site fallbacks and work without this item; install it when you want one place to re-theme every voice surface at once.'
+  },
   {
     slug: 'voice-core',
     name: 'Voice Core',
@@ -148,7 +157,7 @@ export const CATALOG: CatalogEntry[] = [
     kind: 'component',
     tagline: 'Chat message primitives, user/agent aligned, bidi-correct',
     description:
-      'Composable chat bubble with conversation-grade anatomy: automatic grouping of consecutive same-sender runs (tightened rhythm, per-run avatars), delivery-state timestamps (sending → sent → delivered → read → error), and hover-revealed actions. Text direction re-resolves per paragraph — a Derja message and a French message share one thread, each correctly aligned on the correct side in RTL. Zero client JavaScript.'
+      'Composable chat bubble with iMessage-grade anatomy: asymmetric tail corners (logical — they mirror themselves in RTL), automatic grouping of consecutive same-sender runs (tightened rhythm, relaxed mid-run corners, per-run avatars), delivery-state timestamps (sending → sent → delivered → read → error), and hover-revealed actions. Text direction re-resolves per paragraph — a Derja message and a French message share one thread, each correctly aligned, tails on the correct side in RTL. Zero client JavaScript.'
   },
   {
     slug: 'conversation',
@@ -226,6 +235,36 @@ export const CATALOG: CatalogEntry[] = [
     tagline: 'TTS script editor with inline emotion tags',
     description:
       'Composer for expressive TTS scripts: insert [whisper], [happy], [sad] inline, see them as chips that delete with one click — exact source surgery, no hidden editor model. Unknown bracketed tags show as broken chips instead of hiding in the flow. Billing-accurate character counts strip markup honestly.',
+    registryDependencies: ['voice-core']
+  },
+  {
+    slug: 'voice-note-bubble',
+    name: 'Voice Note Bubble',
+    tier: 'beyond',
+    kind: 'component',
+    tagline: 'The voice note as a chat artifact: peaks, play, duration',
+    description:
+      'The rendering messaging apps converged on: a chat bubble carrying the recording’s measured waveform with play/pause, a physical-time readout and paint-only progress — zero React renders per playback frame. Rides the Message grouping cascade and voice lanes; without peaks it stays playable but honestly flat, because inventing loudness would be a lie.',
+    registryDependencies: ['voice-core', 'waveform']
+  },
+  {
+    slug: 'voice-note-recorder',
+    name: 'Voice Note Recorder',
+    tier: 'beyond',
+    kind: 'component',
+    tagline: 'Hold-to-talk capture surface over an injected stream',
+    description:
+      'The gesture the world already knows: hold to record, release to send, slide to cancel, slide up to lock hands-free — with explicit Send/Discard controls for keyboard users. The injection boundary inverted honestly: the host owns getUserMedia, the component owns the MediaRecorder wiring, the level metering and the measured peaks it commits with the blob.',
+    registryDependencies: ['voice-core', 'use-audio-analyser']
+  },
+  {
+    slug: 'stream-announcer',
+    name: 'Stream Announcer',
+    tier: 'beyond',
+    kind: 'component',
+    tagline: 'Screenreader sentence-batching for streaming replies',
+    description:
+      'A visually-hidden aria-live surface that turns a token stream into sentence-level announcements — spoken once each, in order, polite by default. Barge-in clears the queue instantly so interrupted replies never zombie-announce. Headless: it renders audible truth, not chrome.',
     registryDependencies: ['voice-core']
   },
   {

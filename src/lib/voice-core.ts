@@ -342,6 +342,116 @@ export function peakDecay(current: number, target: number, decay: number): numbe
 }
 
 /* ------------------------------------------------------------------------ */
+/* Streaming text segmentation                                               */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Sentence ends shared by the segmenter: Latin, Arabic and CJK full stops and
+ * question/exclamation marks, plus the ellipsis run. Closing punctuation
+ * (quotes, parens, Arabic quotes) belongs to the sentence it closes, so it is
+ * consumed into the boundary rather than stranded at the next sentence's head.
+ */
+const SENTENCE_END = /[.!?؟。…]/;
+const CLOSING_PUNCT = /["'»”’)\]]/;
+const SENTENCE_CAP = 640;
+
+export interface SentenceExtraction {
+  /** Complete sentences ready to announce/render, in order. */
+  sentences: string[];
+  /** Characters of `text` consumed into `sentences`. The tail after this
+      offset is the incomplete remainder — the sentence still arriving. */
+  consumed: number;
+}
+
+/**
+ * Incremental sentence splitter for streaming text. Extracts the COMPLETE
+ * sentences of an ever-growing string: a boundary counts only when closing
+ * punctuation is followed by whitespace or end-of-input — "3.5" and "api.md"
+ * never split mid-token. The remainder (the sentence still being written)
+ * stays unconsumed; callers track `consumed` and re-run as text grows.
+ *
+ * Choppy by design: abbreviations ("M. Ben Ali") split early rather than
+ * late. For screenreader announcement — the primary consumer — an early
+ * chunk is a pause, a late merge is a runaway monotone; the pause is the
+ * honest failure. A sentence with no whitespace at all beyond SENTENCE_CAP
+ * characters is flushed whole rather than grown forever: an unbounded
+ * sentence (a pathological URL run, a token cascade) must not stall the
+ * announcement queue indefinitely.
+ */
+export function extractCompleteSentences(text: string): SentenceExtraction {
+  const sentences: string[] = [];
+  let cursor = 0;
+  const length = text.length;
+  while (cursor < length) {
+    let end = -1;
+    for (let index = cursor; index < length; index += 1) {
+      const char = text[index] as string;
+      if (!SENTENCE_END.test(char)) continue;
+      // Consume a run of terminators/closers: "really?!" and «مرحبا.»
+      // end at their last closing mark, not the first dot.
+      let boundary = index + 1;
+      while (
+        boundary < length &&
+        (SENTENCE_END.test(text[boundary] as string) ||
+          CLOSING_PUNCT.test(text[boundary] as string))
+      ) {
+        boundary += 1;
+      }
+      const next = text[boundary];
+      if (next === undefined || /\s/.test(next)) {
+        // Consume the boundary's trailing whitespace too: `consumed` is a
+        // clean restart offset, and the next sentence never begins mid-gap.
+        while (boundary < length && /\s/.test(text[boundary] as string)) boundary += 1;
+        end = boundary;
+        break;
+      }
+      // No whitespace after the punctuation: this is a mid-token dot
+      // ("3.5", "api.md"). Keep scanning — do not treat it as a boundary.
+    }
+    if (end === -1) {
+      // No complete boundary. Honest cap: flush a whitespace-less runaway
+      // whole once it exceeds the cap — bounded latency beats exact grammar.
+      if (length - cursor > SENTENCE_CAP && !/\s/.test(text.slice(cursor))) {
+        sentences.push(text.slice(cursor).trim());
+        cursor = length;
+      }
+      break;
+    }
+    const sentence = text.slice(cursor, end).trim();
+    if (sentence) sentences.push(sentence);
+    cursor = end;
+  }
+  return { sentences, consumed: cursor };
+}
+
+/* ------------------------------------------------------------------------ */
+/* Waveform peaks                                                            */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Loudest-in-bucket downsampling for waveform peaks. A live accumulator
+ * (a recording meter appending every 100ms) grows without bound; rendering
+ * needs at most a few hundred bars, and the loud moments — the reason the
+ * waveform exists — must survive the compression. Max-abs per bucket: the
+ * same honesty rule the canvas waveform applies at paint time.
+ */
+export function downsamplePeaks(peaks: readonly number[], maxLength: number): number[] {
+  if (peaks.length <= maxLength || maxLength <= 0) return [...peaks];
+  const output: number[] = [];
+  const bucket = peaks.length / maxLength;
+  for (let index = 0; index < maxLength; index += 1) {
+    const from = Math.floor(index * bucket);
+    const to = Math.min(peaks.length, Math.max(from + 1, Math.floor((index + 1) * bucket)));
+    let max = 0;
+    for (let inner = from; inner < to; inner += 1) {
+      max = Math.max(max, clamp01(peaks[inner] ?? 0));
+    }
+    output.push(max);
+  }
+  return output;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Arabizi conversion (heuristic)                                            */
 /* ------------------------------------------------------------------------ */
 

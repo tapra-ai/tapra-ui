@@ -40,6 +40,77 @@ const dep = (name) => `@tapra-ui/${name}`;
  * page (internal building blocks).
  */
 export const REGISTRY_ITEMS = {
+  'voice-theme-tokens': {
+    type: 'registry:theme',
+    title: 'Voice Theme Tokens',
+    description:
+      'The semantic voice token layer as installable globals: --voice-user/--voice-agent bubble lanes, ring/read/accent surfaces, the transcript honesty palette and orb colors. Pure aliases over the consumer’s own shadcn tokens — nothing is hard-coded, so the layer re-themes itself when the base theme changes. The only sanctioned global-write surface in the registry; every component also works without it through use-site fallbacks.',
+    docs: 'These tokens are OPTIONAL. Every tapra-ui component reads them through use-site fallbacks (var(--voice-user, var(--primary))) and renders correctly without this item. Install it when you want one place to re-theme every voice surface at once — or copy the variables and re-point them at your brand tokens.',
+    files: [],
+    dependencies: [],
+    registryDependencies: [],
+    // The payload splits across two schema fields because the CLI transforms
+    // them differently — verified against @shadcn/registry@0.2.2:
+    //
+    // - cssVars.light/dark is USELESS for an alias layer: the CLI's
+    //   update-theme plugin auto-derives @theme entries per light key, and
+    //   any non-color value (which aliases are, by definition) degenerates
+    //   into broken var(----x) self-references. So light/dark stays empty.
+    // - cssVars.theme writes verbatim into the consumer's @theme block —
+    //   exactly right for the utility registrations.
+    // - css.@layer base is verbatim rule injection — exactly right for the
+    //   semantic layer itself, and layered so the consumer's own unlayered
+    //   variables always win over the item's defaults.
+    //
+    // The semantic values are aliases only — no dark section needed: every
+    // value references the consumer's own tokens, which already carry their
+    // light/dark pairing. They mirror each component's documented fallback
+    // chain, so installing this item changes nothing visually until the
+    // consumer re-points a token — installation is a no-op by design.
+    cssVars: {
+      theme: {
+        // Utility registration: bg-voice-user, text-voice-agent-foreground …
+        // become real Tailwind utilities for consumers building custom chrome.
+        '--color-voice-user': 'var(--voice-user)',
+        '--color-voice-user-foreground': 'var(--voice-user-foreground)',
+        '--color-voice-agent': 'var(--voice-agent)',
+        '--color-voice-agent-foreground': 'var(--voice-agent-foreground)',
+        '--color-voice-accent': 'var(--voice-accent)',
+        '--color-voice-accent-foreground': 'var(--voice-accent-foreground)',
+        '--color-transcript-active': 'var(--transcript-active)',
+        '--color-transcript-tentative': 'var(--transcript-tentative)',
+        '--color-transcript-match': 'var(--transcript-match)',
+        '--color-transcript-corrected': 'var(--transcript-corrected)',
+        '--color-transcript-confidence-low': 'var(--transcript-confidence-low)'
+      }
+    },
+    css: {
+      '@layer base': {
+        ':root': {
+          '--voice-user': 'var(--primary)',
+          '--voice-user-foreground': 'var(--primary-foreground)',
+          '--voice-agent': 'var(--muted)',
+          '--voice-agent-foreground': 'var(--foreground)',
+          '--voice-ring': 'var(--primary)',
+          '--voice-read': 'var(--primary)',
+          '--voice-accent': 'var(--primary)',
+          '--voice-accent-foreground': 'var(--primary-foreground)',
+          '--transcript-active': 'var(--primary)',
+          '--transcript-tentative': 'var(--muted-foreground)',
+          '--transcript-match': 'var(--chart-3, var(--primary))',
+          '--transcript-corrected': 'var(--chart-2, var(--primary))',
+          '--transcript-confidence-low': 'var(--destructive)',
+          '--transcript-speaker-1': 'var(--chart-1, var(--muted-foreground))',
+          '--transcript-speaker-2': 'var(--chart-2, var(--muted-foreground))',
+          '--transcript-speaker-3': 'var(--chart-3, var(--muted-foreground))',
+          '--transcript-speaker-4': 'var(--chart-4, var(--muted-foreground))',
+          '--transcript-speaker-5': 'var(--chart-5, var(--muted-foreground))',
+          '--orb-color-a': 'var(--primary)',
+          '--orb-color-b': 'var(--chart-2, #2a9d8f)'
+        }
+      }
+    }
+  },
   'voice-core': {
     type: 'registry:lib',
     files: [LIB('voice-core')],
@@ -198,6 +269,29 @@ export const REGISTRY_ITEMS = {
     files: [UI('arabizi-flip')],
     dependencies: ['lucide-react'],
     registryDependencies: [dep('voice-core'), 'button', dep('use-stable-callback')]
+  },
+  'voice-note-bubble': {
+    type: 'registry:ui',
+    files: [UI('voice-note-bubble')],
+    dependencies: ['lucide-react'],
+    registryDependencies: [dep('voice-core'), dep('waveform'), dep('use-stable-callback')]
+  },
+  'voice-note-recorder': {
+    type: 'registry:ui',
+    files: [UI('voice-note-recorder')],
+    dependencies: ['lucide-react'],
+    registryDependencies: [
+      'button',
+      dep('voice-core'),
+      dep('use-audio-analyser'),
+      dep('use-stable-callback')
+    ]
+  },
+  'stream-announcer': {
+    type: 'registry:ui',
+    files: [UI('stream-announcer')],
+    dependencies: [],
+    registryDependencies: [dep('voice-core')]
   },
   'emotion-tag-editor': {
     type: 'registry:ui',

@@ -55,7 +55,7 @@ const index = [];
 
 for (const [slug, item] of Object.entries(REGISTRY_ITEMS)) {
   const files = [];
-  for (const file of item.files) {
+  for (const file of item.files ?? []) {
     const absolute = join(root, file.path);
     if (!existsSync(absolute)) {
       failures.push(`${slug}: missing source file ${file.path}`);
@@ -83,18 +83,39 @@ for (const [slug, item] of Object.entries(REGISTRY_ITEMS)) {
     });
   }
 
-  if (!files.length) continue;
+  // cssVars/css payloads are global-write surfaces: they get the same
+  // forbidden-token scan as shipped source, because a brand token in a
+  // theme item would be written into the consumer's stylesheet verbatim.
+  for (const payload of [item.cssVars, item.css].filter(Boolean)) {
+    const serialized = JSON.stringify(payload);
+    for (const { pattern, reason } of FORBIDDEN_PATTERNS) {
+      if (pattern.test(serialized)) {
+        failures.push(`${slug}: cssVars/css — forbidden: ${reason}`);
+      }
+    }
+  }
+
+  if (!files.length && !item.cssVars && !item.css) {
+    failures.push(`${slug}: item ships nothing — no files, no cssVars, no css`);
+    continue;
+  }
 
   const json = {
     $schema: SCHEMA_URL,
     name: slug,
     type: item.type,
-    title: slug
-      .split('-')
-      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-      .join(' '),
+    title:
+      item.title ??
+      slug
+        .split('-')
+        .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+        .join(' '),
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.docs ? { docs: item.docs } : {}),
     dependencies: item.dependencies,
     registryDependencies: resolveRegistryDependencies(slug, BASE_URL),
+    ...(item.cssVars ? { cssVars: item.cssVars } : {}),
+    ...(item.css ? { css: item.css } : {}),
     files
   };
 
