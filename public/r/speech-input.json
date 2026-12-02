@@ -3,7 +3,9 @@
   "name": "speech-input",
   "type": "registry:ui",
   "title": "Speech Input",
-  "dependencies": ["lucide-react"],
+  "dependencies": [
+    "lucide-react"
+  ],
   "registryDependencies": [
     "input",
     "https://ui.tapra.tn/r/use-audio-analyser.json",

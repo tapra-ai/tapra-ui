@@ -4,7 +4,9 @@
   "type": "registry:ui",
   "title": "Stream Announcer",
   "dependencies": [],
-  "registryDependencies": ["https://ui.tapra.tn/r/voice-core.json"],
+  "registryDependencies": [
+    "https://ui.tapra.tn/r/voice-core.json"
+  ],
   "files": [
     {
       "path": "src/components/ui/stream-announcer.tsx",

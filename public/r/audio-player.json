@@ -3,7 +3,9 @@
   "name": "audio-player",
   "type": "registry:ui",
   "title": "Audio Player",
-  "dependencies": ["lucide-react"],
+  "dependencies": [
+    "lucide-react"
+  ],
   "registryDependencies": [
     "https://ui.tapra.tn/r/voice-core.json",
     "https://ui.tapra.tn/r/use-stable-callback.json",

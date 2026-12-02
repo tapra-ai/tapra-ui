@@ -3,8 +3,13 @@
   "name": "message",
   "type": "registry:ui",
   "title": "Message",
-  "dependencies": ["lucide-react"],
-  "registryDependencies": ["avatar", "button"],
+  "dependencies": [
+    "lucide-react"
+  ],
+  "registryDependencies": [
+    "avatar",
+    "button"
+  ],
   "files": [
     {
       "path": "src/components/ui/message.tsx",

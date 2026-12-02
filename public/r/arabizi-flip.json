@@ -3,7 +3,9 @@
   "name": "arabizi-flip",
   "type": "registry:ui",
   "title": "Arabizi Flip",
-  "dependencies": ["lucide-react"],
+  "dependencies": [
+    "lucide-react"
+  ],
   "registryDependencies": [
     "https://ui.tapra.tn/r/voice-core.json",
     "button",
