@@ -51,7 +51,7 @@ if (!chromium) {
   process.exit(1);
 }
 
-import { radiusWrites, surfaceSystemCss } from '../src/components/studio/theme-state.ts';
+import { flatteningEngaged, radiusWrites, surfaceSystemCss } from '../src/components/studio/theme-state.ts';
 
 const OUT_DIR = '/var/tmp/agent-scratch/studio';
 const BASE = process.argv.includes('--base')
@@ -120,14 +120,17 @@ async function main() {
   check('neutral, tapra-rectangular and libraries presets present', true);
 
   /**
-   * Apply a preset exactly the way a consumer's paste would land: custom
-   * properties on the scope, the radius ladder derived from the master, and
-   * the full surface-system stylesheet — shape flattening (or the inverse
-   * restore) plus the elevation layer the preset carries.
+   * Apply a preset exactly the way it lands through the studio UI: custom
+   * properties on the scope, the radius ladder derived from the master, the
+   * surface-system stylesheet (the elevation layer), the light/dark class
+   * pair, and `data-radius` — the flattening control plane. Shape is NOT
+   * written anywhere: the docs app's radius-scoped preset tables in
+   * globals.css read the attribute, exactly the mechanism a consumer's
+   * paste plus `<html data-radius='0'>` reproduces.
    */
   async function applyPreset(preset, mode) {
     await page.evaluate(
-      ({ preset: definition, mode: modeName, radiusEntries, surfaceCss }) => {
+      ({ preset: definition, mode: modeName, radiusEntries, surfaceCss, flat }) => {
         const scope = document.querySelector('[data-slot="studio-preview-scope"]');
         if (!(scope instanceof HTMLElement)) throw new Error('no preview scope');
         // Simulate a fresh consumer install: wipe prior writes first.
@@ -140,9 +143,16 @@ async function main() {
           scope.style.setProperty(token, value);
         }
         scope.classList.toggle('dark', modeName === 'dark');
-        // The studio's shape node is stable — overwrite, never remove. Same
-        // both-directions logic the studio itself runs, now with the
-        // elevation layer folded in: one surface system, one composition.
+        scope.classList.toggle('light', modeName !== 'dark');
+        // The flattening control plane: '0' while the radius engages
+        // flattening, the actual non-zero radius otherwise — the exact
+        // contract the studio's React tree writes through the UI path.
+        // `flat` arrives as data: page.evaluate serializes the function,
+        // so module-scope imports cannot be referenced inside the browser.
+        scope.setAttribute('data-radius', flat ? '0' : String(definition.radius));
+        // The studio's shape node is stable — overwrite, never remove. The
+        // surface system is the elevation layer alone now; shape needs no
+        // scoped CSS because the attribute IS the shape decision.
         const shapeNode = scope.querySelector('[data-slot="studio-shape-system"]');
         if (shapeNode) {
           shapeNode.textContent = surfaceCss;
@@ -152,7 +162,8 @@ async function main() {
         preset,
         mode,
         radiusEntries: radiusWrites(preset.radius),
-        surfaceCss: surfaceSystemCss('#studio-preview-scope', preset.radius, preset.elevation)
+        surfaceCss: surfaceSystemCss('#studio-preview-scope', preset.elevation),
+        flat: flatteningEngaged(preset.radius)
       }
     );
     // Two rAF turns plus a beat: paints land, canvas color resolvers re-read.
@@ -193,6 +204,14 @@ async function main() {
           first('[data-slot="scrub-bar-progress"]'),
           'background-color'
         ),
+        // Demo chrome: the compact transport circle — the regression that
+        // exposed the inverted radius architecture (flattened even inside a
+        // rounded scope because the tables were unconditional).
+        demoTransportRadius: read(
+          first('[data-slot="demo-transport-play"]'),
+          'border-top-left-radius'
+        ),
+        radiusAttr: scope.getAttribute('data-radius'),
         // The semantic voice layer: a user bubble's own surface.
         userBubbleBackground: read(
           first('[data-slot="message"][data-from="user"] [data-slot="message-content"]'),
@@ -250,6 +269,17 @@ async function main() {
     String(neutralMeasure.badgeRadius)
   );
   check(
+    'neutral: radius-scoped flattening disengaged — data-radius carries 8, demo transport round',
+    neutralMeasure.radiusAttr === '8' && parseFloat(neutralMeasure.demoTransportRadius ?? '') > 0,
+    `attr ${neutralMeasure.radiusAttr}, transport ${neutralMeasure.demoTransportRadius}`
+  );
+  check(
+    'neutral: radius-derivation clamps — sm 4 and md 6 never negative at r8',
+    parseFloat(neutralMeasure.scopeRadiusSm ?? '') >= 0 &&
+      parseFloat(neutralMeasure.scopeRadiusMd ?? '') >= 0,
+    `sm ${neutralMeasure.scopeRadiusSm}, md ${neutralMeasure.scopeRadiusMd}`
+  );
+  check(
     'neutral: user bubble wears zinc muted (#f4f4f5) via --voice-user',
     neutralMeasure.userBubbleBackground === hexToRgb('#f4f4f5'),
     String(neutralMeasure.userBubbleBackground)
@@ -290,6 +320,17 @@ async function main() {
     'rectangular: scrub rail flattened by the override',
     parseFloat(tapraMeasure.scrubRailRadius ?? '') === 0,
     String(tapraMeasure.scrubRailRadius)
+  );
+  check(
+    'rectangular: flattening engaged — data-radius is 0, demo transport square',
+    tapraMeasure.radiusAttr === '0' && parseFloat(tapraMeasure.demoTransportRadius ?? '') === 0,
+    `attr ${tapraMeasure.radiusAttr}, transport ${tapraMeasure.demoTransportRadius}`
+  );
+  check(
+    'rectangular: negative derivations clamp to 0 — sm and md never invalid at r0',
+    parseFloat(tapraMeasure.scopeRadiusSm ?? '') === 0 &&
+      parseFloat(tapraMeasure.scopeRadiusMd ?? '') === 0,
+    `sm ${tapraMeasure.scopeRadiusSm}, md ${tapraMeasure.scopeRadiusMd}`
   );
   check(
     'rectangular: transport wears preset primary (#ab4b18)',
@@ -371,6 +412,43 @@ async function main() {
     'libraries: radius master is 12',
     parseFloat(libMeasure.scopeRadiusMaster ?? '') === 12,
     String(libMeasure.scopeRadiusMaster)
+  );
+  check(
+    'libraries: THE radius-scoping proof — pill, rail AND demo transport all round inside the flat page',
+    parseFloat(libMeasure.badgeRadius ?? '') > 0 &&
+      parseFloat(libMeasure.scrubRailRadius ?? '') > 0 &&
+      parseFloat(libMeasure.demoTransportRadius ?? '') > 0 &&
+      libMeasure.radiusAttr === '12',
+    `badge ${libMeasure.badgeRadius}, rail ${libMeasure.scrubRailRadius}, transport ${libMeasure.demoTransportRadius}`
+  );
+  /* The nearest-carrier contract, exact: the scope rounds while a badge
+     OUTSIDE it — still under html[data-radius='0'] — stays square. Both
+     states simultaneously on one page is the whole point of the gate. The
+     probe's natural radius comes from a stylesheet class, never inline:
+     inline styles beat everything and would make the test vacuous. */
+  const carrierProof = await page.evaluate(() => {
+    const probeStyle = document.createElement('style');
+    probeStyle.textContent = '.cs-probe-pill{border-radius:9999px}';
+    document.head.appendChild(probeStyle);
+    const probe = document.createElement('span');
+    probe.setAttribute('data-slot', 'badge');
+    probe.className = 'cs-probe-pill';
+    probe.style.cssText = 'display:inline-block;width:14px;height:8px';
+    document.body.appendChild(probe);
+    const outside = getComputedStyle(probe).borderTopLeftRadius;
+    probe.remove();
+    probeStyle.remove();
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    const inside = scope?.querySelector('[data-slot="badge"]');
+    return {
+      outside,
+      inside: inside ? getComputedStyle(inside).borderTopLeftRadius : null
+    };
+  });
+  check(
+    'nearest-carrier: badge outside the scope stays square while the scope rounds',
+    parseFloat(carrierProof.outside ?? '') === 0 && parseFloat(carrierProof.inside ?? '') > 0,
+    `outside ${carrierProof.outside}, inside ${carrierProof.inside}`
   );
   check(
     'libraries: user bubble wears their chip grey (#f4f4f4)',
@@ -552,6 +630,461 @@ async function main() {
       exportCheck.hasRingShadow &&
       exportCheck.hasCtaBlue,
     JSON.stringify(exportCheck)
+  );
+
+  /* ================================================================
+     ELEVATION-WAVE PROOFS — the behaviors libraries.dev never built.
+     ================================================================ */
+
+  /* ---- URL serialization: edits write the hash, and the hash restores ---- */
+  const urlProof = await page.evaluate(async () => {
+    /* Apply Tapra Rectangular through the menu so the state is known. */
+    const trigger = document.querySelector('button[aria-haspopup="menu"]');
+    trigger?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const items = [...document.querySelectorAll('[role="menuitemradio"]')];
+    items.find((item) => item.textContent?.includes('Tapra Rectangular'))?.click();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    /* Edit one color through its hex field: --primary → #123abc. */
+    const field = document.querySelector('input[aria-label="--primary hex value"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(field, '#123abc');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return { hash: window.location.hash };
+  });
+  const hashHasWrite = /l14?123abc|l\d+123abc/.test(urlProof.hash) || urlProof.hash.includes('123abc');
+  check(
+    'URL hash carries the edited color write',
+    urlProof.hash.startsWith('#s=v1.') && hashHasWrite,
+    urlProof.hash.slice(0, 120)
+  );
+
+  const restorePage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  restorePage.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
+  restorePage.on('pageerror', (error) => consoleErrors.push(String(error)));
+  await restorePage.goto(`${BASE}/studio${urlProof.hash}`, { waitUntil: 'networkidle' });
+  await restorePage.waitForSelector('[data-slot="studio-preview-scope"]', { timeout: 15000 });
+  await restorePage.waitForTimeout(1200);
+  const restored = await restorePage.evaluate(() => {
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    return {
+      primary: scope?.style.getPropertyValue('--primary'),
+      radius: scope?.getAttribute('data-radius'),
+      dirtyDots: document.querySelectorAll('[data-slot="studio-dirty-revert"]').length,
+      ledger: document.querySelector('[data-slot="studio-changes-ledger"]')?.textContent?.trim() ?? null
+    };
+  });
+  check(
+    'URL round-trip: pasted link restores the exact tuning',
+    restored.primary === '#123abc' && restored.radius === '0',
+    JSON.stringify(restored)
+  );
+  check(
+    'dirty tracking survives the round-trip: dot on the diverged control + ledger line',
+    restored.dirtyDots >= 1 && typeof restored.ledger === 'string' && restored.ledger.includes('1 change'),
+    JSON.stringify(restored)
+  );
+  await restorePage.close();
+
+  /* ---- Undo/redo through the keyboard, on the main page ---- */
+  const undoProof = await page.evaluate(async () => {
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    const before = scope?.style.getPropertyValue('--primary');
+    return { before };
+  });
+  await page.click('body');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(350);
+  const afterUndo = await page.evaluate(() => {
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    return {
+      primary: scope?.style.getPropertyValue('--primary'),
+      hash: window.location.hash.includes('123abc')
+    };
+  });
+  check(
+    'undo (⌘Z) reverts the color edit — hash follows',
+    afterUndo.primary === '#ab4b18' && !afterUndo.hash,
+    JSON.stringify({ ...afterUndo, was: undoProof.before })
+  );
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.up('Shift');
+  await page.waitForTimeout(350);
+  const afterRedo = await page.evaluate(
+    () => document.querySelector('[data-slot="studio-preview-scope"]')?.style.getPropertyValue('--primary')
+  );
+  check('redo (⇧⌘Z) reapplies the edit', afterRedo === '#123abc', String(afterRedo));
+
+  /* ---- The history strip: receipt lines + click-to-jump ---- */
+  const historyProof = await page.evaluate(async () => {
+    const steps = [...document.querySelectorAll('[data-slot="studio-history-step"]')];
+    const receipts = steps.map((step) => step.textContent?.trim() ?? '');
+    /* Jump to 'start' — the first entry — the edit must vanish. */
+    steps[0]?.click();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    return {
+      count: steps.length,
+      receipts: receipts.slice(0, 4),
+      afterJump: scope?.style.getPropertyValue('--primary')
+    };
+  });
+  check(
+    'history strip renders mono receipt lines',
+    historyProof.count >= 2 && historyProof.receipts.some((line) => line.includes('→')),
+    JSON.stringify(historyProof.receipts)
+  );
+  check(
+    'history jump-to-start reverts the tuning',
+    historyProof.afterJump === '#ab4b18',
+    String(historyProof.afterJump)
+  );
+
+  /* ---- Slider craftsmanship: mono readout, grab hint, shift-acceleration ---- */
+  const sliderProof = await page.evaluate(async () => {
+    const slider = document.querySelector('[data-slot="studio-slider"]');
+    const output = slider?.querySelector('output');
+    const input = slider?.querySelector('input[type="range"]');
+    input?.focus();
+    input?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const readout = output?.textContent ?? '';
+    const styles = output ? getComputedStyle(output) : null;
+    /* Double-click reset: two clicks inside 380ms restore the base (0). */
+    input?.click();
+    input?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const afterReset = output?.textContent ?? '';
+    return {
+      readout,
+      afterReset,
+      tabular: styles ? styles.fontVariantNumeric.includes('tabular') : false,
+      mono: styles ? /mono/i.test(styles.fontFamily) : false,
+      grabHint: !!slider?.querySelector('[data-slot="studio-slider-grab"]')
+    };
+  });
+  check(
+    'slider: shift+arrow accelerates ×10, readout is mono tabular-nums, grab hint present',
+    sliderProof.readout === '10px' && sliderProof.mono && sliderProof.tabular && sliderProof.grabHint,
+    JSON.stringify(sliderProof)
+  );
+  check(
+    'slider: double-click resets to the base value',
+    sliderProof.afterReset === '0px',
+    sliderProof.afterReset
+  );
+
+  /* ---- Type-in: click the readout, type a value ---- */
+  const typeInProof = await page.evaluate(async () => {
+    const slider = document.querySelector('[data-slot="studio-slider"]');
+    const readoutButton = [...slider.querySelectorAll('button')].find((b) => b.querySelector('output'));
+    readoutButton?.click();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const field = slider.querySelector('input[type="text"]');
+    if (!field) return { opened: false };
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(field, '12');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return { opened: true, readout: slider.querySelector('output')?.textContent };
+  });
+  check(
+    'slider: click readout opens type-in, Enter commits',
+    typeInProof.opened && typeInProof.readout === '12px',
+    JSON.stringify(typeInProof)
+  );
+
+  /* ---- The color picker: alpha strip, keyboard sliders, aria ---- */
+  const pickerProof = await page.evaluate(async () => {
+    document.querySelector('[data-slot="studio-swatch"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const picker = document.querySelector('[data-slot="studio-color-picker"]');
+    if (!picker) return { open: false };
+    const sliders = picker.querySelectorAll('[role="slider"]');
+    const hueSlider = [...sliders].find((el) => el.getAttribute('aria-label') === 'Hue');
+    /* Keyboard path: focus hue, arrow right — the hex field must move. */
+    const before = picker.querySelector('input[aria-label="Hex color, 6 or 8 digits"]')?.value;
+    hueSlider?.focus();
+    hueSlider?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const after = picker.querySelector('input[aria-label="Hex color, 6 or 8 digits"]')?.value;
+    return {
+      open: true,
+      sliderCount: sliders.length,
+      hasAlpha: !!picker.querySelector('[aria-label="Alpha"]'),
+      hasAlphaField: !!picker.querySelector('[aria-label="Alpha percent"]'),
+      hueKeyboardMoved: before !== after,
+      before,
+      after
+    };
+  });
+  check(
+    'color picker: spectrum+hue+alpha sliders all keyboard-operable',
+    pickerProof.open &&
+      pickerProof.sliderCount === 3 &&
+      pickerProof.hasAlpha &&
+      pickerProof.hasAlphaField &&
+      pickerProof.hueKeyboardMoved,
+    JSON.stringify(pickerProof)
+  );
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+
+  /* ---- Live WCAG contrast: badges present, graded, auto-fix works ---- */
+  const contrastProof = await page.evaluate(async () => {
+    const badges = [...document.querySelectorAll('[data-slot="studio-contrast"]')];
+    const fgBadge = badges.find((badge) =>
+      badge.closest('.group')?.querySelector('input[aria-label="--foreground hex value"]')
+    );
+    const label = fgBadge?.getAttribute('aria-label') ?? '';
+    /* Break the ink: set --foreground to a near-background tint, then read
+       the badge — it must fail and offer the fix. */
+    const field = document.querySelector('input[aria-label="--foreground hex value"]');
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(field, '#f5ead9');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const failing = fgBadge?.getAttribute('data-grade') === 'fail';
+    const canFix = fgBadge && !fgBadge.disabled;
+    if (canFix) fgBadge.click();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    const fixedInk = scope?.style.getPropertyValue('--foreground');
+    return {
+      badgeCount: badges.length,
+      initialLabel: label,
+      failing,
+      canFix,
+      fixedInk,
+      afterGrade: fgBadge?.getAttribute('data-grade')
+    };
+  });
+  /* WCAG math pinned offline in tests/studio-logic.test.mjs — here the
+     badge must grade the broken ink as failing and the auto-fix must land
+     at or above AA (grade AA or AAA, or at least AA-large when physics
+     caps out — though on cream it never should). */
+  check(
+    'contrast: badges live per ink row, failing ink grades fail',
+    contrastProof.badgeCount >= 10 && contrastProof.failing,
+    JSON.stringify({ badges: contrastProof.badgeCount, failing: contrastProof.failing, label: contrastProof.initialLabel })
+  );
+  check(
+    'contrast: one click auto-fixes the ink to AA',
+    contrastProof.canFix &&
+      contrastProof.fixedInk !== '#f5ead9' &&
+      (contrastProof.afterGrade === 'AA' || contrastProof.afterGrade === 'AAA'),
+    JSON.stringify({ fixedInk: contrastProof.fixedInk, grade: contrastProof.afterGrade })
+  );
+  /* Clean up the deliberate breakage before the next proofs. */
+  await page.evaluate(async () => {
+    const steps = [...document.querySelectorAll('[data-slot="studio-history-step"]')];
+    steps[0]?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+
+  /* ---- Surprise me: harmony roll lands as ONE undoable step ---- */
+  const surpriseProof = await page.evaluate(async () => {
+    /* Fresh start: jump to the first history entry so exactly one state
+       exists before the roll — the step-count math is then unambiguous. */
+    const initialSteps = [...document.querySelectorAll('[data-slot="studio-history-step"]')];
+    initialSteps[0]?.click();
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    const before = document.querySelectorAll('[data-slot="studio-history-step"]').length;
+    document.querySelector('[data-slot="studio-surprise"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const count = document.querySelectorAll('[data-slot="studio-history-step"]').length;
+    const steps = [...document.querySelectorAll('[data-slot="studio-history-step"]')];
+    const receipt = (steps[steps.length - 1]?.textContent ?? '').replace(/now$/, '');
+    const scope = document.querySelector('[data-slot="studio-preview-scope"]');
+    const bg = scope?.style.getPropertyValue('--background');
+    return {
+      stepsBefore: before,
+      stepsAfter: count,
+      receipt: receipt.slice(0, 80),
+      bg,
+      hasHarmony: /analogous|complement|triad/.test(receipt)
+    };
+  });
+  check(
+    'surprise me: harmony-constrained roll, one history step, receipt in the aesthetic',
+    /* Jumped to index 0 first: the roll truncates the redo tail and pushes
+       exactly one entry — start + surprise = 2, never a cascade of steps. */
+    surpriseProof.stepsAfter === 2 && surpriseProof.hasHarmony,
+    JSON.stringify(surpriseProof)
+  );
+  await page.click('body');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(350);
+  const afterSurpriseUndo = await page.evaluate(
+    () => document.querySelector('[data-slot="studio-preview-scope"]')?.getAttribute('data-preset')
+  );
+  check(
+    'surprise undo: one ⌘Z reverts the whole roll',
+    afterSurpriseUndo === 'tapra-rectangular',
+    String(afterSurpriseUndo)
+  );
+
+  /* ---- Split view: both modes live, each pane exact ---- */
+  const splitProof = await page.evaluate(async () => {
+    const group = [...document.querySelectorAll('[role="group"]')].find(
+      (g) => g.getAttribute('aria-label') === 'Preview layout'
+    );
+    [...(group?.querySelectorAll('button') ?? [])]
+      .find((b) => b.textContent?.toLowerCase() === 'split')
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    const light = document.querySelector('#studio-preview-scope');
+    const dark = document.querySelector('#studio-preview-scope-dark');
+    return {
+      panes: document.querySelectorAll('[data-slot="studio-preview-scope"]').length,
+      lightBg: light ? getComputedStyle(light).backgroundColor : null,
+      darkBg: dark ? getComputedStyle(dark).backgroundColor : null,
+      editing: light?.getAttribute('data-editing')
+    };
+  });
+  check(
+    'split view: light and dark panes side by side, exact surfaces',
+    splitProof.panes === 2 &&
+      splitProof.lightBg === hexToRgb('#faf2e4') &&
+      splitProof.darkBg === hexToRgb('#17140f') &&
+      splitProof.editing === 'true',
+    JSON.stringify(splitProof)
+  );
+  await shotRegion('studio-split');
+  await page.evaluate(async () => {
+    const group = [...document.querySelectorAll('[role="group"]')].find(
+      (g) => g.getAttribute('aria-label') === 'Preview layout'
+    );
+    [...(group?.querySelectorAll('button') ?? [])]
+      .find((b) => b.textContent?.toLowerCase() === 'single')
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+
+  /* ---- Motion judging: the toggle forces reduced motion through the
+         virtualized media query ---- */
+  const motionProof = await page.evaluate(async () => {
+    const before = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const group = [...document.querySelectorAll('[role="group"]')].find(
+      (g) => g.getAttribute('aria-label')?.startsWith('Motion judging')
+    );
+    [...(group?.querySelectorAll('button') ?? [])]
+      .find((b) => b.textContent?.toLowerCase() === 'calm')
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const scopeMotion = document
+      .querySelector('[data-slot="studio-preview-scope"]')
+      ?.getAttribute('data-motion');
+    [...(group?.querySelectorAll('button') ?? [])]
+      .find((b) => b.textContent?.toLowerCase() === 'os')
+      ?.click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const restored = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return { before, reduced, scopeMotion, restored };
+  });
+  check(
+    'motion toggle: reduced forces the virtualized media query, os restores',
+    motionProof.before === false &&
+      motionProof.reduced === true &&
+      motionProof.scopeMotion === 'reduced' &&
+      motionProof.restored === false,
+    JSON.stringify(motionProof)
+  );
+
+  /* ---- The mobile sheet at 320px: controls reachable, trap, close ---- */
+  const mobilePage = await browser.newPage({ viewport: { width: 320, height: 780 } });
+  mobilePage.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text());
+  });
+  mobilePage.on('pageerror', (error) => consoleErrors.push(String(error)));
+  await mobilePage.goto(`${BASE}/studio`, { waitUntil: 'networkidle' });
+  await mobilePage.waitForSelector('[data-slot="studio-preview-scope"]', { timeout: 15000 });
+  await mobilePage.waitForTimeout(1200);
+  const mobileProof = await mobilePage.evaluate(async () => {
+    const controls = document.querySelector('[data-slot="studio-controls"]');
+    const initialHidden = controls?.getAttribute('aria-hidden');
+    const trigger = document.querySelector('[data-slot="studio-tune-trigger"]');
+    trigger?.click();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const openHidden = controls?.getAttribute('aria-hidden');
+    const rect = controls?.getBoundingClientRect();
+    /* The sheet must be operable: preset menu clickable inside. */
+    const menu = controls?.querySelector('button[aria-haspopup="menu"]');
+    const menuVisible = menu ? menu.getBoundingClientRect().width > 0 : false;
+    /* Escape closes. */
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    const closedHidden = controls?.getAttribute('aria-hidden');
+    return {
+      initialHidden,
+      openHidden,
+      closedHidden,
+      sheetWidth: rect?.width,
+      viewportWidth: window.innerWidth,
+      menuVisible,
+      triggerExists: !!trigger
+    };
+  });
+  check(
+    'mobile sheet: hidden when closed, opens over the wall at 320px, Escape closes',
+    mobileProof.initialHidden === 'true' &&
+      mobileProof.openHidden === 'false' &&
+      mobileProof.closedHidden === 'true' &&
+      mobileProof.menuVisible &&
+      mobileProof.sheetWidth === mobileProof.viewportWidth,
+    JSON.stringify(mobileProof)
+  );
+  await mobilePage.screenshot({ path: `${OUT_DIR}/studio-mobile-closed.png` });
+  /* Re-open for the screenshot evidence and check scroll-fade wiring. */
+  await mobilePage.evaluate(async () => {
+    document.querySelector('[data-slot="studio-tune-trigger"]')?.click();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const scroll = document.querySelector('[data-slot="studio-controls-scroll"]');
+    scroll?.scrollTo(0, 120);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  });
+  await mobilePage.screenshot({ path: `${OUT_DIR}/studio-mobile-sheet.png` });
+  const fadeProof = await mobilePage.evaluate(() => {
+    const scroll = document.querySelector('[data-slot="studio-controls-scroll"]');
+    return { fade: scroll?.getAttribute('data-fade'), scrollable: scroll ? scroll.scrollHeight > scroll.clientHeight : false };
+  });
+  check(
+    'scroll fades as information: data-fade reflects real scroll state',
+    fadeProof.scrollable && (fadeProof.fade === 'both' || fadeProof.fade === 'top'),
+    JSON.stringify(fadeProof)
+  );
+  await mobilePage.close();
+
+  /* ---- The interactive wall: orb click cycles, transcript controls ---- */
+  const wallProof = await page.evaluate(async () => {
+    const orbButton = document.querySelector('button[aria-label^="Cycle orb state"]');
+    const before = orbButton?.getAttribute('aria-label');
+    orbButton?.click();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    const after = document.querySelector('button[aria-label^="Cycle orb state"]')?.getAttribute('aria-label');
+    return {
+      orbCycles: !!before && before !== after,
+      before: before?.slice(0, 50),
+      after: after?.slice(0, 50),
+      transcriptPlay: !!document.querySelector('[aria-label="Pause transcript playback"], [aria-label="Play transcript playback"]')
+    };
+  });
+  check(
+    'interactive wall: orb states cycle on click, transcript transport live',
+    wallProof.orbCycles && wallProof.transcriptPlay,
+    JSON.stringify(wallProof)
   );
 
   check(

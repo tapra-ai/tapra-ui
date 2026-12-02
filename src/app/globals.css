@@ -1,6 +1,12 @@
 @import 'tailwindcss';
 
-@custom-variant dark (&:is(.dark *));
+/* The dark variant must respect explicit light scopes: a `.light` subtree
+   inside a dark page (the preview frame's forced-light demo surface, the
+   theme studio's light half) reads light tokens AND light utilities. Without
+   the exclusion, `dark:` utilities — descendant-matched through html.dark —
+   leak straight through the light scope and the forced-light surface renders
+   dark anyway. */
+@custom-variant dark (&:is(.dark *):not(.light *));
 
 /*
   Tapra UI theme — "Limestone & Kerkennah".
@@ -21,7 +27,13 @@
      physics, focus or keyboard interaction.
 */
 
-:root {
+/* The light token scope doubles as an explicit opt-in: `:root` covers the
+   default page, `.light` lets any subtree force light inside a dark page
+   (the preview frame's theme pill, the studio's mode toggle). Both selectors
+   must carry the FULL declaration set — a partial .light would inherit dark
+   values through html for every missing token. */
+:root,
+.light {
   --background: #faf2e4;
   --foreground: #1a1814;
   --card: #fffbf4;
@@ -403,27 +415,51 @@
    Shipped components are theme-neutral: radii resolve against the consumer's
    tokens, so out of the box they render rounded like stock shadcn (whose
    --radius is 0.5rem). The rectangular look is a PRESET — this block. Any
-   consumer who wants it copies this whole section into their own stylesheet;
-   nothing else is needed.
+   consumer who wants it copies this whole section into their own stylesheet
+   and carries `data-radius='0'` on their <html> element; nothing else is
+   needed.
 
    Three mechanisms, each covering what the previous cannot:
 
    1. `--radius: 0` (declared above with the base tokens) plus the zeroing of
       the static scale steps here. lg/md/sm derive from --radius in this
-      theme and clamp clean; xs/xl/2xl/3xl/4xl are static in Tailwind v4's
-      default theme, so a flat theme must zero them by name. Together this
-      flattens every token-derived radius in the library — bubbles, cards,
-      buttons, inputs, the message grouping cascade, everything.
+      theme and clamp clean (out-of-range calc results clamp to the
+      border-radius range per CSS Values 4, so negative intermediate values
+      never invalidate the declaration); xs/xl/2xl/3xl/4xl are static in
+      Tailwind v4's default theme, so a flat theme must zero them by name.
+      Together this flattens every token-derived radius in the library —
+      bubbles, cards, buttons, inputs, the message grouping cascade.
+      Token-derived radii are scope-aware for free: custom properties inherit,
+      so a subtree that re-declares `--radius` rounds up without any help
+      from the tables below.
 
    2. `rounded-full` is NOT token-derived (calc(infinity * 1px)) — pills and
-      thumbs would survive step 1. Every structural part carries a data-slot,
-      so a preset flattens exactly the shapes it means to: scrub/slider
-      thumbs, meter pills, chip pills, transport circles. The keep-list is
-      never flattened — intrinsically circular elements stay circular in
-      every theme: the orb disc (canvas), voice audition discs and their
-      skeletons ([data-slot='voice-picker-preview'/'voice-picker-avatar']),
-      avatars ([data-slot='avatar']), speaker initials, and status dots at
-      size-2.5 or smaller.
+      thumbs survive step 1, and their natural shape lives in the component
+      classes themselves, so NO token write can reach them. They are
+      flattened by data-slot, radius-scoped:
+
+      [data-radius='0'] governs. The tables below only engage inside a
+      subtree whose nearest data-radius carrier says '0' — the docs app
+      carries it on <html>, so the site defaults to flat. A subtree that
+      re-declares the attribute with a non-zero value (the theme studio's
+      preview scope sets it from the active preset) opts OUT of flattening
+      and keeps the components' natural shapes: this is what lets a rounded
+      scope live inside a flat page without a single inverse rule. The
+      guard is the `:not([data-radius]:not([data-radius='0']) …)` tail —
+      nearest-carrier logic encoded in pure selectors: it exempts a target
+      that has ANY ancestor carrying a non-zero data-radius. The one shape
+      CSS cannot express is a flat scope nested inside a rounded one inside
+      a flat root (the far zero carrier still matches and the exemption
+      cannot measure distance); alternating nesting is not a real layout,
+      and the docs app never builds it.
+
+      The keep-list is never flattened, in any theme — intrinsically
+      circular elements stay circular everywhere: the orb disc (canvas),
+      voice audition discs and their skeletons
+      ([data-slot='voice-picker-preview'/'voice-picker-avatar']), avatars
+      ([data-slot='avatar']), speaker initials, and status dots at
+      size-2.5 or smaller. None of them appear in these tables; the tables
+      ARE the whole flattening surface.
 
    3. Fixed-pixel radii (arbitrary rounded-[4px]/rounded-[2px], hard px
       values in component-colocated CSS) cannot see tokens at all. They get
@@ -431,10 +467,11 @@
       4px in v4 — it is banned in shipped components for exactly this reason;
       `rounded-sm` is the same 4px in the default theme but token-derived.
 
-   Specificity: unlayered author CSS beats layered utilities, and the :root
-   prefix lifts these above component-colocated <style> blocks, so no
-   !important anywhere. Copying caveat: keep the selectors intact — the
-   data-slot names ARE the public targeting API. */
+   Specificity: unlayered author CSS beats layered utilities, and the
+   attribute prefix lifts these above component-colocated <style> blocks, so
+   no !important anywhere. Copying caveat: keep the selectors intact — the
+   data-slot names ARE the public targeting API, and the :not(…) guard is
+   what makes rounded exceptions possible at all. */
 
 :root {
   --radius-xs: 0;
@@ -445,59 +482,59 @@
 }
 
 /* — Pills and thumbs: rounded-full parts outside the keep-list. — */
-:root [data-slot='badge'],
-:root [data-slot='scroll-area-thumb'],
-:root [data-slot='scrub-bar-track'],
-:root [data-slot='scrub-bar-rail'],
-:root [data-slot='scrub-bar-progress'],
-:root [data-slot='scrub-bar-buffered'],
-:root [data-slot='scrub-bar-thumb'],
-:root [data-slot='slider-track'],
-:root [data-slot='slider-thumb'],
-:root [data-slot='conversation-scroll-button'] [data-slot='button'],
-:root [data-slot='transcript-turn-lane'],
-:root [data-slot='transcript-speaker-chip'],
-:root [data-slot='transcript-follow'],
-:root [data-slot='emotion-tag-editor-insert'],
-:root [data-slot='emotion-tag-editor-tag'],
-:root [data-slot='mic-selector-meter'],
-:root [data-slot='mic-selector-meter-clip'],
-:root [data-slot='mic-selector-meter-fill'],
-:root [data-slot='mic-selector-meter-peak'],
-:root [data-slot='audio-player-button'],
-:root [data-slot='audio-player-spinner'],
-:root [data-slot='voice-picker-check'],
-:root [data-slot='voice-picker-skeleton-line'],
-:root [data-slot='speech-input-level'] > span {
+[data-radius='0'] [data-slot='badge']:not([data-radius]:not([data-radius='0']) [data-slot='badge']),
+[data-radius='0'] [data-slot='scroll-area-thumb']:not([data-radius]:not([data-radius='0']) [data-slot='scroll-area-thumb']),
+[data-radius='0'] [data-slot='scrub-bar-track']:not([data-radius]:not([data-radius='0']) [data-slot='scrub-bar-track']),
+[data-radius='0'] [data-slot='scrub-bar-rail']:not([data-radius]:not([data-radius='0']) [data-slot='scrub-bar-rail']),
+[data-radius='0'] [data-slot='scrub-bar-progress']:not([data-radius]:not([data-radius='0']) [data-slot='scrub-bar-progress']),
+[data-radius='0'] [data-slot='scrub-bar-buffered']:not([data-radius]:not([data-radius='0']) [data-slot='scrub-bar-buffered']),
+[data-radius='0'] [data-slot='scrub-bar-thumb']:not([data-radius]:not([data-radius='0']) [data-slot='scrub-bar-thumb']),
+[data-radius='0'] [data-slot='slider-track']:not([data-radius]:not([data-radius='0']) [data-slot='slider-track']),
+[data-radius='0'] [data-slot='slider-thumb']:not([data-radius]:not([data-radius='0']) [data-slot='slider-thumb']),
+[data-radius='0'] [data-slot='conversation-scroll-button'] [data-slot='button']:not([data-radius]:not([data-radius='0']) [data-slot='button']),
+[data-radius='0'] [data-slot='transcript-turn-lane']:not([data-radius]:not([data-radius='0']) [data-slot='transcript-turn-lane']),
+[data-radius='0'] [data-slot='transcript-speaker-chip']:not([data-radius]:not([data-radius='0']) [data-slot='transcript-speaker-chip']),
+[data-radius='0'] [data-slot='transcript-follow']:not([data-radius]:not([data-radius='0']) [data-slot='transcript-follow']),
+[data-radius='0'] [data-slot='emotion-tag-editor-insert']:not([data-radius]:not([data-radius='0']) [data-slot='emotion-tag-editor-insert']),
+[data-radius='0'] [data-slot='emotion-tag-editor-tag']:not([data-radius]:not([data-radius='0']) [data-slot='emotion-tag-editor-tag']),
+[data-radius='0'] [data-slot='mic-selector-meter']:not([data-radius]:not([data-radius='0']) [data-slot='mic-selector-meter']),
+[data-radius='0'] [data-slot='mic-selector-meter-clip']:not([data-radius]:not([data-radius='0']) [data-slot='mic-selector-meter-clip']),
+[data-radius='0'] [data-slot='mic-selector-meter-fill']:not([data-radius]:not([data-radius='0']) [data-slot='mic-selector-meter-fill']),
+[data-radius='0'] [data-slot='mic-selector-meter-peak']:not([data-radius]:not([data-radius='0']) [data-slot='mic-selector-meter-peak']),
+[data-radius='0'] [data-slot='audio-player-button']:not([data-radius]:not([data-radius='0']) [data-slot='audio-player-button']),
+[data-radius='0'] [data-slot='audio-player-spinner']:not([data-radius]:not([data-radius='0']) [data-slot='audio-player-spinner']),
+[data-radius='0'] [data-slot='voice-picker-check']:not([data-radius]:not([data-radius='0']) [data-slot='voice-picker-check']),
+[data-radius='0'] [data-slot='voice-picker-skeleton-line']:not([data-radius]:not([data-radius='0']) [data-slot='voice-picker-skeleton-line']),
+[data-radius='0'] [data-slot='speech-input-level'] > span:not([data-radius]:not([data-radius='0']) span) {
   border-radius: 0;
 }
 
 /* — Fixed-pixel radii: invisible to tokens, flattened by name. — */
-:root [data-slot='speech-input-stop-glyph'],
-:root [data-slot='response'] code,
-:root [data-slot='response'] a,
-:root [data-slot='response'] [data-streamdown='link'],
-:root [data-streamdown='code-block'],
-:root [data-streamdown='code-block-body'],
-:root [data-streamdown='code-block-actions'],
-:root [data-streamdown='code-block-actions'] button,
-:root [data-streamdown='table-wrapper'],
-:root [data-streamdown='table-wrapper'] > div:last-child,
-:root [data-streamdown='table-wrapper'] .absolute {
+[data-radius='0'] [data-slot='speech-input-stop-glyph']:not([data-radius]:not([data-radius='0']) [data-slot='speech-input-stop-glyph']),
+[data-radius='0'] [data-slot='response'] code:not([data-radius]:not([data-radius='0']) code),
+[data-radius='0'] [data-slot='response'] a:not([data-radius]:not([data-radius='0']) a),
+[data-radius='0'] [data-slot='response'] [data-streamdown='link']:not([data-radius]:not([data-radius='0']) [data-streamdown='link']),
+[data-radius='0'] [data-streamdown='code-block']:not([data-radius]:not([data-radius='0']) [data-streamdown='code-block']),
+[data-radius='0'] [data-streamdown='code-block-body']:not([data-radius]:not([data-radius='0']) [data-streamdown='code-block-body']),
+[data-radius='0'] [data-streamdown='code-block-actions']:not([data-radius]:not([data-radius='0']) [data-streamdown='code-block-actions']),
+[data-radius='0'] [data-streamdown='code-block-actions'] button:not([data-radius]:not([data-radius='0']) button),
+[data-radius='0'] [data-streamdown='table-wrapper']:not([data-radius]:not([data-radius='0']) [data-streamdown='table-wrapper']),
+[data-radius='0'] [data-streamdown='table-wrapper'] > div:last-child:not([data-radius]:not([data-radius='0']) div:last-child),
+[data-radius='0'] [data-streamdown='table-wrapper'] .absolute:not([data-radius]:not([data-radius='0']) .absolute) {
   border-radius: 0;
 }
 
-:root [data-slot='voice-picker-eq'] > span,
-:root [data-slot='conversation-bar-input']::-webkit-scrollbar-thumb {
+[data-radius='0'] [data-slot='voice-picker-eq'] > span:not([data-radius]:not([data-radius='0']) span),
+[data-radius='0'] [data-slot='conversation-bar-input']:not([data-radius]:not([data-radius='0']) [data-slot='conversation-bar-input'])::-webkit-scrollbar-thumb {
   border-radius: 0;
 }
 
 /* — Docs-demo pills: transport circles and the compact player shell are
      example chrome, not shipped components; they flatten here too. — */
-:root [data-slot='demo-transport-play'],
-:root [data-slot='demo-transport-restart'],
-:root [data-slot='demo-player-pill'],
-:root [data-slot='docs-kind-chip'],
-:root [data-slot='docs-dep-chip'] {
+[data-radius='0'] [data-slot='demo-transport-play']:not([data-radius]:not([data-radius='0']) [data-slot='demo-transport-play']),
+[data-radius='0'] [data-slot='demo-transport-restart']:not([data-radius]:not([data-radius='0']) [data-slot='demo-transport-restart']),
+[data-radius='0'] [data-slot='demo-player-pill']:not([data-radius]:not([data-radius='0']) [data-slot='demo-player-pill']),
+[data-radius='0'] [data-slot='docs-kind-chip']:not([data-radius]:not([data-radius='0']) [data-slot='docs-kind-chip']),
+[data-radius='0'] [data-slot='docs-dep-chip']:not([data-radius]:not([data-radius='0']) [data-slot='docs-dep-chip']) {
   border-radius: 0;
 }

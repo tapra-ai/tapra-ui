@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -27,6 +27,8 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
+
+import { getMotionPref, subscribeMotionPref } from './motion-pref';
 
 import { OrbStates } from '@/registry/examples/orb';
 import { VoiceButtonSizes } from '@/registry/examples/voice-button';
@@ -101,10 +103,12 @@ function TranscriptMini() {
   const words = useMemo(studioWords, []);
   const positionRef = useRef(0);
   const [playing, setPlaying] = useState(true);
+  const motion = useSyncExternalStore(subscribeMotionPref, getMotionPref, () => 'system' as const);
+  const frozen = motion === 'freeze';
   const duration = 19000;
 
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || frozen) return;
     let raf = 0;
     let last = performance.now();
     const tick = (now: number) => {
@@ -115,7 +119,7 @@ function TranscriptMini() {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [playing, duration]);
+  }, [playing, duration, frozen]);
 
   return (
     <div className='w-full space-y-3'>
@@ -123,7 +127,7 @@ function TranscriptMini() {
         <button
           type='button'
           onClick={() => setPlaying((value) => !value)}
-          aria-label={playing ? 'Pause transcript playback' : 'Play transcript playback'}
+          aria-label={playing && !frozen ? 'Pause transcript playback' : 'Play transcript playback'}
           className='bg-primary text-primary-foreground focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors focus-visible:ring-3 focus-visible:outline-none'
         >
           {playing ? (
@@ -209,8 +213,26 @@ function ChipsSurface() {
 /* ------------------------------------------------------------------------ */
 
 function SurfacesMount() {
+  /* The Select overlay must render INSIDE the scope: portaled to body it
+     escapes every token write and the elevation layer — the one surface the
+     panel exists to evaluate would demo the page theme instead of the
+     preset. Split mode mounts two scopes, so the container resolves as the
+     NEAREST scope ancestor, never a global id. The trigger renders the item
+     LABEL through Base UI's items prop, not the raw value. */
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const inputId = useId();
+  const [overlayContainer, setOverlayContainer] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setOverlayContainer(rootRef.current?.closest<HTMLElement>('[data-slot="studio-preview-scope"]') ?? null);
+  }, []);
+  const voiceItems = {
+    sarra: 'Sarra — warm',
+    yassine: 'Yassine — deep',
+    meriem: 'Meriem — bright',
+    karim: 'Karim — calm'
+  };
   return (
-    <div className='w-full max-w-sm space-y-3'>
+    <div ref={rootRef} className='w-full max-w-sm space-y-3'>
       <Card>
         <CardHeader>
           <CardTitle>Voice plan</CardTitle>
@@ -221,18 +243,18 @@ function SurfacesMount() {
         </CardHeader>
         <CardContent className='space-y-3'>
           <div className='space-y-1.5'>
-            <label htmlFor='studio-surface-input' className='text-muted-foreground text-xs'>
+            <label htmlFor={inputId} className='text-muted-foreground text-xs'>
               Agent name
             </label>
-            <Input id='studio-surface-input' defaultValue='Receptionist' />
+            <Input id={inputId} defaultValue='Receptionist' />
           </div>
           <div className='space-y-1.5'>
             <span className='text-muted-foreground text-xs'>Voice</span>
-            <Select defaultValue='sarra'>
+            <Select defaultValue='sarra' items={voiceItems}>
               <SelectTrigger className='w-full'>
                 <SelectValue placeholder='Pick a voice' />
               </SelectTrigger>
-              <SelectContent data-studio-overlay>
+              <SelectContent container={overlayContainer ?? undefined}>
                 <SelectGroup>
                   <SelectLabel>Tunisian voices</SelectLabel>
                   <SelectItem value='sarra'>Sarra — warm</SelectItem>
@@ -259,7 +281,12 @@ function SurfacesMount() {
 
 export function StudioWall() {
   return (
-    <div className='columns-1 gap-4 lg:columns-2' data-slot='studio-wall'>
+    /* Container-queried, never viewport-queried: the split view mounts two
+       walls inside panes half the viewport wide, and each must collapse to
+       one column on ITS OWN width. The container wraps the columns — a
+       container cannot query itself. */
+    <div className='@container' data-slot='studio-wall-container'>
+      <div className='columns-1 gap-4 @2xl:columns-2' data-slot='studio-wall'>
       <WallPanel name='Orb' note='--orb-color-a / -b'>
         <OrbStates />
       </WallPanel>
@@ -286,6 +313,7 @@ export function StudioWall() {
       <WallPanel name='Chips & buttons' note='--radius scale · --primary · --border'>
         <ChipsSurface />
       </WallPanel>
+      </div>
     </div>
   );
 }

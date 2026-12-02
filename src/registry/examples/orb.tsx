@@ -50,9 +50,20 @@ export function OrbStates() {
   return (
     <div className='flex w-full max-w-2xl flex-col items-center gap-6'>
       <div className='flex flex-col items-center gap-3'>
-        <div className='size-44'>
+        {/* The orb itself is a control: click cycles the state — the wall
+            of states is live, not a poster. Keyboard-reachable as a button,
+            labelled with where the click goes. */}
+        <button
+          type='button'
+          aria-label={`Cycle orb state — currently ${state}`}
+          onClick={() => {
+            setCycling(false);
+            setState((current) => STATES[(STATES.indexOf(current) + 1) % STATES.length]);
+          }}
+          className='focus-visible:ring-ring/50 size-44 cursor-pointer rounded-full transition-transform focus-visible:ring-2 focus-visible:outline-none active:scale-[0.97]'
+        >
           <Orb agentState={state} seed={3} />
-        </div>
+        </button>
         {/* The live readout: auto-cycling never shows aria-pressed, so without
             this line the current state is invisible — motion is not a label.
             Fixed-width tabular text keeps the row below from shifting. */}

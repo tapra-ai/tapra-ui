@@ -22,7 +22,13 @@ const themeInitScript = `(function(){try{var stored=window.localStorage.getItem(
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang='en' suppressHydrationWarning>
+    /* data-radius='0' is the flattening control plane: the rectangular
+       preset's shape tables in globals.css only engage inside a subtree
+       whose nearest data-radius carrier says '0'. Carrying it on <html>
+       makes flat the site-wide default — a subtree (the theme studio's
+       preview scope) opts out by re-declaring the attribute non-zero.
+       Static markup, so hydration never mismatches. */
+    <html lang='en' data-radius='0' suppressHydrationWarning>
       <head>
         {/* Exposure is the brand face AND font-display: optional — that
             pairing only works if the font arrives inside the first-render

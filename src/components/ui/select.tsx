@@ -36,11 +36,18 @@ function SelectContent({
   sideOffset = 4,
   align = 'center',
   alignOffset = 0,
+  container,
   ...props
 }: SelectPrimitive.Popup.Props &
-  Pick<SelectPrimitive.Positioner.Props, 'side' | 'sideOffset' | 'align' | 'alignOffset'>) {
+  Pick<SelectPrimitive.Positioner.Props, 'side' | 'sideOffset' | 'align' | 'alignOffset'> &
+  Pick<SelectPrimitive.Portal.Props, 'container'>) {
   return (
-    <SelectPrimitive.Portal>
+    /* `container` is forwarded verbatim: the default body portal escapes any
+       scoped theme (a token scope on a subtree never reaches body-level
+       popups), so scoped surfaces — the theme studio, a themed widget
+       island — mount their overlays INSIDE the scope. Positioning is
+       unaffected: the positioner computes against the trigger either way. */
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Positioner
         side={side}
         sideOffset={sideOffset}

@@ -157,10 +157,12 @@ type WidthPreset = (typeof WIDTHS)[number]['value'];
 /**
  * The docs demo surface. Every component preview runs inside this frame so
  * the three axes this library is built around are one click away everywhere:
- * direction (LTR/RTL), theme (light/dark) and width. The dark toggle wraps
- * the preview in the `.dark` scope — tokens are class-scoped, so the frame
- * shows exactly what a user's dark mode will render, independent of the
- * page theme.
+ * direction (LTR/RTL), theme (light/dark) and width. The theme pill forces
+ * BOTH directions: `.dark` scopes dark tokens onto the frame, `.light`
+ * re-declares the light scale inside it — without the explicit light class
+   the pill can only ADD dark, never subtract it, so on a dark page "light"
+   was a no-op and the control lied. The custom `dark` variant excludes
+   `.light` subtrees, so utilities follow the tokens through the inversion.
  */
 export function PreviewFrame({
   children,
@@ -219,7 +221,7 @@ export function PreviewFrame({
           className='ms-auto hidden w-[168px] sm:grid'
         />
       </div>
-      <div dir={dir} className={cn(dark && 'dark')}>
+      <div dir={dir} className={dark ? 'dark' : 'light'}>
         <div
           className={cn(
             'bg-background text-foreground transition-colors duration-[var(--chrome-micro-dur)] ease-chrome'

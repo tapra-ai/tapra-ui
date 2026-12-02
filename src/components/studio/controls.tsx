@@ -1,23 +1,31 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, Plus, Terminal, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, Plus, Terminal, Trash2 } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
+import { CopyAction } from './copy-action';
+import { ColorPickerPanel } from './color-picker';
+import { ControlGroup } from './studio-chrome';
 import { buildAgentPrompt } from './copy-prompt';
 import { generateThemeCss } from './export-css';
 import { PRESETS } from './presets';
 import {
   deleteSavedPreset,
   readSavedPresets,
+  resolveSavedPreset,
   saveCurrentPreset,
   type SavedPreset
 } from './saved-presets';
 import {
   applyPreset,
+  dirtyControls,
   flatteningEngaged,
   normalizeHex,
+  previewWrites,
+  radiusWrites,
+  revertControl,
   setColor,
   setDir,
   setMode,
@@ -25,6 +33,8 @@ import {
   type StudioTheme,
   type TokenKey
 } from './theme-state';
+import { StudioSlider } from './studio-slider';
+import { contrastGrade, contrastRatio, nudgeToContrast, pairsForToken } from './contrast';
 
 /* ------------------------------------------------------------------------ */
 /*  The studio chrome motion language — one canonical ease, lifted from      */
@@ -61,12 +71,14 @@ export function SlidingSegmented<T extends string>({
   label,
   value,
   options,
-  onChange
+  onChange,
+  hideLabel = false
 }: {
   label: string;
   value: T;
   options: Array<{ value: T; label: string }>;
   onChange: (value: T) => void;
+  hideLabel?: boolean;
 }) {
   const activeIndex = Math.max(
     0,
@@ -82,8 +94,8 @@ export function SlidingSegmented<T extends string>({
   const clip = `inset(0% ${100 - (activeIndex + 1) * cellPct}% 0% ${activeIndex * cellPct}%)`;
 
   return (
-    <div className='space-y-1.5'>
-      <SectionLabel>{label}</SectionLabel>
+    <div className={hideLabel ? undefined : 'space-y-1.5'}>
+      {!hideLabel && <SectionLabel>{label}</SectionLabel>}
       <div
         role='group'
         aria-label={label}
@@ -180,12 +192,11 @@ function PresetChips({ chips }: { chips: [string, string] }) {
 }
 
 /** The chip pair for a saved preset: primary then orb accent, same contract
-    the shipped presets follow. */
+    the shipped presets follow. Reads the TUNED half — per-theme storage
+    means the other may not exist. */
 function savedChips(preset: SavedPreset): [string, string] {
-  return [
-    preset.tokens.light['--primary'] ?? '#888888',
-    preset.tokens.light['--orb-color-a'] ?? '#aaaaaa'
-  ];
+  const half = preset.tokens[preset.tunedMode] ?? preset.tokens.light ?? preset.tokens.dark ?? {};
+  return [half['--primary'] ?? '#888888', half['--orb-color-a'] ?? '#aaaaaa'];
 }
 
 export function PresetMenu({ theme }: { theme: StudioTheme }) {
@@ -268,12 +279,13 @@ export function PresetMenu({ theme }: { theme: StudioTheme }) {
           <span className='min-w-0 flex-1'>
             <span className='block text-[13px] font-medium'>
               {active?.name ?? activeSaved?.name ?? 'Custom'}
+              {theme.edited ? ' · edited' : ''}
             </span>
             <span className='text-muted-foreground block truncate text-[11px]'>
               {active
                 ? `${active.blurb} · r${active.radius}`
                 : activeSaved
-                  ? `yours · r${activeSaved.radius}`
+                  ? `yours · ${activeSaved.tunedMode} · r${activeSaved.radius}`
                   : 'your edits · unsaved'}
             </span>
           </span>
@@ -323,7 +335,7 @@ export function PresetMenu({ theme }: { theme: StudioTheme }) {
                   className={cn(
                     'hover:bg-muted/60 active:bg-muted flex w-full items-center gap-2.5 px-2.5 py-2 text-start transition-colors focus-visible:outline-none',
                     'focus-visible:bg-muted/60 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:ring-inset',
-                    isActive && 'bg-foreground/[0.04]'
+                    isActive && !theme.edited && 'bg-foreground/[0.04]'
                   )}
                 >
                   <PresetChips chips={preset.chips} />
@@ -355,13 +367,18 @@ export function PresetMenu({ theme }: { theme: StudioTheme }) {
                         role='menuitemradio'
                         aria-checked={isActive}
                         onClick={() => {
-                          applyPreset(preset.id, preset.radius, preset.tokens, preset.elevation);
+                          applyPreset(
+                            preset.id,
+                            preset.radius,
+                            resolveSavedPreset(preset),
+                            preset.elevation
+                          );
                           close();
                         }}
                         className={cn(
                           'hover:bg-muted/60 active:bg-muted flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-start transition-colors focus-visible:outline-none',
                           'focus-visible:bg-muted/60 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:ring-inset',
-                          isActive && 'bg-foreground/[0.04]'
+                          isActive && !theme.edited && 'bg-foreground/[0.04]'
                         )}
                       >
                         <PresetChips chips={savedChips(preset)} />
@@ -370,7 +387,7 @@ export function PresetMenu({ theme }: { theme: StudioTheme }) {
                             {preset.name}
                           </span>
                           <span className='text-muted-foreground block truncate text-[11px]'>
-                            yours · r{preset.radius}
+                            yours · tuned in {preset.tunedMode} · r{preset.radius}
                             {preset.elevation ? ' · elevated' : ''}
                           </span>
                         </span>
@@ -420,6 +437,10 @@ export function PresetMenu({ theme }: { theme: StudioTheme }) {
                   Save
                 </button>
               </div>
+              <p className='text-muted-foreground px-1 pt-1 text-[10px] leading-4'>
+                Saves the {theme.mode} values you tuned — the other side rides along only when you
+                tuned it too.
+              </p>
             </div>
           </div>
         )}
@@ -434,66 +455,29 @@ export function PresetMenu({ theme }: { theme: StudioTheme }) {
 }
 
 /* ------------------------------------------------------------------------ */
-/*  Radius — the tactile slider. Their Figma pattern adapted rectangular:    */
-/*  a 32px block the fill grows inside, label riding the fill, value at      */
-/*  the right in mono tabular-nums. The invisible native range stays on top  */
-/*  for pointer, keyboard and screen readers — one control, no parallel      */
-/*  accessibility tree.                                                      */
+/*  Radius — the studio slider's first seat. Gesture discipline: the drag    */
+/*  previews imperatively (wall tracks the pointer, zero React commits),     */
+/*  the commit lands at release or keypress.                                 */
 /* ------------------------------------------------------------------------ */
 
 export function RadiusControl({ theme }: { theme: StudioTheme }) {
   const engaged = flatteningEngaged(theme.radius);
-  const min = 0;
-  const max = 16;
-  const pct = ((theme.radius - min) / (max - min)) * 100;
-  const fillRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  /* The fill is painted imperatively: dragging fires input events faster
-     than a React commit, and the store commit already skips the wall — the
-     control should not pay a render either for every pixel of the drag. */
-  useLayoutEffect(() => {
-    if (fillRef.current) fillRef.current.style.width = `${pct}%`;
-  }, [pct]);
-
+  const dirty = dirtyControls(theme);
   return (
     <div className='space-y-1.5'>
       <SectionLabel>Shape — radius</SectionLabel>
-      {/* The scale never mirrors: like media time, a numeric slider is a
-          physical quantity — min stays on the left in every direction. */}
-      <div
-        dir='ltr'
-        className='border-border bg-background has-[:focus-visible]:ring-ring/50 hover:bg-muted/30 relative flex h-8 items-center border transition-colors has-[:focus-visible]:ring-2'
-      >
-        <div
-          ref={fillRef}
-          aria-hidden='true'
-          className='bg-foreground/[0.08] border-foreground/[0.06] absolute inset-y-0 start-0 border-e transition-[width] duration-75 motion-reduce:transition-none'
-          style={{ width: `${pct}%` }}
-        />
-        <span className='pointer-events-none relative z-10 flex-1 truncate px-2.5 text-[12px] font-medium'>
-          Corner radius
-        </span>
-        <output
-          htmlFor='studio-radius'
-          dir='ltr'
-          className='text-muted-foreground pointer-events-none relative z-10 px-2.5 font-mono text-[11px] tabular-nums'
-        >
-          {theme.radius}px
-        </output>
-        <input
-          ref={inputRef}
-          id='studio-radius'
-          type='range'
-          min={min}
-          max={max}
-          step={1}
-          value={theme.radius}
-          aria-label='Corner radius master, in pixels'
-          onChange={(event) => setRadius(Number(event.target.value))}
-          className='absolute inset-0 h-full w-full cursor-pointer opacity-0 focus-visible:outline-none'
-        />
-      </div>
+      <StudioSlider
+        label='Corner radius'
+        value={theme.radius}
+        min={0}
+        max={16}
+        step={1}
+        unit='px'
+        baseValue={theme.base?.radius}
+        dirty={dirty?.radius ?? false}
+        onPreview={(value) => previewWrites(radiusWrites(value))}
+        onCommit={setRadius}
+      />
       <div className='flex justify-between px-0.5' dir='ltr' aria-hidden='true'>
         {[0, 4, 8, 12, 16].map((tick) => (
           <span key={tick} className='text-muted-foreground/60 font-mono text-[9px] tabular-nums'>
@@ -505,6 +489,7 @@ export function RadiusControl({ theme }: { theme: StudioTheme }) {
         {engaged
           ? 'Below 2px the rectangular system engages: pill and thumb chrome flattens with the surfaces.'
           : 'Pill shapes stay pills — thumbs, badges and rails keep their full rounding.'}
+        {' Drag, use arrows (shift ×10, alt ÷10), click the value to type, double-click to reset.'}
       </p>
     </div>
   );
@@ -558,25 +543,112 @@ const COLOR_GROUPS: Array<{ label: string; keys: TokenKey[]; defaultOpen?: boole
   { label: 'Orb', keys: ['--orb-color-a', '--orb-color-b'] }
 ];
 
-function ColorField({ token, value }: { token: TokenKey; value: string }) {
+/**
+ * The live contrast badge — nobody in this tool class has it. Every ink
+ * token shows its WCAG ratio against the surface it actually reads on,
+ * recomputed live from the token truth: AA at 4.5, AAA at 7, failing in the
+ * destructive ink. Clicking a failing or weak badge AUTO-FIXES: the ink
+ * walks its lightness axis (hue and saturation untouched) to the minimal
+ * change that passes AA — one history step, fully undoable.
+ */
+function ContrastBadge({ token, colors }: { token: TokenKey; colors: Partial<Record<TokenKey, string>> }) {
+  const pairs = pairsForToken(token);
+  if (!pairs.length) return null;
+
+  /* Worst pairing wins — one illegible pairing is one too many. `surface`
+     carries the pairing's TOKEN, not its value: the fix lookup keys back
+     into the token table through it. */
+  let worst: { ratio: number; surface: string; hint: string } | null = null;
+  for (const pair of pairs) {
+    const ink = colors[pair.ink as TokenKey];
+    const surface = colors[pair.surface as TokenKey];
+    if (!ink || !surface) continue;
+    const ratio = contrastRatio(ink, surface);
+    if (ratio === null) continue;
+    if (!worst || ratio < worst.ratio) worst = { ratio, surface: pair.surface, hint: pair.hint };
+  }
+  if (!worst) return null;
+
+  const grade = contrastGrade(worst.ratio);
+  const failing = worst.ratio < 4.5;
+  const ink = colors[token];
+  const surfaceValue = worst.surface ? colors[worst.surface as TokenKey] : undefined;
+  const fixed =
+    failing && ink && surfaceValue ? nudgeToContrast(ink, surfaceValue, 4.5) : null;
+  const fixedRatio = fixed && surfaceValue ? contrastRatio(fixed, surfaceValue) : null;
+
+  return (
+    <button
+      type='button'
+      data-slot='studio-contrast'
+      data-grade={grade}
+      disabled={!fixed || fixed === ink}
+      title={
+        failing
+          ? fixed && fixed !== ink
+            ? `${worst.ratio.toFixed(2)}:1 ${worst.hint} — click to fix toward AA${
+                fixedRatio ? ` (→ ${fixedRatio.toFixed(2)}:1)` : ''
+              }`
+            : `${worst.ratio.toFixed(2)}:1 ${worst.hint} — below AA`
+          : `${worst.ratio.toFixed(2)}:1 ${worst.hint} — ${grade}`
+      }
+      aria-label={
+        failing && fixed && fixed !== ink
+          ? `Contrast ${worst.ratio.toFixed(2)} to 1, below AA. Activate to auto-fix.`
+          : `Contrast ${worst.ratio.toFixed(2)} to 1, grade ${grade}`
+      }
+      onClick={() => {
+        if (fixed && fixed !== ink) setColor(token, fixed);
+      }}
+      className={cn(
+        'focus-visible:ring-ring/50 inline-flex h-4.5 shrink-0 items-center gap-0.5 px-1 font-mono text-[9px] tabular-nums transition-colors focus-visible:ring-2 focus-visible:outline-none',
+        grade === 'AAA' && 'text-[#4f6b2c] dark:text-[#a7c27a]',
+        grade === 'AA' && 'text-muted-foreground',
+        grade === 'AA-large' && 'text-[#8a5b0e] dark:text-[#e2b35a]',
+        grade === 'fail' && 'text-destructive',
+        failing && fixed && fixed !== ink && 'cursor-pointer underline decoration-dotted underline-offset-2 hover:bg-muted/60'
+      )}
+    >
+      {worst.ratio.toFixed(1)}
+      {grade === 'AAA' ? 'aa+' : grade === 'AA' ? 'aa' : grade === 'AA-large' ? 'lg' : '✕'}
+    </button>
+  );
+}
+
+function ColorField({
+  token,
+  value,
+  theme,
+  dirty
+}: {
+  token: TokenKey;
+  value: string;
+  theme: StudioTheme;
+  dirty?: { from: string; to: string };
+}) {
   // Draft state: while the user types an invalid or partial hex the field
   // keeps their text instead of snapping back; a valid value commits live.
   const [draft, setDraft] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const shown = draft ?? value;
   const valid = normalizeHex(shown) !== null;
+  const rootRef = useRef<HTMLDivElement | null>(null);
 
   return (
-    <div className='group flex items-center gap-1.5'>
-      <input
-        type='color'
-        value={normalizeHex(value) ?? '#000000'}
-        aria-label={`${token} color picker`}
-        onChange={(event) => {
-          setDraft(null);
-          setColor(token, event.target.value);
-        }}
-        className='border-border bg-background focus-visible:ring-ring/50 hover:border-foreground/40 h-7 w-8 shrink-0 cursor-pointer border p-0.5 transition-colors focus-visible:ring-2 focus-visible:outline-none active:scale-95'
-      />
+    <div ref={rootRef} className='group relative flex items-center gap-1.5'>
+      {/* The swatch — opens the picker. Rectangular translation of their
+          disc: panel-colored body, paint inset when active, faint inset
+          ring keeping pale colors visible. */}
+      <button
+        type='button'
+        aria-label={`${token} — open color picker`}
+        aria-expanded={pickerOpen}
+        onClick={() => setPickerOpen((openState) => !openState)}
+        className='border-foreground/15 bg-background focus-visible:ring-ring/50 relative size-[18px] shrink-0 cursor-pointer border transition-transform focus-visible:ring-2 focus-visible:outline-none hover:scale-105 active:scale-95'
+        data-slot='studio-swatch'
+      >
+        <span aria-hidden='true' className='absolute inset-[1px] block' style={{ backgroundColor: value }} />
+      </button>
       <input
         type='text'
         value={shown}
@@ -607,109 +679,67 @@ function ColorField({ token, value }: { token: TokenKey; value: string }) {
       >
         {token}
       </span>
+      <ContrastBadge token={token} colors={theme.colors[theme.mode]} />
+      {/* The dirty dot: diverged from the base preset. Click reverts —
+          keyboard-reachable, AT-visible, undoable. */}
+      {dirty && (
+        <button
+          type='button'
+          aria-label={`Revert ${token} to ${dirty.from}`}
+          title={`${dirty.from} → ${dirty.to} — click to revert`}
+          data-slot='studio-dirty-revert'
+          onClick={() => revertControl(token)}
+          className='bg-primary hover:bg-primary-hover focus-visible:ring-ring/50 size-1.5 shrink-0 cursor-pointer transition-transform focus-visible:ring-2 focus-visible:outline-none hover:scale-125'
+        />
+      )}
+      {pickerOpen && (
+        <ColorPickerPanel
+          value={value}
+          onPreview={(hex) => previewWrites([[token, hex]])}
+          onCommit={(hex) => {
+            setColor(token, hex);
+          }}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
     </div>
   );
 }
 
 export function ColorEditor({ theme }: { theme: StudioTheme }) {
   const colors = theme.colors[theme.mode];
+  const dirty = dirtyControls(theme);
   return (
-    <div className='space-y-4'>
+    <div className='space-y-2.5'>
       <SectionLabel>Colors — {theme.mode}</SectionLabel>
-      {COLOR_GROUPS.map((group) => (
-        /* Native details/summary: disclosure behavior for free, keyboard and
-           screen-reader correct, no state. The chevron mirrors the group's
-           open state through the [open] selector — RTL-safe because it rotates,
-           it never flips. */
-        <details key={group.label} open={group.defaultOpen} className='group/details'>
-          <summary className='hover:text-foreground focus-visible:ring-ring/50 flex cursor-pointer list-none items-center gap-1.5 py-0.5 transition-colors select-none focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden'>
-            <ChevronDown
-              aria-hidden='true'
-              className='text-muted-foreground size-3 shrink-0 -rotate-90 transition-transform duration-150 group-open/details:rotate-0 motion-reduce:transition-none rtl:-scale-x-100'
-            />
-            <span className='text-muted-foreground/80 font-mono text-[10px] tracking-[0.12em] uppercase'>
-              {group.label}
-            </span>
-            <span className='text-muted-foreground/50 font-mono text-[9px]' aria-hidden='true'>
-              {group.keys.length}
-            </span>
-          </summary>
-          <div className='mt-2 space-y-1.5 pb-1'>
+      {COLOR_GROUPS.map((group) => {
+        const groupDirty = group.keys.filter((key) => dirty?.colors.has(key)).length;
+        return (
+          <ControlGroup
+            key={group.label}
+            label={group.label}
+            count={group.keys.length}
+            defaultOpen={group.defaultOpen}
+            dirtyCount={groupDirty}
+            onRevertAll={() => {
+              for (const key of group.keys) {
+                if (dirty?.colors.has(key)) revertControl(key);
+              }
+            }}
+          >
             {group.keys.map((token) => (
-              <ColorField key={token} token={token} value={colors[token] ?? '#000000'} />
+              <ColorField
+                key={token}
+                token={token}
+                value={colors[token] ?? '#000000'}
+                theme={theme}
+                dirty={dirty?.colors.get(token)}
+              />
             ))}
-          </div>
-        </details>
-      ))}
+          </ControlGroup>
+        );
+      })}
     </div>
-  );
-}
-
-/* ------------------------------------------------------------------------ */
-/*  Copy actions — the confirmation micro-interaction: label crossfades to   */
-/*  the past participle with the check icon, the button flashes the success  */
-/*  tint for a breath, then everything returns. Static cues always present:  */
-/*  color, icon AND label change together.                                   */
-/* ------------------------------------------------------------------------ */
-
-function CopyAction({
-  text,
-  label,
-  icon,
-  className
-}: {
-  text: string;
-  label: string;
-  icon?: React.ReactNode;
-  className?: string;
-}) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  /* Icon swap per the better-ui contextual-icon recipe: both icons stay in
-     the DOM, one absolutely positioned, and they cross-fade with scale
-     0.25→1, opacity 0→1 and a 4px blur that clears — never a visibility
-     toggle, so the swap reads as a morph rather than a cut. */
-  const iconBox = (children: React.ReactNode, on: boolean) => (
-    <span
-      aria-hidden='true'
-      className={cn(
-        'inline-flex size-3.5 items-center justify-center transition-[transform,opacity,filter] duration-150 ease-out motion-reduce:transition-none',
-        on ? 'scale-100 opacity-100 blur-none' : 'scale-[0.25] opacity-0 blur-[4px]'
-      )}
-    >
-      {children}
-    </span>
-  );
-
-  return (
-    <button
-      type='button'
-      aria-label={copied ? 'Copied' : label}
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setCopied(false), 1600);
-        });
-      }}
-      className={cn(
-        'border-border focus-visible:ring-ring/50 inline-flex h-7 items-center gap-1.5 border px-2.5 text-[12px] font-medium transition-[color,background-color,border-color,transform] focus-visible:ring-2 focus-visible:outline-none active:scale-[0.98]',
-        copied
-          ? 'border-transparent bg-[#e5ebd8] text-[#4f6b2c] dark:bg-[#252c19] dark:text-[#a7c27a]'
-          : 'bg-background text-foreground hover:border-foreground/40',
-        className
-      )}
-    >
-      <span className='relative inline-flex size-3.5 items-center justify-center'>
-        <span className='absolute inset-0'>{iconBox(<Check className='size-3.5' />, copied)}</span>
-        <span className='absolute inset-0'>
-          {iconBox(icon ?? <Copy className='size-3.5' />, !copied)}
-        </span>
-      </span>
-      {copied ? 'Copied' : label}
-    </button>
   );
 }
 
@@ -720,10 +750,24 @@ function CopyAction({
 export function ExportPanel({ theme }: { theme: StudioTheme }) {
   const css = generateThemeCss(theme);
   const prompt = buildAgentPrompt(theme);
+  const dirty = dirtyControls(theme);
   return (
     <div className='space-y-3'>
       <div className='space-y-1.5'>
         <SectionLabel>Export</SectionLabel>
+        {/* The changes ledger — the honest diff against the base preset,
+            in the export where a user decides whether the work is worth
+            shipping. Libraries.dev cannot produce this line: they track
+            nothing. */}
+        {dirty && dirty.count > 0 && theme.base && (
+          <p
+            data-slot='studio-changes-ledger'
+            className='text-muted-foreground font-mono text-[10px] leading-4 tabular-nums'
+          >
+            {dirty.count} change{dirty.count === 1 ? '' : 's'} from{' '}
+            {theme.base.preset ?? 'the rolled theme'}
+          </p>
+        )}
         <div className='flex flex-wrap items-center gap-1.5'>
           <CopyAction text={css} label='Copy CSS' />
           {/* The agent-first export: one paste carrying install + theme +

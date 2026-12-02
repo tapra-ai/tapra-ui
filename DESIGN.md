@@ -33,18 +33,30 @@ has three mechanisms, each covering what the previous cannot:
    (`--radius-xs/xl/2xl/3xl/4xl`, which are static in Tailwind v4's default
    theme). This flattens every token-derived radius — bubbles, cards,
    buttons, inputs, the message grouping cascade — with no per-element work.
-   Negative `calc()` results clamp to zero per CSS Values 4, so derivation
-   chains never produce invalid declarations.
-2. `rounded-full` is not token-derived (`calc(infinity * 1px)`), so the
-   preset flattens pills and thumbs **by data-slot**: scrub/slider thumbs,
-   meter pills, chip pills, transport circles. The data-slot contract is
-   what makes this surgical rather than global.
+   Out-of-range `calc()` results clamp to the border-radius range per CSS
+   Values 4, so derivation chains never produce invalid declarations. And
+   because custom properties inherit, a subtree that re-declares `--radius`
+   rounds up again with no help from the rest of the preset.
+2. `rounded-full` is not token-derived (`calc(infinity * 1px)`), and a
+   pill's natural shape lives in the component classes themselves — no
+   token write can reach it. The preset therefore flattens pills and thumbs
+   **by data-slot, radius-scoped**: every rule is prefixed
+   `[data-radius='0']` and carries a `:not()` guard encoding nearest-carrier
+   logic in pure selectors. The attribute is the control plane — the docs
+   app carries `data-radius='0'` on `<html>` (flat is the site default) and
+   any subtree opts out by re-declaring the attribute non-zero (the theme
+   studio's preview scope does exactly this from the active preset). A
+   rounded scope inside the flat page keeps every natural shape **with no
+   inverse rules** — the old restore-the-pills mechanism is deleted, not
+   patched. The one configuration selectors cannot express is the inverse
+   alternation (flat inside rounded inside flat); it is not a real layout
+   and the docs app never builds it.
 3. Fixed-pixel radii — arbitrary `rounded-[4px]`/`rounded-[2px]` and hard
    px values in component-colocated CSS — cannot see tokens at all and get
-   their own lines in the preset table. (Bare `rounded` is a static 4px in
-   v4 and is therefore banned in shipped components: use `rounded-sm`,
-   which is the same 4px in the default theme but token-derived, so presets
-   can flatten it.)
+   their own lines in the same radius-scoped table. (Bare `rounded` is a
+   static 4px in v4 and is therefore banned in shipped components: use
+   `rounded-sm`, which is the same 4px in the default theme but
+   token-derived, so presets can flatten it.)
 
 **The keep-list: intrinsically circular elements are never flattened, in any
 theme.** They stay `rounded-full` (or circular canvas) everywhere:

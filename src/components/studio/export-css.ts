@@ -4,13 +4,12 @@ import {
   flatteningCss,
   flatteningEngaged,
   radiusWrites,
-  restoreCss,
   type ModeTokens,
   type StudioTheme,
   type TokenKey
 } from './theme-state';
 
-export { elevationCss, flatteningCss, restoreCss };
+export { elevationCss, flatteningCss };
 
 /**
  * The generated CSS — the studio's deliverable. A consumer pastes this block
@@ -64,7 +63,7 @@ export function generateThemeCss(theme: StudioTheme): string {
     `}`
   ];
   if (flatteningEngaged(theme.radius)) {
-    lines.push(``, flatteningCss(null));
+    lines.push(``, flatteningCss());
   }
   /* Elevation is exportable surface, not garnish: when the preset carries
      shadows, the paste carries them verbatim, scoped to the same data-slot

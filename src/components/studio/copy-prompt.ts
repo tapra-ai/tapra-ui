@@ -65,7 +65,7 @@ export function buildAgentPrompt(theme: StudioTheme): string {
     '',
     '## 3. Notes',
     '',
-    '- Radius 2px or lower engages the rectangular system: pill- and thumb-shaped chrome flattens with the surfaces; intrinsically circular elements (orb discs, avatars, status dots) stay circular by design.',
+    '- Radius 2px or lower engages the rectangular system: pill- and thumb-shaped chrome flattens with the surfaces; intrinsically circular elements (orb discs, avatars, status dots) stay circular by design. The flattening is radius-scoped: it engages inside any subtree whose nearest `data-radius` carrier is `0`, so put `data-radius="0"` on your `<html>` element for the flat site-wide default — any subtree can opt out by re-declaring the attribute non-zero.',
     '- When the theme carries an elevation block, card and overlay surfaces get layered shadows through the same data-slot contract — Tailwind shadow utilities cannot reach these because v4 compiles them statically.',
     '- Components are RTL-first: logical properties throughout, time never mirrors. Transcript playback is controlled — the positionRef pattern is documented in the transcript-viewer docs.',
     `- Reference: https://ui.tapra.tn/orb · theme tuned as "${name}" (radius ${theme.radius}px, ${theme.mode} mode shown).`
