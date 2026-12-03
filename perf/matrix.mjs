@@ -24,6 +24,9 @@
  * Engine only: this module measures and returns data. Budgets, diffs and
  * exit codes live in scripts/check-perf.mjs.
  */
+/* eslint-disable no-underscore-dangle -- the window.__tapra* counters are the
+   measurement contract: they are injected by the instrumented pages under
+   test, and renaming them here means renaming them in the app's probes. */
 // oxlint-disable-next-line no-absolute-path -- playwright lives in the parent repo's node_modules; the docs app does not depend on it (same pattern as check-studio.mjs)
 import { chromium } from '/root/work/personal/tapra-website/node_modules/playwright/index.mjs';
 
