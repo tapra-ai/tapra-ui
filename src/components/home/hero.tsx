@@ -101,23 +101,13 @@ export function HomeHero({ moduleCount }: { moduleCount: number }) {
         }}
       />
 
-      {/* The scatter: library modules running their own loops, anchored to
-          the centered composition plane. xl and up only — the composition
-          plane needs its full width to keep tiles clear of the copy; below
-          it, the hero is one calm column and the mosaic carries the proof.
-          The field itself is pointer-transparent so it can never swallow a
-          CTA click; only the tiles take input. */}
-      <div className='pointer-events-none absolute inset-0 hidden xl:block'>
-        <HeroTiles />
-      </div>
-
-      <div className='relative mx-auto flex max-w-3xl flex-col items-center px-4 pt-14 pb-16 sm:pt-16 sm:pb-20 xl:pb-24'>
+      <div className='relative mx-auto flex max-w-3xl flex-col items-center px-4 pt-12 pb-14 sm:pt-14 sm:pb-16 xl:pb-20'>
         <Link
           href='/voice-call'
           className='hero-enter border-line-strong bg-card hover:border-foreground/40 focus-visible:ring-ring/50 group inline-flex items-center gap-2.5 border py-1 ps-1 pe-3 transition-[border-color] duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          style={{ animationDelay: '0ms' }}
+          style={{ animationDelay: '0ms', animationDuration: '380ms' }}
         >
-          <span className='bg-brand-tint text-primary px-1.5 py-px font-mono text-[10px] font-semibold tracking-[0.14em] uppercase'>
+          <span className='bg-brand-tint text-primary px-1.5 py-px font-mono text-[10px] font-semibold tracking-[0.14em] whitespace-nowrap uppercase'>
             new block
           </span>
           <span className='text-muted-foreground group-hover:text-foreground text-xs font-medium transition-colors duration-150'>
@@ -125,28 +115,30 @@ export function HomeHero({ moduleCount }: { moduleCount: number }) {
           </span>
           <ArrowRight
             aria-hidden='true'
-            className='text-muted-foreground size-3 transition-transform duration-150 group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5'
+            className='text-muted-foreground size-3 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover:-translate-x-0.5'
           />
         </Link>
 
         <h1
-          className='hero-enter font-display mt-9 max-w-xl text-center text-[2.65rem] leading-[1.04] font-semibold tracking-[-0.02em] text-balance sm:text-6xl sm:leading-[1.02] lg:text-[4.35rem]'
-          style={{ animationDelay: '70ms' }}
+          dir='auto'
+          className='hero-enter font-display mt-8 max-w-xl text-center text-[2.4rem] leading-[1.05] font-semibold tracking-[-0.02em] text-balance sm:text-6xl sm:leading-[1.02] lg:text-[4.35rem]'
+          style={{ animationDelay: '50ms', animationDuration: '460ms' }}
         >
           Voice interfaces that carry every script they hear
         </h1>
 
         <p
-          className='hero-enter text-ink-2 mt-6 max-w-xl text-center text-base leading-7 text-pretty sm:text-lg sm:leading-8'
-          style={{ animationDelay: '140ms' }}
+          dir='auto'
+          className='hero-enter text-ink-2 mt-5 max-w-xl text-center text-base leading-7 text-pretty sm:text-lg sm:leading-8'
+          style={{ animationDelay: '130ms', animationDuration: '440ms' }}
         >
           A copy-paste registry of voice-agent, transcription and audio components — RTL-first,
           bidi-correct by construction, provider-agnostic. Every visual on this page is live.
         </p>
 
         <div
-          className='hero-enter mt-8 flex flex-wrap items-center justify-center gap-3'
-          style={{ animationDelay: '210ms' }}
+          className='hero-enter mt-7 flex flex-wrap items-center justify-center gap-3'
+          style={{ animationDelay: '200ms', animationDuration: '420ms' }}
         >
           <Link href='/voice-core' className={primaryCta}>
             Read the docs
@@ -160,7 +152,10 @@ export function HomeHero({ moduleCount }: { moduleCount: number }) {
           </Link>
         </div>
 
-        <div className='hero-enter mt-6 w-full max-w-lg' style={{ animationDelay: '270ms' }}>
+        <div
+          className='hero-enter mt-5 w-full max-w-lg'
+          style={{ animationDelay: '255ms', animationDuration: '400ms' }}
+        >
           <CopyStrip command={INSTALL_COMMAND} />
         </div>
 
@@ -168,8 +163,8 @@ export function HomeHero({ moduleCount }: { moduleCount: number }) {
             readout names the beat. One vocabulary across the whole library —
             the tiles, the mosaic and every docs demo walk the same machine. */}
         <div
-          className='hero-enter mt-10 flex flex-col items-center gap-2.5'
-          style={{ animationDelay: '340ms' }}
+          className='hero-enter mt-8 flex flex-col items-center gap-2.5'
+          style={{ animationDelay: '310ms', animationDuration: '420ms' }}
         >
           <div className='size-24 sm:size-28'>
             <Orb agentState={state} seed={3} />
@@ -179,6 +174,7 @@ export function HomeHero({ moduleCount }: { moduleCount: number }) {
           ) : (
             <span
               key={state}
+              dir='ltr'
               className='hero-state-enter text-muted-foreground font-mono text-[11px] tracking-[0.18em] uppercase'
             >
               {state}
@@ -187,50 +183,65 @@ export function HomeHero({ moduleCount }: { moduleCount: number }) {
         </div>
 
         {/* Proof points as bare numerals — the honest receipts of the design
-            contract, each linked to where it is demonstrated. */}
+            contract. One link per fact: value and label are one promise, so
+            they are one tab stop, and the pair answers hover together. */}
         <dl
-          className='hero-enter border-border mt-10 grid w-full max-w-2xl grid-cols-2 border-t sm:grid-cols-4 sm:gap-x-6'
-          style={{ animationDelay: '430ms' }}
+          className='hero-enter border-border mt-8 grid w-full max-w-2xl grid-cols-2 border-t sm:grid-cols-4 sm:gap-x-6'
+          style={{ animationDelay: '370ms', animationDuration: '400ms' }}
         >
           {facts.map((fact) => (
-            <div
-              key={fact.label}
-              className='flex flex-col pt-5 max-sm:pb-1 max-sm:odd:pe-3 max-sm:even:ps-3'
-            >
-              <dt className='order-2 mt-1.5'>
-                <Link
-                  href={fact.href}
-                  className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 font-mono text-[10px] leading-4 tracking-[0.1em] uppercase transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
+            <div key={fact.label} className='flex flex-col max-sm:pb-1'>
+              <Link
+                href={fact.href}
+                className='group/fact focus-visible:ring-ring/50 flex flex-col pt-4 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none max-sm:odd:me-1.5 max-sm:even:ms-1.5'
+              >
+                <dt
+                  dir='auto'
+                  className='text-muted-foreground group-hover/fact:text-foreground order-2 mt-1.5 font-mono text-[10px] leading-4 tracking-[0.1em] uppercase transition-colors duration-150'
                 >
                   {fact.label}
-                </Link>
-              </dt>
-              <dd className='order-1'>
-                <Link
-                  href={fact.href}
-                  className='font-display hover:text-primary focus-visible:ring-ring/50 block text-[1.7rem] leading-none font-semibold tracking-tight tabular-nums transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-                >
+                </dt>
+                <dd className='font-display group-hover/fact:text-primary order-1 text-[1.7rem] leading-none font-semibold tracking-tight tabular-nums transition-colors duration-150'>
                   {fact.value}
-                </Link>
-              </dd>
+                </dd>
+              </Link>
             </div>
           ))}
         </dl>
       </div>
 
-      {/* Scoped keyframes. The entrance: split, staggered, once — blur out of
-          the ground into focus, transform and opacity composited. Reduced
-          motion collapses the whole sequence to nothing: the content is never
-          hidden behind an effect. */}
+      {/* The scatter: library modules running their own loops, anchored to
+          the centered composition plane. xl and up only — the composition
+          plane needs its full width to keep tiles clear of the copy; below
+          it, the hero is one calm column and the mosaic carries the proof.
+          The field itself is pointer-transparent so it can never swallow a
+          CTA click; only the tiles take input. Rendered AFTER the copy
+          column in the DOM: later-in-document positioned elements hit-test
+          first, so a tile overlapping the copy column's empty air is
+          clickable through it — the column never swallows a tile press,
+          and where a tile overlaps an actual link the tile wins (it is
+          drawn on top, so the eye and the hand agree). */}
+      <div className='pointer-events-none absolute inset-0 hidden xl:block'>
+        <HeroTiles />
+      </div>
+
+      {/* Scoped keyframes. The entrance is ONE gesture, not a sequence of
+          independent pops: the pill announces, the statement lands large
+          (14px of rise, the longest duration), and each subsequent element
+          arrives a touch smaller and quicker — a decelerating rhythm that
+          reads as the page settling onto its ground rather than a list
+          fading in. Per-element delays/durations live inline so the rhythm
+          is data next to its element. Reduced motion collapses the whole
+          sequence to nothing: the content is never hidden behind an effect. */}
       <style>{`
         @keyframes home-hero-state-in {
-          from { opacity: 0; filter: blur(3px); transform: translateY(3px); }
+          from { opacity: 0; filter: blur(2px); transform: translateY(2px); }
           to { opacity: 1; filter: blur(0); transform: translateY(0); }
         }
-        .hero-state-enter { animation: home-hero-state-in 260ms ${HOME_EASE} both; }
+        .hero-state-enter { animation: home-hero-state-in var(--chrome-open-dur) ${HOME_EASE} both; }
 
         @keyframes home-hero-enter {
-          from { opacity: 0; filter: blur(2px); transform: translateY(10px); }
+          from { opacity: 0; filter: blur(2px); transform: translateY(14px); }
           to { opacity: 1; filter: blur(0); transform: translateY(0); }
         }
         .hero-enter { animation: home-hero-enter 420ms ${HOME_EASE} backwards; }

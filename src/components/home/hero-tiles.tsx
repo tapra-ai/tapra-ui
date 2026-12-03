@@ -65,6 +65,10 @@ function Tile({
         <span className='bg-background/70 flex h-[4.75rem] w-[10.5rem] items-center justify-center overflow-hidden px-3 shadow-[inset_0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent)]'>
           {children}
         </span>
+        {/* Hover elevation, pre-composited: a constant-alpha shadow layer
+            that only ever transitions opacity, so the lift never repaints
+            geometry mid-gesture. */}
+        <span aria-hidden='true' className='hero-tile-elevation pointer-events-none absolute inset-0' />
       </span>
       {/* The pill: opens from the tile's edge on hover/focus — scale-from-
           origin with the canonical ease, the chrome dropdown recipe. Labels
@@ -128,9 +132,12 @@ function WaveformTile() {
 }
 
 function ShimmerTile() {
+  /* Sized for the specimen frame: at text-base the Derja read as annotation,
+     not product. 1.45rem fills the tile's measure the way the other tiles
+     fill theirs — the shimmer sweeping through it IS the demo. */
   return (
-    <div className='px-2 text-center'>
-      <ShimmeringText text='نسمعك…' className='text-base' />
+    <div className='px-1 text-center'>
+      <ShimmeringText text='نسمعك…' className='text-[1.45rem] leading-none font-medium' />
     </div>
   );
 }
@@ -204,19 +211,23 @@ export function HeroTiles() {
       </Tile>
 
       <style>{`
-        /* Entrance: each tile rises through blur after the copy has spoken —
-           copy first, then the product arrives. Staggered by index, once. */
+        /* Entrance: the tiles arrive as the copy finishes — the statement
+           reads, then the product is already there. The 430ms base delay is
+           the facts row's own moment; 55ms per index walks the field as one
+           sweep rather than five separate pops. Once, never again. */
         @keyframes home-tile-in {
-          from { opacity: 0; filter: blur(3px); transform: translateY(10px); }
+          from { opacity: 0; filter: blur(2px); transform: translateY(10px); }
           to { opacity: 1; filter: blur(0); transform: translateY(0); }
         }
         .hero-tile {
-          animation: home-tile-in 460ms ${EASE} backwards;
-          animation-delay: calc(430ms + var(--tile-index, 0) * 70ms);
+          animation: home-tile-in 440ms ${EASE} backwards;
+          animation-delay: calc(430ms + var(--tile-index, 0) * 55ms);
           -webkit-tap-highlight-color: transparent;
         }
-        /* Lift on hover/focus: 4px up, open-duration. Transform only — the
-           shadow is pre-declared at constant alpha, so nothing repaints. */
+        /* Lift on hover/focus: 4px up at the micro-arrival speed. The shadow
+           deepens through the pre-composited elevation layer's opacity —
+           a constant-alpha shadow fading in, so nothing repaints mid-gesture.
+           The departure settles slower than the arrival, the inverse pair. */
         .hero-tile > span:first-child {
           transition-property: transform;
           transition-duration: 200ms;
@@ -225,6 +236,24 @@ export function HeroTiles() {
         .hero-tile:hover > span:first-child,
         .hero-tile:focus-visible > span:first-child {
           transform: translateY(-4px);
+          transition-duration: 100ms;
+        }
+        .hero-tile-elevation {
+          opacity: 0;
+          box-shadow:
+            0 1px 2px color-mix(in oklab, #4a3018 14%, transparent),
+            0 10px 26px -8px color-mix(in oklab, #4a3018 18%, transparent);
+          transition: opacity 200ms ${EASE};
+        }
+        :is(.dark) .hero-tile-elevation {
+          box-shadow:
+            0 1px 2px oklch(0 0 0 / 0.55),
+            0 10px 26px -8px oklch(0 0 0 / 0.5);
+        }
+        .hero-tile:hover .hero-tile-elevation,
+        .hero-tile:focus-visible .hero-tile-elevation {
+          opacity: 1;
+          transition-duration: 100ms;
         }
         .hero-tile:focus-visible {
           outline: 2px solid var(--ring);
@@ -249,6 +278,7 @@ export function HeroTiles() {
         @media (prefers-reduced-motion: reduce) {
           .hero-tile { animation: none !important; }
           .hero-tile > span:first-child,
+          .hero-tile-elevation,
           .hero-tile-pill { transition: none !important; }
         }
       `}</style>

@@ -237,8 +237,8 @@ export function PreviewFrame({
               opt-in, and snapped under reduced motion. */}
           <div
             className={cn(
-              'mx-auto transition-[max-width] duration-[var(--chrome-open-dur)] ease-chrome',
-              maxWidth && 'border-line-strong/50 border-x'
+              'preview-width-shell mx-auto',
+              maxWidth && 'preview-width-constrained'
             )}
             style={maxWidth ? { maxWidth } : undefined}
           >
@@ -252,6 +252,24 @@ export function PreviewFrame({
           </div>
         </div>
       </div>
+      <style>{`
+        /* The width constraint rails: they fade in on the same duration the
+           width itself travels, so the frame's answer to the width control
+           is one gesture — never rails teleporting ahead of the layout they
+           are supposed to be measuring. max-width is a layout property and
+           transitioning it is the point here: the control exists to watch
+           the component relayout. Snapped under reduced motion by the
+           global contract. */
+        .preview-width-shell {
+          border-inline: 1px solid transparent;
+          transition-property: max-width, border-color;
+          transition-duration: var(--chrome-open-dur);
+          transition-timing-function: var(--ease-chrome);
+        }
+        .preview-width-shell.preview-width-constrained {
+          border-color: color-mix(in oklab, var(--line-strong) 80%, transparent);
+        }
+      `}</style>
     </div>
   );
 }

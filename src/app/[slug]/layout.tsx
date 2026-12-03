@@ -15,11 +15,17 @@ import { DocsSidebar } from '@/components/docs-sidebar';
 export default function DocsLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className='mx-auto flex max-w-7xl gap-8 px-4 sm:px-6'>
-      <aside className='sticky top-13 hidden h-[calc(100dvh-3.25rem)] h-[calc(100vh-3.25rem)] w-52 shrink-0 overflow-y-auto py-6 md:block'>
+      <aside
+        data-chrome='sidebar'
+        className='sticky top-13 hidden h-[calc(100dvh-3.25rem)] h-[calc(100vh-3.25rem)] w-52 shrink-0 overflow-y-auto py-6 md:block'
+      >
         <DocsSidebar />
       </aside>
       <div className='min-w-0 flex-1 py-6'>
-        <details className='group/mobile-nav border-border mb-6 border-b pb-4 md:hidden'>
+        <details
+          data-chrome='mobile-nav'
+          className='group/mobile-nav border-border mb-6 border-b pb-4 md:hidden'
+        >
           <summary className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 ease-chrome flex cursor-pointer list-none items-center gap-2 py-1 text-[13px] font-medium tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] select-none focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden'>
             {/* The chevron rotates, it never flips — rotation is
                 direction-neutral, so the glyph is correct in both writing
@@ -32,7 +38,13 @@ export default function DocsLayout({ children }: { children: React.ReactNode }) 
             </span>
             Browse components
           </summary>
-          <div className='pt-3'>
+          {/* The disclosure is capped and scrolls internally: the catalog is
+              long, and a phone reader who opens it must still be able to
+              reach the page below without closing it first. Where the
+              platform supports it, the fold animates — content-visibility
+              transitions on ::details-content, progressive enhancement over
+              the instant native disclosure, the open/close duration pair. */}
+          <div className='mobile-nav-body max-h-[62dvh] overflow-y-auto overscroll-contain pt-3'>
             <DocsSidebar />
           </div>
         </details>

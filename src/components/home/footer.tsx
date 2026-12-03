@@ -1,5 +1,13 @@
 import Link from 'next/link';
 
+import { Reveal } from '@/components/home/reveal';
+
+/* The footer link voice, declared once: quiet ink at rest, full ink on
+   hover, and an underline that was always there at 40% — the affordance is
+   a constant, the hover only darkens it. Focus gets the ring floor. */
+const footerLink =
+  'text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 underline decoration-current/30 underline-offset-[3px] transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none hover:decoration-current/60';
+
 /**
  * The closing spread: the brand line in display serif — one sentence in each
  * direction the registry serves, Latin carrying the claim and Arabic giving
@@ -10,7 +18,7 @@ export function HomeFooter() {
   return (
     <footer className='border-border border-t'>
       <div className='mx-auto max-w-5xl px-4 py-16 sm:px-6 sm:py-20'>
-        <div className='max-w-2xl space-y-5'>
+        <Reveal className='max-w-2xl space-y-5'>
           <p className='font-display text-3xl leading-snug font-semibold tracking-tight text-balance sm:text-4xl sm:leading-snug'>
             The world&rsquo;s conversations don&rsquo;t happen in one script —{' '}
             <span className='text-muted-foreground font-light'>
@@ -27,43 +35,25 @@ export function HomeFooter() {
           >
             الدنيا ما تكلمش بخطّ واحد — والواجهات لازمها تسمع الكلّ.
           </p>
-        </div>
+        </Reveal>
 
         <div className='border-border mt-12 flex flex-wrap items-center gap-x-6 gap-y-3 border-t pt-6 text-xs'>
-          <Link
-            href='/orb'
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          >
+          <Link href='/orb' className={footerLink}>
             Components
           </Link>
-          <Link
-            href='/personas'
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          >
+          <Link href='/personas' className={footerLink}>
             Personas matrix
           </Link>
-          <Link
-            href='/voice-core'
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          >
+          <Link href='/voice-core' className={footerLink}>
             Voice core
           </Link>
-          <Link
-            href='/voice-call'
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          >
+          <Link href='/voice-call' className={footerLink}>
             Voice Call block
           </Link>
-          <Link
-            href='/studio'
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          >
+          <Link href='/studio' className={footerLink}>
             Theme studio
           </Link>
-          <a
-            href='https://tapra.tn'
-            className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-          >
+          <a href='https://tapra.tn' dir='ltr' className={footerLink}>
             tapra.tn
           </a>
           <span

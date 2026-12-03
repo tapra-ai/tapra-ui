@@ -4,6 +4,7 @@ import { ArrowRight } from 'lucide-react';
 import { matrixStats } from '@/lib/personas';
 import { MatrixStrip } from '@/components/personas/matrix-strip';
 import { StatusLegend } from '@/components/personas/coverage-summary';
+import { Reveal } from '@/components/home/reveal';
 
 /**
  * The matrix teaser: the machine-audited persona matrix in miniature, on the
@@ -16,7 +17,7 @@ export function PersonasTeaser() {
 
   return (
     <div className='mx-auto max-w-5xl px-4 py-16 sm:px-6 sm:py-20'>
-      <div className='flex flex-wrap items-end justify-between gap-x-8 gap-y-4'>
+      <Reveal className='flex flex-wrap items-end justify-between gap-x-8 gap-y-4'>
         <div className='max-w-xl'>
           <h2 className='font-display text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'>
             {stats.covered} of {stats.jobs} real jobs,{' '}
@@ -38,14 +39,14 @@ export function PersonasTeaser() {
             className='ms-2 size-3.5 transition-transform duration-150 group-hover/pm:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/pm:-translate-x-0.5'
           />
         </Link>
-      </div>
+      </Reveal>
 
-      <div className='mt-10'>
+      <Reveal className='mt-10' delay={60}>
         <MatrixStrip />
         <div className='mt-4'>
           <StatusLegend />
         </div>
-      </div>
+      </Reveal>
     </div>
   );
 }

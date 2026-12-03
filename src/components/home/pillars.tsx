@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
+import { Reveal } from '@/components/home/reveal';
 
 interface Pillar {
   /** The invariant, in mono — evidence before adjectives. */
@@ -46,7 +47,7 @@ const PILLARS: Pillar[] = [
 export function Pillars() {
   return (
     <div className='mx-auto max-w-5xl px-4 py-16 sm:px-6 sm:py-20'>
-      <div className='max-w-2xl'>
+      <Reveal className='max-w-2xl'>
         <h2 className='font-display text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'>
           Correct in the ways you will never notice.{' '}
           <span className='text-muted-foreground font-light'>That is the point.</span>
@@ -55,38 +56,43 @@ export function Pillars() {
           Three invariants hold across every module — measurable, testable, and enforced before a
           component may ship.
         </p>
-      </div>
+      </Reveal>
 
       <div className='border-border mt-12 grid gap-x-10 gap-y-10 border-t pt-10 lg:grid-cols-3 lg:gap-y-0 lg:pt-0'>
         {PILLARS.map((pillar, index) => (
-          <article
+          /* The invariants walk in sequence — 90ms per column, once, the
+             same rhythm the install steps speak. */
+          <Reveal
             key={pillar.invariant}
+            delay={index * 90}
             className={cn(
               'lg:pt-10',
               index > 0 && 'lg:border-border lg:border-s lg:ps-10',
               index === 0 && 'lg:-me-px'
             )}
           >
-            <p className='text-muted-foreground font-mono text-[10px] leading-4 tracking-[0.16em] uppercase'>
-              {pillar.invariant}
-            </p>
-            <h3 className='font-display mt-3.5 text-[1.35rem] leading-snug font-semibold tracking-tight text-balance'>
-              {pillar.title}
-            </h3>
-            <p className='text-ink-2 mt-3 text-sm leading-6 text-pretty'>{pillar.body}</p>
-            {pillar.href ? (
-              <Link
-                href={pillar.href}
-                className='group/link text-primary hover:text-primary-hover focus-visible:ring-ring/50 mt-4 inline-flex items-center text-xs font-medium transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
-              >
-                {pillar.hrefLabel}
-                <ArrowRight
-                  aria-hidden='true'
-                  className='ms-1.5 size-3 transition-transform duration-150 group-hover/link:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/link:-translate-x-0.5'
-                />
-              </Link>
-            ) : null}
-          </article>
+            <article>
+              <p className='text-muted-foreground font-mono text-[10px] leading-4 tracking-[0.16em] uppercase'>
+                {pillar.invariant}
+              </p>
+              <h3 className='font-display mt-3.5 text-[1.35rem] leading-snug font-semibold tracking-tight text-balance'>
+                {pillar.title}
+              </h3>
+              <p className='text-ink-2 mt-3 text-sm leading-6 text-pretty'>{pillar.body}</p>
+              {pillar.href ? (
+                <Link
+                  href={pillar.href}
+                  className='group/link text-primary hover:text-primary-hover focus-visible:ring-ring/50 mt-4 inline-flex items-center text-xs font-medium transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none'
+                >
+                  {pillar.hrefLabel}
+                  <ArrowRight
+                    aria-hidden='true'
+                    className='ms-1.5 size-3 transition-transform duration-150 group-hover/link:translate-x-0.5 rtl:-scale-x-100 rtl:group-hover/link:-translate-x-0.5'
+                  />
+                </Link>
+              ) : null}
+            </article>
+          </Reveal>
         ))}
       </div>
     </div>

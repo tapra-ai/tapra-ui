@@ -37,7 +37,7 @@ export default async function ComponentPage({ params }: { params: Promise<{ slug
     <article className='mx-auto max-w-3xl space-y-10 pb-16'>
       <header className='space-y-3'>
         <div className='flex flex-wrap items-baseline gap-x-3 gap-y-1'>
-          <h1 className='font-display text-3xl tracking-tight'>{entry.name}</h1>
+          <h1 className='font-display text-3xl font-semibold tracking-tight'>{entry.name}</h1>
           {/* The kind chip is a micro-label, not a badge: caps mono at the
               optical step below body text, so it reads as metadata riding
               the title rather than a second headline. */}

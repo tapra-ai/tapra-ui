@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 
 import { CopyStrip } from '@/components/home/copy-strip';
+import { Reveal } from '@/components/home/reveal';
 
 const INSTALL_COMMAND = 'npx shadcn@latest add https://ui.tapra.tn/r/orb.json';
 
@@ -52,7 +53,7 @@ const STEPS: Array<{ title: string; body: React.ReactNode }> = [
 export function InstallSteps() {
   return (
     <div className='mx-auto max-w-5xl px-4 py-16 sm:px-6 sm:py-20'>
-      <div className='max-w-xl'>
+      <Reveal className='max-w-xl'>
         <h2 className='font-display text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'>
           Your agent speaks tonight.
         </h2>
@@ -60,15 +61,17 @@ export function InstallSteps() {
           Copy-paste, not a dependency: the source becomes yours, the registry is a delivery
           mechanism with an honesty contract. Three moves and the panel runs.
         </p>
-      </div>
+      </Reveal>
 
-      <div className='mt-8 max-w-xl'>
+      <Reveal className='mt-8 max-w-xl' delay={60}>
         <CopyStrip command={INSTALL_COMMAND} />
-      </div>
+      </Reveal>
 
       <ol className='border-border mt-12 grid gap-x-8 gap-y-8 border-t pt-10 sm:grid-cols-3'>
         {STEPS.map((step, index) => (
-          <li key={step.title} className='flex gap-4 sm:block'>
+          /* The steps walk in sequence — the stagger IS the numbering,
+             90ms per ordinal, once. */
+          <Reveal as='li' key={step.title} delay={index * 90} className='flex gap-4 sm:block'>
             <span
               aria-hidden='true'
               className='border-line-strong text-muted-foreground flex size-7 shrink-0 items-center justify-center border font-mono text-[11px] font-medium tabular-nums'
@@ -83,7 +86,7 @@ export function InstallSteps() {
                 {step.body}
               </p>
             </div>
-          </li>
+          </Reveal>
         ))}
       </ol>
 

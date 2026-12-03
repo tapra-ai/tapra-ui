@@ -7,6 +7,7 @@ import { Mosaic } from '@/components/home/mosaic';
 import { PersonasTeaser } from '@/components/home/personas-teaser';
 import { Pillars } from '@/components/home/pillars';
 import { HomeFooter } from '@/components/home/footer';
+import { Reveal } from '@/components/home/reveal';
 
 export const metadata: Metadata = {
   title: 'Tapra UI — Voice & agent components, RTL-first',
@@ -41,7 +42,7 @@ export default function HomePage() {
         className='border-border scroll-mt-16 border-b'
       >
         <div className='mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20'>
-          <div className='mb-10 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 sm:mb-12'>
+          <Reveal className='mb-10 flex flex-wrap items-end justify-between gap-x-8 gap-y-3 sm:mb-12'>
             <div className='max-w-xl'>
               <h2 className='font-display text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'>
                 The library, live.{' '}
@@ -58,7 +59,7 @@ export default function HomePage() {
             >
               {moduleCount} modules
             </p>
-          </div>
+          </Reveal>
           <Mosaic />
         </div>
       </section>

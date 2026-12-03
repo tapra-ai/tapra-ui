@@ -55,7 +55,10 @@ export function OrbCardDemo() {
               aria-pressed={active}
               onClick={() => pick(value)}
               className={cn(
-                'px-1.5 py-1 font-mono text-[10px] transition-colors duration-150 focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none',
+                /* The pseudo-element grows the hit area past the chip's
+                   visual padding — the chips keep their instrument-tight
+                   spacing while meeting the coarse-pointer floor. */
+                'relative px-1.5 py-1 font-mono text-[10px] transition-colors duration-150 before:absolute before:-inset-1 before:content-[""] focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none',
                 active
                   ? 'bg-selection text-selection-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -70,7 +73,7 @@ export function OrbCardDemo() {
           aria-pressed={cycling}
           onClick={() => setCycling((value) => !value)}
           className={cn(
-            'px-1.5 py-1 font-mono text-[10px] transition-colors duration-150 focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none',
+            'relative px-1.5 py-1 font-mono text-[10px] transition-colors duration-150 before:absolute before:-inset-1 before:content-[""] focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none',
             cycling
               ? 'bg-selection text-selection-foreground'
               : 'text-muted-foreground hover:text-foreground'

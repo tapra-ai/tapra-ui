@@ -41,11 +41,17 @@ export function CopyButton({ text, className }: { text: string; className?: stri
       type='button'
       aria-label={copied ? 'Copied' : 'Copy to clipboard'}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setCopied(false), 1600);
-        });
+        /* Never fake the confirmation: a rejected write (denied
+           permission, insecure context) settles silently — no check for a
+           copy that did not happen, no unhandled rejection either. */
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true);
+            window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setCopied(false), 1600);
+          })
+          .catch(() => {});
       }}
       className={cn(
         /* Visual size unchanged (28px box); the pseudo-element grows the

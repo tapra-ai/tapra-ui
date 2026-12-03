@@ -47,15 +47,29 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className='bg-background text-foreground min-h-screen antialiased'>
         {/* Blocking one-liner: theme class before first paint, no flash. */}
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        {/* Skip link: visually hidden until it takes focus — the first tab
+            stop on every page, so keyboard users never walk the chrome to
+            reach the content. It composes like a dropdown when it appears:
+            the open duration, the canonical ease, the floating elevation. */}
+        <a
+          href='#content'
+          className='bg-foreground text-background ease-chrome sr-only focus-visible:not-sr-only focus-visible:absolute focus-visible:start-3 focus-visible:top-3 focus-visible:z-50 focus-visible:px-3.5 focus-visible:py-2 focus-visible:text-[13px] focus-visible:font-medium focus-visible:outline-none'
+        >
+          Skip to content
+        </a>
         <ThemeProvider>
           {/* The header floats on translucency rather than a solid bar: the
               backdrop blur carries the separation and the hairline only
               confirms it — the quietest possible chrome over scrolling docs. */}
-          <header className='border-border bg-background/80 sticky top-0 z-40 border-b backdrop-blur'>
+          <header
+            data-chrome='header'
+            className='border-border bg-background/80 sticky top-0 z-40 border-b backdrop-blur'
+          >
             <div className='mx-auto flex h-13 max-w-7xl items-center gap-4 px-4 sm:px-6'>
               <Link
                 href='/'
-                className='font-display ease-chrome flex items-baseline gap-1.5 text-lg tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] focus-visible:outline-none'
+                dir='ltr'
+                className='font-display ease-chrome focus-visible:ring-ring/60 flex items-baseline gap-1.5 text-lg tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] focus-visible:ring-2 focus-visible:outline-none'
               >
                 <span className='font-semibold'>Tapra</span>
                 <span className='text-muted-foreground font-light'>UI</span>
@@ -63,14 +77,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <div className='flex-1' />
               <a
                 href='https://tapra.tn'
-                className='text-muted-foreground hover:text-foreground ease-chrome hidden text-xs tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] focus-visible:outline-none sm:block'
+                dir='ltr'
+                className='text-muted-foreground hover:text-foreground ease-chrome focus-visible:ring-ring/60 hidden text-xs tracking-[-0.01em] transition-colors duration-[var(--chrome-micro-dur)] focus-visible:ring-2 focus-visible:outline-none sm:block'
               >
                 tapra.tn
               </a>
               <ThemeToggle />
             </div>
           </header>
-          {children}
+          {/* The skip-link target: position-static so the anchor lands at
+              the top of whatever the page renders, and never a flex/grid
+              break — it is layout-transparent by construction. */}
+          <div id='content'>{children}</div>
         </ThemeProvider>
       </body>
     </html>

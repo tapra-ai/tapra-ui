@@ -98,16 +98,16 @@ function Caption({ name, slug }: { name: string; slug: string }) {
         href={`/${slug}`}
         className='group/caption focus-visible:ring-ring/50 flex min-w-0 flex-1 items-center justify-between gap-3 px-4 transition-colors duration-150 focus-visible:ring-3 focus-visible:outline-none focus-visible:ring-inset sm:px-5'
       >
-        <span className='text-foreground/80 group-hover/caption:text-foreground truncate text-[13px] font-medium transition-colors duration-150'>
+        <span className='text-foreground/80 group-hover/caption:text-foreground group-focus-visible/caption:text-foreground truncate text-[13px] font-medium transition-colors duration-150'>
           {name}
         </span>
-        <span className='text-muted-foreground/60 group-hover/caption:text-foreground flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] uppercase transition-colors duration-150'>
-          <span className='opacity-0 transition-opacity duration-150 group-hover/caption:opacity-100'>
+        <span className='text-muted-foreground/60 group-hover/caption:text-foreground group-focus-visible/caption:text-foreground flex items-center gap-1.5 font-mono text-[10px] tracking-[0.1em] uppercase transition-colors duration-150'>
+          <span className='opacity-0 transition-opacity duration-150 group-hover/caption:opacity-100 group-focus-visible/caption:opacity-100'>
             open docs
           </span>
           <ArrowUpRight
             aria-hidden='true'
-            className='size-3.5 transition-transform duration-150 group-hover/caption:translate-x-0.5 group-hover/caption:-translate-y-0.5 rtl:-scale-x-100 rtl:group-hover/caption:-translate-x-0.5'
+            className='size-3.5 transition-transform duration-150 group-hover/caption:translate-x-0.5 group-hover/caption:-translate-y-0.5 group-focus-visible/caption:translate-x-0.5 group-focus-visible/caption:-translate-y-0.5 rtl:-scale-x-100 rtl:group-hover/caption:-translate-x-0.5 rtl:group-focus-visible/caption:-translate-x-0.5'
           />
         </span>
       </Link>
@@ -130,7 +130,7 @@ function MosaicCard({
   return (
     <figure className={cn(cardChrome, className)}>
       <Caption name={name} slug={slug} />
-      <div className='mosaic-elevation pointer-events-none absolute inset-0 opacity-0 shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_14%,transparent)] transition-opacity duration-300 group-hover:opacity-100 dark:shadow-[0_1px_2px_oklch(0_0_0/0.4),0_10px_28px_-10px_oklch(0_0_0/0.5)]' />
+      <div className='mosaic-elevation pointer-events-none absolute inset-0 opacity-0 shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_14%,transparent)] transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 dark:shadow-[0_1px_2px_oklch(0_0_0/0.4),0_10px_28px_-10px_oklch(0_0_0/0.5)]' />
       <div className='relative flex flex-1 flex-col items-center justify-center overflow-x-clip p-5 sm:p-7'>
         {children}
       </div>
@@ -153,7 +153,7 @@ function BandCard({
   return (
     <figure className={cardChrome}>
       <Caption name={name} slug={slug} />
-      <div className='mosaic-elevation pointer-events-none absolute inset-0 opacity-0 shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_14%,transparent)] transition-opacity duration-300 group-hover:opacity-100 dark:shadow-[0_1px_2px_oklch(0_0_0/0.4),0_10px_28px_-10px_oklch(0_0_0/0.5)]' />
+      <div className='mosaic-elevation pointer-events-none absolute inset-0 opacity-0 shadow-[0_1px_2px_color-mix(in_oklab,#4a3018_8%,transparent),0_10px_28px_-10px_color-mix(in_oklab,#4a3018_14%,transparent)] transition-opacity duration-300 group-hover:opacity-100 group-focus-within:opacity-100 dark:shadow-[0_1px_2px_oklch(0_0_0/0.4),0_10px_28px_-10px_oklch(0_0_0/0.5)]' />
       <div className={cn('relative overflow-x-clip', !bleed && 'flex justify-center p-5 sm:p-8')}>
         {children}
       </div>
@@ -246,7 +246,8 @@ export function Mosaic() {
         .mosaic-card {
           transition: border-color 200ms ${EASE};
         }
-        .mosaic-card:hover {
+        .mosaic-card:hover,
+        .mosaic-card:focus-within {
           border-color: var(--line-strong);
         }
         .mosaic-elevation {
