@@ -23,6 +23,18 @@ import { cn } from '@/lib/utils';
  * and the confirmation holds exactly 1600ms — their measured dwell time,
  * long enough to register, short enough to feel instant.
  */
+const iconBox = (children: React.ReactNode, on: boolean) => (
+    <span
+      aria-hidden='true'
+      className={cn(
+        'inline-flex size-3.5 items-center justify-center transition-[transform,opacity,filter] duration-150 ease-out motion-reduce:transition-none',
+        on ? 'scale-100 opacity-100 blur-none' : 'scale-[0.25] opacity-0 blur-[4px]'
+      )}
+    >
+      {children}
+    </span>
+  );
+
 export function CopyAction({
   text,
   label,
@@ -70,17 +82,6 @@ export function CopyAction({
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  const iconBox = (children: React.ReactNode, on: boolean) => (
-    <span
-      aria-hidden='true'
-      className={cn(
-        'inline-flex size-3.5 items-center justify-center transition-[transform,opacity,filter] duration-150 ease-out motion-reduce:transition-none',
-        on ? 'scale-100 opacity-100 blur-none' : 'scale-[0.25] opacity-0 blur-[4px]'
-      )}
-    >
-      {children}
-    </span>
-  );
 
   return (
     <button

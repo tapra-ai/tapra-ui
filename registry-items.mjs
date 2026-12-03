@@ -189,7 +189,7 @@ export const REGISTRY_ITEMS = {
   'audio-player': {
     type: 'registry:ui',
     files: [UI('audio-player')],
-    dependencies: ['lucide-react'],
+    dependencies: ['lucide-react', '@base-ui/react'],
     registryDependencies: [
       dep('voice-core'),
       dep('use-stable-callback'),
@@ -222,7 +222,7 @@ export const REGISTRY_ITEMS = {
   'mic-selector': {
     type: 'registry:ui',
     files: [UI('mic-selector')],
-    dependencies: ['lucide-react'],
+    dependencies: ['lucide-react', '@base-ui/react'],
     registryDependencies: [
       'select',
       dep('use-audio-analyser'),
@@ -302,6 +302,7 @@ export const REGISTRY_ITEMS = {
     registryDependencies: [
       'button',
       dep('voice-core'),
+      dep('live-waveform'),
       dep('use-audio-analyser'),
       dep('use-stable-callback')
     ]
@@ -315,7 +316,7 @@ export const REGISTRY_ITEMS = {
   'emotion-tag-editor': {
     type: 'registry:ui',
     files: [UI('emotion-tag-editor')],
-    dependencies: [],
+    dependencies: ['@base-ui/react', 'lucide-react'],
     registryDependencies: [dep('voice-core')]
   },
   'voice-call': {

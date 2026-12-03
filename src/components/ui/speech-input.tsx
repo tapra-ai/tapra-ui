@@ -8,12 +8,14 @@ import {
   useState,
   type ChangeEvent,
   type InputHTMLAttributes,
-  type KeyboardEvent as ReactKeyboardEvent
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject
 } from 'react';
 import { Mic } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { clamp01, firstStrongDirection } from '@/lib/voice-core';
+import { clamp01, firstStrongDirection, peakDecay } from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
 import { Input } from '@/components/ui/input';
@@ -277,21 +279,226 @@ export function useDictationTarget({
 }
 
 /* ------------------------------------------------------------------------ */
+/* Colocated CSS                                                             */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * The visual sentence of the state machine, in one stylesheet. Everything
+ * here either reads `data-state` or the imperatively-written custom property
+ * — zero React renders per frame is the law the loop below keeps. Consumers
+ * own the file, so the sheet ships inside the component (React 19 hoists
+ * and dedupes it) instead of assuming global CSS a copy-paste registry
+ * cannot assume.
+ *
+ * - DICTATING PRESENCE: the field carries a hairline outline tinted toward
+ *   --voice-ring. When real input levels exist, the SAME envelope that drives
+ *   the mic bars swells the outline's width and alpha — the field answers
+ *   the voice, not just the button. `outline` (never box-shadow) so the
+ *   focus ring composes cleanly on top. Entrance is a one-shot keyframe
+ *   animating FROM nothing toward the live calc() values — keyframes hand
+ *   control back to the custom property the moment they end.
+ * - FOCUS COMPOSITION: while dictating, the focus ring itself resolves in
+ *   --voice-ring instead of --ring — one color sentence per state, ring
+ *   hierarchy unchanged. The border picks up a 35% tint so the ring, border
+ *   and outline read as one instrument.
+ * - TEXT ENTRY INTIMACY: selection tint and caret color are themed
+ *   explicitly — the caret carries the voice accent permanently, a quiet
+ *   identity detail that announces what this input is for.
+ * - THE ICON HANDOFF: enter (mic retires, the level bars arrive) is eager —
+ *   180ms, anticipation must never lag the press — while the return home is
+ *   gentler at 240ms, the inverse pair of the library's disclosure timing.
+ * - THE BUTTON TRIAD: hover anticipation and press commitment land fast
+ *   (110ms / 90ms) and release settles at 190ms, on the canonical ease.
+ *
+ * Reduced motion: nothing travels, nothing sweeps. The meter loop keeps
+ * running because level is measured data (is the microphone hearing me?),
+ * not decoration — same contract as the voice-note recorder — but the
+ * outline's level response freezes to its resting hairline, and every state
+ * stays exactly as composed, just instant.
+ */
+const SPEECH_INPUT_CSS = `
+[data-slot='speech-input'] {
+  --speech-input-level: 0;
+}
+[data-slot='speech-input-field'] {
+  caret-color: var(--voice-ring, var(--primary));
+}
+[data-slot='speech-input-field']::selection {
+  /* 40% of the voice accent: enough to read as the input's own identity —
+     selection is ephemeral chrome, not content — while the ink underneath
+     keeps full contrast. At 30% a pale accent family still washed out to a
+     cream-on-cream ghost. */
+  background: color-mix(in oklab, var(--voice-ring, var(--primary)) 40%, transparent);
+}
+@keyframes tapra-speech-input-presence-in {
+  from {
+    outline-width: 0px;
+    outline-color: transparent;
+  }
+}
+[data-slot='speech-input'][data-state='dictating'] [data-slot='speech-input-field'] {
+  outline-style: solid;
+  outline-width: calc(1px + (var(--speech-input-level, 0) * 1px));
+  outline-offset: 1px;
+  outline-color: color-mix(in oklab, var(--voice-ring, var(--primary)) calc(14% + (var(--speech-input-level, 0) * 34%)), transparent);
+  border-color: color-mix(in oklab, var(--input) 68%, var(--voice-ring, var(--primary)));
+  animation: tapra-speech-input-presence-in 260ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+[data-slot='speech-input'][data-state='dictating'] [data-slot='speech-input-field']:focus-visible {
+  /* Focus hierarchy, dictated: the ring carries focus in the voice accent at
+     a HUSHED alpha — it is the loudest of three orange edges that would
+     otherwise stack into a neon frame — the border stays at the tinted
+     dictating tone, and the hairline outline keeps owning the session. While
+     the ring is up, the outline whispers lower: two full-strength bands in
+     the same hue read as one thick neon frame, not as two meanings. */
+  --tw-ring-color: color-mix(in oklab, var(--voice-ring, var(--primary)) 30%, transparent);
+  outline-color: color-mix(in oklab, var(--voice-ring, var(--primary)) calc(10% + (var(--speech-input-level, 0) * 18%)), transparent);
+}
+[data-slot='speech-input-field'] {
+  transition-property: border-color, outline-color;
+  transition-duration: 180ms, 200ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='speech-input'][data-state='dictating'] [data-slot='speech-input-field'] {
+    animation: none;
+    outline-width: 1.5px;
+    outline-color: color-mix(in oklab, var(--voice-ring, var(--primary)) 34%, transparent);
+  }
+  [data-slot='speech-input-field'] {
+    transition: none;
+  }
+}
+/* The mic button: rest → hover → press as one physical sentence. Hover and
+   press arrive fast — 110ms and 90ms, the pointer is already there — and
+   everything settles back at 190ms, emphasis dissolving while the eye
+   watches. The engaged (dictating) surface tint is the button's own
+   acknowledgment of the state it controls. */
+[data-slot='speech-input-button'] {
+  transition-property: color, background-color, scale;
+  transition-duration: 190ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='speech-input-button']:hover {
+  transition-duration: 110ms;
+}
+[data-slot='speech-input-button']:active {
+  transition-duration: 90ms;
+}
+[data-slot='speech-input-button'][aria-pressed='true'] {
+  background: color-mix(in oklab, var(--voice-ring, var(--primary)) 4.5%, transparent);
+}
+/* The pressed-in surface still answers hover: the engagement tint deepens
+   rather than being clobbered by the generic hover wash — the unlayered
+   sheet would otherwise win over the utility and the affordance would die
+   exactly where the interaction is live. */
+[data-slot='speech-input-button'][aria-pressed='true']:hover {
+  background: color-mix(in oklab, var(--voice-ring, var(--primary)) 9%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='speech-input-button'] {
+    transition: none;
+  }
+}
+/* The icon handoff. Both layers are permanent residents of the DOM trading
+   opacity/scale/blur, so enter AND exit always animate; the asymmetry lives
+   in the state: entering dictation is eager (180ms), leaving it is gentle
+   (240ms). scale and blur drive transform/filter only — compositor work. */
+[data-slot='speech-input-icon-layer'] {
+  transition-property: opacity, scale, filter;
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='speech-input'][data-state='dictating'] [data-slot='speech-input-icon-layer'] {
+  transition-duration: 180ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='speech-input-icon-layer'] {
+    transition: none;
+  }
+}
+/* The level bars: one measured envelope, three heights. The transform is
+   pure scaleY on the compositor — the rAF loop writes the custom property,
+   CSS does the geometry, no paint happens per frame. Per-bar weights break
+   the lockstep: center strongest, edges quieter — the classic meter arc. */
+[data-slot='speech-input-level'] > span {
+  transform: scaleY(calc(0.22 + var(--speech-input-level, 0) * 0.78));
+}
+[data-slot='speech-input-level'] > span:nth-child(1) {
+  transform: scaleY(calc(0.22 + (var(--speech-input-level, 0) * 0.72) * 0.78));
+}
+[data-slot='speech-input-level'] > span:nth-child(3) {
+  transform: scaleY(calc(0.22 + (var(--speech-input-level, 0) * 0.5) * 0.78));
+}
+/* The hint line arrives as content, not as a layout jump: the copy fades in
+   after it exists. Updates to already-visible text mutate in place — no
+   animation, per motion restraint. */
+[data-slot='speech-input-hint'] {
+  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@starting-style {
+  [data-slot='speech-input-hint'] {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='speech-input-hint'] {
+    transition: none;
+  }
+}
+`;
+
+/**
+ * The direction the input's content resolves to — the same rule the input's
+ * own `dir='auto'` applies: first strong character of the value, then of the
+ * tentative partial (the first strong of the text as it will commit), and
+ * null when nothing strong exists yet — the inherited direction then rules,
+ * which the absence of a `dir` attribute expresses exactly.
+ *
+ * Why the input's OWN resolution must drive the mic button: `dir='auto'`
+ * re-resolves the input's CSS direction with its content (RTL text flips
+ * the padding edge), while the button's logical `end` would otherwise
+ * inherit the PAGE direction. An Arabic sentence inside an LTR page then
+ * grows under the button that sits on the wrong edge — measured against
+ * real Derja dictation, this is the default case, not an edge case.
+ */
+function contentDirection(value: string, tentative: string): 'ltr' | 'rtl' | null {
+  return firstStrongDirection(value) ?? firstStrongDirection(tentative) ?? null;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Level indicator                                                           */
 /* ------------------------------------------------------------------------ */
 
 /**
- * Miniature live level: three DOM bars scaled imperatively at rAF rate.
- * DOM-measured rather than canvas on purpose: three elements cost less than a
- * canvas context, scaleY transforms stay on the compositor, and no paint work
- * happens per frame at all. Pauses hidden/offscreen, when the surrounding
- * state says inactive (the mic icon is cross-fading back in — frozen bars
- * fade out with it instead of snapping), and freezes to a static reading
- * under prefers-reduced-motion.
+ * Miniature live level: three DOM bars reading one measured envelope. The
+ * rAF loop writes `--speech-input-level` on the component root imperatively
+ * — zero React renders, zero per-frame layout or paint: the bars' scaleY
+ * and the field outline's swell both consume the property in CSS, which is
+ * why the meter is DOM rather than canvas. The envelope is dt-aware
+ * peak-tracing decay: speech onset attacks instantly, release settles
+ * smoothly, and the reading is identical at 30Hz and 144Hz. The loop pauses
+ * hidden/offscreen and freezes to its floor when `active` goes false, so
+ * the bars cross-fading out never snap mid-flight.
+ *
+ * Deliberately NOT disabled under prefers-reduced-motion: the meter is
+ * measured data (is the microphone hearing me?), not decoration — freezing
+ * it at a fixed height would print a loudness lie. Reduced motion governs
+ * sweeps and pulses; a truthful instrument is neither.
  */
-function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; active: boolean }) {
+function LevelBars({
+  binding,
+  active,
+  levelRootRef
+}: {
+  binding: AudioAnalyserBinding | null;
+  active: boolean;
+  /** The ancestor that receives the custom property — custom properties
+      inherit DOWN the tree, so the field outline and the bars can only
+      share one envelope if it is written above both. */
+  levelRootRef: RefObject<HTMLElement | null>;
+}) {
   const rootRef = useRef<HTMLSpanElement | null>(null);
-  const barRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const bindingRef = useRef(binding);
   bindingRef.current = binding;
   const scratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
@@ -299,19 +506,21 @@ function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; 
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+    // Snapshot the write target once per effect run: reading the prop ref in
+    // the cleanup would follow the ref, not the element this effect wrote to.
+    const levelRoot = levelRootRef.current;
     let raf = 0;
     let running = false;
     let inView = true;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!scratchRef.current) {
       scratchRef.current = new Float32Array(1024) as Float32Array<ArrayBuffer>;
     }
-    // Per-bar weights so the bars don't move in lockstep: one smoothed RMS
-    // value fluctuates slower than speech reads.
-    const weights = [1, 0.72, 0.5];
-    const smoothed = [0, 0, 0];
+    let display = 0;
+    let lastNow = 0;
 
-    const tick = () => {
+    const tick = (now: number) => {
+      const dtMs = lastNow === 0 ? undefined : now - lastNow;
+      lastNow = now;
       const live = bindingRef.current;
       const scratch = scratchRef.current!;
       let level = 0;
@@ -321,35 +530,24 @@ function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; 
         live.readTimeDomain(scratch);
         level = clamp01(live.level() * 2.4);
       }
-      for (let index = 0; index < 3; index += 1) {
-        // Peak-follow per bar: rise instantly, decay gently — reads as live
-        // without jitter. The floor keeps idle bars visible but quiet.
-        const target = Math.max(level * (weights[index] ?? 1), 0.18);
-        smoothed[index] = Math.max(target, (smoothed[index] ?? 0) - 0.04);
-        const bar = barRefs.current[index];
-        if (bar) {
-          bar.style.transform = `scaleY(${(0.25 + clamp01(smoothed[index] ?? 0) * 0.75).toFixed(3)})`;
-        }
-      }
-      if (!live?.node) {
-        for (let index = 0; index < 3; index += 1) smoothed[index] = 0;
-      }
+      display = peakDecay(display, level, 0.05, dtMs);
+      levelRootRef.current?.style.setProperty('--speech-input-level', display.toFixed(3));
     };
 
-    const loop = () => {
-      tick();
+    const loop = (now: number) => {
+      tick(now);
       if (running) raf = requestAnimationFrame(loop);
     };
     const evaluate = () => {
-      const shouldRun = active && !document.hidden && inView && !reduced;
+      const shouldRun = active && !document.hidden && inView;
       if (shouldRun && !running) {
         running = true;
+        lastNow = 0;
         raf = requestAnimationFrame(loop);
       } else if (!shouldRun && running) {
         running = false;
         cancelAnimationFrame(raf);
       }
-      if (reduced) tick();
     };
 
     const observer = new IntersectionObserver((entries) => {
@@ -365,8 +563,9 @@ function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; 
       cancelAnimationFrame(raf);
       observer.disconnect();
       document.removeEventListener('visibilitychange', evaluate);
+      levelRoot?.style.setProperty('--speech-input-level', '0');
     };
-  }, [active]);
+  }, [active, levelRootRef]);
 
   return (
     <span
@@ -378,11 +577,7 @@ function LevelBars({ binding, active }: { binding: AudioAnalyserBinding | null; 
       {[0, 1, 2].map((index) => (
         <span
           key={index}
-          ref={(element) => {
-            barRefs.current[index] = element;
-          }}
           className='h-full w-[3px] origin-center rounded-full bg-[var(--voice-ring,var(--primary))]'
-          style={{ transform: 'scaleY(0.25)' }}
         />
       ))}
     </span>
@@ -430,6 +625,12 @@ export interface SpeechInputProps extends Omit<
   /** Injected analyser for the mini live level indicator inside the button
       while dictating. Null/absent renders a static stop square instead. */
   binding?: AudioAnalyserBinding | null;
+  /** Status line under the field: dictation status, provider errors, recovery
+      guidance — whatever the wiring needs to say. Rendered as-is and inert;
+      the content is entirely the consumer's, including its styling. The row
+      only exists while `hint` is non-null, so layouts never pay for a slot
+      they do not use. */
+  hint?: ReactNode;
   placeholder?: string;
   labels?: SpeechInputLabels;
   disabled?: boolean;
@@ -446,6 +647,7 @@ export function SpeechInput({
   onDictationStop,
   tentative,
   binding = null,
+  hint,
   placeholder,
   labels,
   disabled = false,
@@ -468,6 +670,10 @@ export function SpeechInput({
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
+  // The property write target: custom properties inherit DOWN, so the level
+  // envelope must be written on the shared ancestor of the field outline and
+  // the mic bars for both to read the same measurement.
+  const fieldWrapRef = useRef<HTMLDivElement | null>(null);
 
   // Selection snapshot across programmatic value writes. Reading the DOM
   // during render is what makes this possible at all: at render time the
@@ -517,6 +723,13 @@ export function SpeechInput({
     Math.max(0, ghostSuffix.length - trimmedTentative.length)
   );
   const ghostText = ghostSuffix.slice(ghostJoiner.length);
+
+  // The direction the mic button belongs to: the input's own resolved
+  // direction, so the button rides the same edge the input's end-padding
+  // clears. Null while nothing strong exists — the attribute is then simply
+  // absent and the inherited chrome direction rules, which is correct for
+  // an empty field.
+  const inputDirection = contentDirection(dictation.value, shownTentative);
 
   // Ghost sync: the overlay copies the input's font onto itself (inputs don't
   // inherit page fonts, so without this the measured width lies), resolves
@@ -655,149 +868,184 @@ export function SpeechInput({
   };
 
   return (
-    <div
-      data-slot='speech-input'
-      data-state={dictation.dictating ? 'dictating' : 'idle'}
-      className={cn('relative', className)}
-    >
-      <Input
-        ref={inputRef}
-        type={type ?? 'text'}
-        data-slot='speech-input-field'
-        dir='auto'
-        value={dictation.value}
-        disabled={disabled}
-        // The placeholder retires for the whole session: keyed on the ghost
-        // instead, it would flicker back in at every commit boundary — the
-        // brief moment one partial has finalized and the next has not started.
-        placeholder={dictation.dictating ? undefined : placeholder}
-        aria-label={labels?.input}
-        {...props}
-        onChange={handleChange}
-        onKeyDown={handleKeyDown}
-        onCompositionStart={(event) => {
-          onCompositionStart?.(event);
-          // An IME session IS typing: transcription cannot merge with composed
-          // text, so dictation ends before the first candidate window appears.
-          if (dictation.dictating) dictation.stop();
-        }}
-        onCompositionEnd={(event) => {
-          onCompositionEnd?.(event);
-        }}
-        // pe-9 clears the primitive's px-2.5 end padding (Tailwind sorts logical
-        // longhands after axis shorthands) so text never runs under the button.
-        // Logical — not physical — because the button sits at the END of the
-        // reading order: whichever direction the content resolves to, the
-        // padding and the clip track the same edge.
-        className='pe-9'
-      />
-      {dictation.dictating && (
-        <div
-          ref={attachGhost}
-          data-slot='speech-input-ghost'
-          aria-hidden='true'
-          className='pointer-events-none absolute inset-y-0 start-px end-[calc(var(--spacing)*9_+_1px)] flex items-center overflow-hidden ps-2.5 whitespace-nowrap'
-        >
-          {/* Invisible mirror of the input text: the ghost suffix hangs off its
-              end in flow, so alignment is measured, never computed. shrink-0 on
-              both: the mirror must never compress below the input's own text
-              width, or the suffix parks short of where the text truly ends.
-              start-px positions the overlay on the input's content box: the
-              primitive's 1px border plus px-2.5 padding is where text begins.
-              The end offset is pe-9 PLUS the same 1px border — so the ghost's
-              scrollable padding box is exactly as wide as the input's content
-              box. A one-pixel mismatch there clamps the copied scrollLeft one
-              pixel short at maximum scroll (negative range in RTL), which is
-              a lateral misalignment precisely at the moment long dictations
-              pin to the end. */}
-          <span data-slot='speech-input-mirror' className='invisible shrink-0 whitespace-pre'>
-            {dictation.value}
-            {ghostText && ghostJoiner}
-          </span>
-          {ghostText && (
-            <span
-              data-slot='speech-input-tentative'
-              dir='auto'
-              className={cn(
-                'shrink-0 whitespace-pre text-[var(--transcript-tentative,var(--muted-foreground))] [unicode-bidi:isolate]',
-                // @starting-style fades the suffix in only after a real gap:
-                // updates to an already-visible partial mutate the text in
-                // place (no animation, per motion restraint — partials stream
-                // several times a second), while the first text of a session
-                // or of a commit boundary arrives gently.
-                'transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none'
-              )}
-            >
-              {ghostText}
-            </span>
-          )}
-        </div>
-      )}
-      <button
-        type='button'
-        data-slot='speech-input-button'
-        aria-label={
-          dictation.dictating
-            ? (labels?.stopDictation ?? 'Stop dictation')
-            : (labels?.startDictation ?? 'Start dictation')
-        }
-        aria-pressed={dictation.dictating}
-        disabled={disabled}
-        onClick={toggleDictation}
-        // Dictation is for hands-free typing: the mic press must not pull
-        // focus out of the input, or the user's caret context (and the
-        // dictation-into-this-field mental model) is lost. Keyboard users
-        // are unaffected — Space/Enter never produce a mousedown.
-        onMouseDown={(event) => event.preventDefault()}
-        className={cn(
-          'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md',
-          // A 28px control is the right VISUAL size inside a 32px field, but a
-          // finger is not 28px: the press zone extends 6px past the box in
-          // every direction (40px effective) through the pseudo-element — the
-          // same invisible-growth idiom the audio player uses on its
-          // transport buttons. Layout and the focus ring keep the tight box.
-          'before:absolute before:-inset-1.5 before:content-[""]',
-          // Explicit property list only: color/background for the hover tint,
-          // scale for the press feedback. transform is untouched — it carries
-          // the vertical centering and must never transition.
-          'transition-[color,background-color,scale] duration-150 ease-out active:scale-[0.96] motion-reduce:transition-none',
-          'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-          dictation.dictating && 'text-[var(--voice-ring,var(--primary))]'
-        )}
+    <div data-slot='speech-input-root' className={className}>
+      {/* React 19 hoists and dedupes <style> only when BOTH href and
+          precedence are present — without them every mounted SpeechInput
+          inlines a duplicate copy of the stylesheet. */}
+      <style href='tapra-speech-input' precedence='tapra-registry'>
+        {SPEECH_INPUT_CSS}
+      </style>
+      <div
+        ref={fieldWrapRef}
+        data-slot='speech-input'
+        data-state={dictation.dictating ? 'dictating' : 'idle'}
+        className='relative'
       >
-        {/* Contextual icon cross-fade: both states persist in the DOM and
-            trade opacity/scale/blur, so enter AND exit animate — a mount/
-            unmount swap can only ever animate one direction. The mic layer
-            defines the layout size; the stop/level layer overlays it. */}
-        <span
-          className={cn(
-            'flex items-center justify-center transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
+        <Input
+          ref={inputRef}
+          type={type ?? 'text'}
+          data-slot='speech-input-field'
+          dir='auto'
+          value={dictation.value}
+          disabled={disabled}
+          // The placeholder retires for the whole session: keyed on the ghost
+          // instead, it would flicker back in at every commit boundary — the
+          // brief moment one partial has finalized and the next has not started.
+          placeholder={dictation.dictating ? undefined : placeholder}
+          aria-label={labels?.input}
+          {...props}
+          onChange={handleChange}
+          onKeyDown={handleKeyDown}
+          onCompositionStart={(event) => {
+            onCompositionStart?.(event);
+            // An IME session IS typing: transcription cannot merge with composed
+            // text, so dictation ends before the first candidate window appears.
+            if (dictation.dictating) dictation.stop();
+          }}
+          onCompositionEnd={(event) => {
+            onCompositionEnd?.(event);
+          }}
+          // pe-9 clears the primitive's px-2.5 end padding (Tailwind sorts logical
+          // longhands after axis shorthands) so text never runs under the button.
+          // Logical — not physical — because the button sits at the END of the
+          // reading order: whichever direction the content resolves to, the
+          // padding and the clip track the same edge.
+          className='pe-9'
+        />
+        {dictation.dictating && (
+          <div
+            ref={attachGhost}
+            data-slot='speech-input-ghost'
+            aria-hidden='true'
+            className='pointer-events-none absolute inset-y-0 start-px end-[calc(var(--spacing)*9_+_1px)] flex items-center overflow-hidden ps-2.5 whitespace-nowrap'
+          >
+            {/* Invisible mirror of the input text: the ghost suffix hangs off its
+                end in flow, so alignment is measured, never computed. shrink-0 on
+                both: the mirror must never compress below the input's own text
+                width, or the suffix parks short of where the text truly ends.
+                start-px positions the overlay on the input's content box: the
+                primitive's 1px border plus px-2.5 padding is where text begins.
+                The end offset is pe-9 PLUS the same 1px border — so the ghost's
+                scrollable padding box is exactly as wide as the input's content
+                box. A one-pixel mismatch there clamps the copied scrollLeft one
+                pixel short at maximum scroll (negative range in RTL), which is
+                a lateral misalignment precisely at the moment long dictations
+                pin to the end. */}
+            <span data-slot='speech-input-mirror' className='invisible shrink-0 whitespace-pre'>
+              {dictation.value}
+              {ghostText && ghostJoiner}
+            </span>
+            {ghostText && (
+              <span
+                data-slot='speech-input-tentative'
+                dir='auto'
+                className={cn(
+                  'shrink-0 whitespace-pre text-[var(--transcript-tentative,var(--muted-foreground))] [unicode-bidi:isolate]',
+                  // @starting-style fades the suffix in only after a real gap:
+                  // updates to an already-visible partial mutate the text in
+                  // place (no animation, per motion restraint — partials stream
+                  // several times a second), while the first text of a session
+                  // or of a commit boundary arrives gently.
+                  'transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none'
+                )}
+              >
+                {ghostText}
+              </span>
+            )}
+          </div>
+        )}
+        <button
+          type='button'
+          data-slot='speech-input-button'
+          // The button is input chrome: it belongs at the end of the text it
+          // serves. dir here is pure direction wiring (the content is icons) —
+          // it exists so logical `end` resolves against the input's OWN
+          // direction rather than the page's, the same edge the input's
+          // end-padding clears. Without it, RTL-resolved text grows under
+          // the button inside an LTR page — the default Derja case.
+          dir={inputDirection ?? undefined}
+          aria-label={
             dictation.dictating
-              ? 'scale-[0.25] opacity-0 blur-[4px]'
-              : 'scale-100 opacity-100 blur-0'
+              ? (labels?.stopDictation ?? 'Stop dictation')
+              : (labels?.startDictation ?? 'Start dictation')
+          }
+          aria-pressed={dictation.dictating}
+          disabled={disabled}
+          onClick={toggleDictation}
+          // Dictation is for hands-free typing: the mic press must not pull
+          // focus out of the input, or the user's caret context (and the
+          // dictation-into-this-field mental model) is lost. Keyboard users
+          // are unaffected — Space/Enter never produce a mousedown.
+          onMouseDown={(event) => event.preventDefault()}
+          className={cn(
+            'absolute end-1 top-1/2 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md',
+            // A 28px control is the right VISUAL size inside a 32px field, but a
+            // finger is not 28px: the press zone extends 6px past the box in
+            // every direction (40px effective) through the pseudo-element — the
+            // same invisible-growth idiom the audio player uses on its
+            // transport buttons. Layout and the focus ring keep the tight box.
+            'before:absolute before:-inset-1.5 before:content-[""]',
+            // The triad's timing lives in the colocated sheet (inverse pairs
+            // per state); here only WHAT animates: press scale on the
+            // canonical 0.96, reduced motion honest.
+            'active:scale-[0.96] motion-reduce:active:scale-100',
+            'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+            dictation.dictating && 'text-[var(--voice-ring,var(--primary))]'
           )}
         >
-          <Mic aria-hidden='true' className='size-4' />
-        </span>
-        <span
-          className={cn(
-            'absolute inset-0 flex items-center justify-center transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none',
-            dictation.dictating
-              ? 'scale-100 opacity-100 blur-0'
-              : 'scale-[0.25] opacity-0 blur-[4px]'
-          )}
+          {/* Contextual icon cross-fade: both states persist in the DOM and
+              trade opacity/scale/blur, so enter AND exit animate — a mount/
+              unmount swap can only ever animate one direction. The mic layer
+              defines the layout size; the stop/level layer overlays it.
+              Enter and exit durations are state-dependent (eager in, gentle
+              home) — the inverse pair lives in the colocated sheet. */}
+          <span
+            data-slot='speech-input-icon-layer'
+            className={cn(
+              'flex items-center justify-center',
+              dictation.dictating
+                ? 'scale-[0.25] opacity-0 blur-[4px]'
+                : 'scale-100 opacity-100 blur-0'
+            )}
+          >
+            <Mic aria-hidden='true' className='size-4' />
+          </span>
+          <span
+            data-slot='speech-input-icon-layer'
+            className={cn(
+              'absolute inset-0 flex items-center justify-center',
+              dictation.dictating
+                ? 'scale-100 opacity-100 blur-0'
+                : 'scale-[0.25] opacity-0 blur-[4px]'
+            )}
+          >
+            {binding?.node ? (
+              <LevelBars
+                binding={binding}
+                active={dictation.dictating}
+                levelRootRef={fieldWrapRef}
+              />
+            ) : (
+              <span
+                data-slot='speech-input-stop-glyph'
+                aria-hidden='true'
+                className='size-2 rounded-[2px] bg-current/85'
+              />
+            )}
+          </span>
+        </button>
+      </div>
+      {hint ? (
+        // The status line: content is entirely the consumer's — dictation
+        // status, provider errors, recovery guidance. Aligned to the input's
+        // text column (ps-2.5 like the field padding), not the border.
+        <div
+          data-slot='speech-input-hint'
+          className='text-muted-foreground mt-1.5 ps-2.5 pe-2.5 text-xs leading-5'
         >
-          {binding?.node ? (
-            <LevelBars binding={binding} active={dictation.dictating} />
-          ) : (
-            <span
-              data-slot='speech-input-stop-glyph'
-              aria-hidden='true'
-              className='size-2 rounded-[2px] bg-current'
-            />
-          )}
-        </span>
-      </button>
+          {hint}
+        </div>
+      ) : null}
     </div>
   );
 }

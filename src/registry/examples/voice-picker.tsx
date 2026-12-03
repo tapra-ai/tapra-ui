@@ -5,8 +5,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { VoicePicker, type VoicePickerVoice } from '@/components/ui/voice-picker';
 
 export const demoMeta = [
+  { id: 'list', title: 'The catalog as a list', component: 'VoicePickerList' },
   { id: 'grid', title: 'Grid gallery with tone previews', component: 'VoicePickerGrid' },
-  { id: 'list', title: 'List layout', component: 'VoicePickerList' },
   { id: 'states', title: 'Loading and empty states', component: 'VoicePickerStates' },
   { id: 'single', title: 'A single voice', component: 'VoicePickerSingle' }
 ];
@@ -16,7 +16,9 @@ export const demoMeta = [
  * proves nothing. So the previews are synthesized in the browser: short PCM
  * phrases encoded as WAV blobs, one voice print per voice. The real catalog
  * ships URLs; the component can't tell the difference, which is exactly the
- * point.
+ * point — and because blob URLs are same-origin-untainted, the equalizer
+ * here is MEASURED: the bars follow the synthesized syllables rather than
+ * running a decorative loop.
  *
  * The synthesis is tuned to read as "a person talking", not a test beep:
  * syllable pulses (the amplitude swells and decays like speech rhythm), a
@@ -150,12 +152,46 @@ function useCatalog(): VoicePickerVoice[] {
   );
 }
 
+/** The interactive readout: proof that selection is a commitment, mono and quiet. */
+function SelectionReadout({ voiceId }: { voiceId: string }) {
+  return (
+    // dir=ltr: the readout is Latin instrument copy in every locale — inside an
+    // RTL frame it must not inherit the page direction and reorder itself.
+    <p
+      dir='ltr'
+      className='text-muted-foreground font-mono text-[11px] leading-5 tracking-[0.02em]'
+    >
+      selected{' '}
+      <code className='text-foreground/80'>{voiceId}</code>
+    </p>
+  );
+}
+
 /**
- * Grid layout: audition voices (synthesized phrases, in this offline demo),
- * arrow around spatially — all four arrows are physical (Right always moves
- * visually right, in both writing directions; geometry decides, so no RTL
- * inversion is ever needed). Clicking a voice selects it; previewing never
- * does. Shift+Space auditions the focused voice from the keyboard.
+ * The canonical composition: the catalog as a compact vertical list — disc,
+ * voice, one line of character, facets trailing. Clicking selects; the disc
+ * auditions and never selects. Hover a disc and its initial becomes a play
+ * glyph; press it and the disc fills with the accent, the name takes the
+ * accent ink, and the equalizer measures the actual audio. Arrows walk the
+ * list spatially, Shift+Space auditions from the keyboard.
+ */
+export function VoicePickerList() {
+  const voices = useCatalog();
+  const [voiceId, setVoiceId] = useState('youssef');
+
+  return (
+    <div className='w-full max-w-xl space-y-3'>
+      <VoicePicker voices={voices} value={voiceId} onValueChange={setVoiceId} layout='list' />
+      <SelectionReadout voiceId={voiceId} />
+    </div>
+  );
+}
+
+/**
+ * The gallery composition: the same catalog as cards. All four arrows are
+ * physical (Right always moves visually right, in both writing directions;
+ * geometry decides, so no RTL inversion is ever needed). Chloé has no
+ * previewUrl, so her disc stays an initial — the anatomy never distorts.
  */
 export function VoicePickerGrid() {
   const voices = useCatalog();
@@ -164,54 +200,38 @@ export function VoicePickerGrid() {
   return (
     <div className='w-full max-w-2xl space-y-3'>
       <VoicePicker voices={voices} value={voiceId} onValueChange={setVoiceId} />
-      <p className='text-muted-foreground text-xs leading-5'>
-        Selected:{' '}
-        <code dir='ltr' className='text-[11px]'>
-          {voiceId}
-        </code>{' '}
-        — hover a disc and the initial becomes a play glyph; press it and the disc fills and
-        breathes an equalizer. Audition as much as you like: previews never change the selection.
-        Chloé has no previewUrl, so her disc stays an initial. The previews here are synthesized
-        phrases; production catalogs pass real audio URLs.
-      </p>
-    </div>
-  );
-}
-
-/** The same catalog in list layout — vertical arrows walk the single column. */
-export function VoicePickerList() {
-  const voices = useCatalog();
-  const [voiceId, setVoiceId] = useState('youssef');
-
-  return (
-    <div className='w-full max-w-xl space-y-3'>
-      <VoicePicker voices={voices} value={voiceId} onValueChange={setVoiceId} layout='list' />
+      <SelectionReadout voiceId={voiceId} />
     </div>
   );
 }
 
 /**
- * The two surfaces a catalog fetch needs: skeleton cards while voices load
- * (anatomy-identical, so nothing jumps when data lands), and an honest empty
- * state instead of a silent blank when the catalog comes back empty.
+ * The two surfaces a catalog fetch needs: skeleton rows while voices load —
+   anatomy-identical to the layout they stand in for, so nothing jumps when
+ * data lands — and an honest empty state instead of a silent blank when the
+ * catalog comes back empty.
  */
 export function VoicePickerStates() {
   return (
-    <div className='grid w-full max-w-3xl gap-6 sm:grid-cols-2'>
-      <div className='space-y-2'>
-        <p className='text-muted-foreground text-xs font-medium'>loading</p>
-        <VoicePicker voices={[]} loading className='sm:grid-cols-1 lg:grid-cols-1' />
+    <div className='grid w-full max-w-3xl gap-8 sm:grid-cols-2'>
+      <div className='space-y-2.5'>
+        <p className='text-muted-foreground font-mono text-[10px] font-medium tracking-[0.14em] uppercase'>
+          loading
+        </p>
+        <VoicePicker voices={[]} loading layout='list' />
       </div>
-      <div className='space-y-2'>
-        <p className='text-muted-foreground text-xs font-medium'>empty</p>
-        <VoicePicker voices={[]} className='sm:grid-cols-1 lg:grid-cols-1' />
+      <div className='space-y-2.5'>
+        <p className='text-muted-foreground font-mono text-[10px] font-medium tracking-[0.14em] uppercase'>
+          empty
+        </p>
+        <VoicePicker voices={[]} layout='list' />
       </div>
     </div>
   );
 }
 
 /**
- * The degenerate case that most pickers render awkwardly: one voice. The card
+ * The degenerate case that most pickers render awkwardly: one voice. The row
  * still carries the full anatomy — disc, selection, audition — and spatial
  * arrows simply find nothing and stay put.
  */
@@ -232,7 +252,7 @@ export function VoicePickerSingle() {
   );
 
   return (
-    <div className='w-full max-w-sm space-y-3'>
+    <div className='w-full max-w-md space-y-3'>
       <VoicePicker voices={voices} value={voiceId} onValueChange={setVoiceId} layout='list' />
     </div>
   );

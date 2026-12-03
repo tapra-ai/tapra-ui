@@ -26,26 +26,47 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  *
  * Motion physics, shared by both modes and every transition:
  * - Asymmetric envelope followers in exact delta-time (the orb's contract):
- *   fast attack so speech feels heard, slow release so silence decays like a
- *   meter. Frame-rate independent by construction.
+ *   fast attack (50ms) so speech feels heard, smooth release (200ms) so
+ *   silence decays like a meter. The envelope and the tape commits advance
+ *   together in sub-steps of the 40ms cadence — honestly integrated in wall
+ *   time even when paint runs slower than the tape, so a decaying release
+ *   distributes its energy across the window it physically occupies instead
+ *   of spiking the first commit of a batch.
  * - Perceptual loudness curve on the scrolling amplitude: quiet speech stays
  *   visible without loud speech pegging every bar at full height.
- * - A soft noise gate floors out room tone and AGC hiss, so silence reads as
- *   a calm flat baseline instead of nervous static.
- * - `processing` crossfades a deterministic synthetic pattern in and out
- *   instead of snapping (ElevenLabs crossfades too, but allocates four arrays
- *   per frame and restarts a separate rAF loop per state change).
+ * - A soft-knee noise gate floors out room tone and AGC hiss — and the knee
+ *   TAPER fades across the band above it, so a voice hovering at the
+ *   threshold crossfades instead of flapping the tape on and off.
+ * - `processing` crossfades a deterministic wave-packet pattern in and out
+ *   instead of snapping: one raised-cosine mass traveling the strip with a
+ *   counter-echo moving the other way — busy machinery, never noise.
  * - Disconnecting the input fades the tape out in place over half a second;
  *   it never hard-cuts to flat.
  *
+ * Bars are lit geometry, not paint: one vertical light-field gradient,
+ * shared by every bar and keyed to the surface height, conducts brightness
+ * from a dim rest at the center axis to full ink at maximum reach — so a
+ * bar reads brighter exactly as far as it reaches, luminance-independent in
+ * both themes, and loud-versus-quiet separation lives in the within-bar
+ * value structure instead of per-bar opacity noise. The whole strip paints
+ * as one batched path: one fillStyle, one fill(), zero state churn. A
+ * hairline axis rail along the center line is the instrument's reference
+ * at rest. Lane-fixed layers snap to the device-pixel grid (no shimmer);
+ * the tape is exempt because antialiased fractional edges ARE its smoothness.
+ *
  * Performance contract: one rAF loop, zero React renders per frame, zero
- * allocations per frame (ring buffer, reused typed arrays, cached gradients
- * and colors), pauses when hidden/offscreen, freezes to a static frame under
- * prefers-reduced-motion — and self-parks entirely once the idle fade-out
- * lands, because a silent flat baseline is exact forever until input returns.
- * Colors re-resolve through the loop's theme epoch the frame after any
- * theme flip, parked or running. State transitions (active/processing) are
- * the only React writes.
+ * allocations per frame (ring buffer, reused typed arrays, brain-resident
+ * batch scratch, cached gradients and colors), pauses when hidden/offscreen
+ * — and self-parks entirely once the idle fade-out lands, because a silent
+ * flat baseline is exact forever until input returns. Colors re-resolve
+ * through the loop's theme epoch the frame after any theme flip, debounced
+ * through the churn of per-frame ancestor custom-property writes.
+ *
+ * prefers-reduced-motion renders honestly, not frozen: with no signal the
+ * strip is one composed frame at rest — but a live input or the processing
+ * state owes DATA, so a stepped 400ms cadence advances the meter in discrete
+ * jumps, wall-time exact, no continuous motion anywhere. The difference
+ * between an instrument at rest and an instrument measuring is preserved.
  */
 
 export interface LiveWaveformProps extends HTMLAttributes<HTMLDivElement> {
@@ -86,9 +107,12 @@ const MAX_DPR = 2;
 const SAMPLE_SECONDS = 0.04;
 /** Ring capacity — matches the historySize clamp ceiling exactly. */
 const HISTORY_CAP = 600;
-/** Envelope time constants: speech attacks fast, silence releases slow. */
+/** Envelope time constants: speech attacks fast, silence releases smooth
+    but articulate — long enough to read as a meter, short enough that
+    syllable gaps inside a phrase keep their contour instead of bridging
+    into one flat mass. */
 const ATTACK_SECONDS = 0.05;
-const RELEASE_SECONDS = 0.26;
+const RELEASE_SECONDS = 0.2;
 /** Input presence: quick to fade in when audio arrives, gentle fading out. */
 const PRESENCE_IN_SECONDS = 0.18;
 const PRESENCE_OUT_SECONDS = 0.5;
@@ -112,8 +136,26 @@ const SPECTRUM_GAMMA = 1.6;
     to every event channel (CSSOM insertRule, @property-animated tokens) can go
     stale up to this long; everything else invalidates through the epoch. */
 const COLOR_RESOLVE_SECONDS = 4;
+/**
+ * Minimum interval between event-driven color re-resolutions. The epoch
+ * flips on ANY class/style/data-theme mutation on the ancestor chain — which
+ * includes per-frame imperative custom-property writes like the voice
+ * button's --voice-level ring loop (a continuous write, exactly the wrong
+ * cadence for a full computed-style re-resolution). Theme flips themselves
+ * are discrete events, so a short gate costs nothing real: at most ~130ms of
+ * staleness on a flip, in exchange for never paying a style recalc per
+ * frame under a level-driven ancestor.
+ */
+const RESOLVE_MIN_SECONDS = 0.13;
 /** Vertical headroom: peaks never quite touch the container edge. */
 const HEIGHT_FILL = 0.92;
+/**
+ * The light field's rest alpha: the ink level of the center axis, which is
+ * exactly what every baseline-height bar renders at. Low enough that speech
+ * ignites against it, high enough that the resting strip reads as a live
+ * instrument — never dead space, never noise.
+ */
+const REST_ALPHA = 0.52;
 
 export type LoopControl = {
   pause: () => void;
@@ -219,12 +261,19 @@ export function useCanvasLoop(
     const themeObserver = new MutationObserver(invalidate);
     let ancestor: HTMLElement | null = canvas.parentElement;
     while (ancestor) {
-      themeObserver.observe(ancestor, { attributes: true, attributeFilter: ['class', 'style'] });
+      // data-theme is in the filter: data-attribute theme pipelines (the
+      // orb contract's explicit case) must reach the epoch, not fall through
+      // to the slow safety net. The filter cannot narrow further: paint is
+      // still gated by the wall-clock resolve discipline at paint time.
+      themeObserver.observe(ancestor, {
+        attributes: true,
+        attributeFilter: ['class', 'style', 'data-theme']
+      });
       ancestor = ancestor.parentElement;
     }
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'style']
+      attributeFilter: ['class', 'style', 'data-theme']
     });
     // Media-driven themes (bare `@media (prefers-color-scheme)` stylesheets
     // with no class flip) mutate no attributes at all — only this listener
@@ -251,22 +300,122 @@ export function useCanvasLoop(
   return controlRef.current;
 }
 
-/** Resolve the bar color once per cache window: prop → var → currentColor → foreground token. */
-function resolveBarColor(canvas: HTMLCanvasElement, explicit: string | undefined): string {
-  if (explicit) return explicit;
+/**
+ * Color parsing through a dedicated 1×1 probe canvas — the same contract the
+ * orb and the matrix keep (never the live paint context, whose fillStyle is
+ * pipeline state). Needed because the light-field gradient fades toward
+ * transparency of the SAME color, and a canvas gradient stop requires
+ * concrete channels. The parse cache is shared module-wide: bars cluster
+ * onto a handful of theme tokens, and keys are computed custom-property
+ * values whose var() references are already resolved — an entry cannot go
+ * stale because a theme flip resolves a DIFFERENT string.
+ */
+let probe: { context: CanvasRenderingContext2D } | null = null;
+function probeContext(): CanvasRenderingContext2D | null {
+  if (probe) return probe.context;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 1;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  probe = { context };
+  return context;
+}
+
+const COLOR_PARSE_CACHE_LIMIT = 256;
+const colorParseCache = new Map<string, [number, number, number] | null>();
+
+function parseColorRGB(color: string): [number, number, number] | null {
+  const value = color.trim();
+  if (!value) return null;
+  const cached = colorParseCache.get(value);
+  if (cached !== undefined) return cached;
+  const context = probeContext();
+  if (!context) return null;
+  const parsed = parseColorRGBUncached(context, value);
+  if (colorParseCache.size >= COLOR_PARSE_CACHE_LIMIT) colorParseCache.clear();
+  colorParseCache.set(value, parsed);
+  return parsed;
+}
+
+function parseColorRGBUncached(
+  context: CanvasRenderingContext2D,
+  value: string
+): [number, number, number] | null {
+  // Sentinel round-trip: an invalid color leaves fillStyle unchanged.
+  context.fillStyle = '#010203';
+  context.fillStyle = value;
+  const normalized = context.fillStyle;
+  if (normalized === '#010203') return null;
+  if (normalized.startsWith('#')) {
+    const hex = normalized.slice(1);
+    if (hex.length === 6) {
+      return [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16)
+      ];
+    }
+  }
+  const rgbMatch = normalized.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+  if (rgbMatch) {
+    return [Number(rgbMatch[1]), Number(rgbMatch[2]), Number(rgbMatch[3])];
+  }
+  // Modern syntax the assignment kept as-is (oklch, color-mix, lab — the
+  // native output of Tailwind v4 themes): paint one pixel and read the
+  // resolved srgb channels back.
+  try {
+    context.clearRect(0, 0, 1, 1);
+    context.fillRect(0, 0, 1, 1);
+    const data = context.getImageData(0, 0, 1, 1).data;
+    if (data[3] === 0 && !/alpha|0%/.test(value)) return null;
+    return [data[0], data[1], data[2]];
+  } catch {
+    return null;
+  }
+}
+
+/** Neutral zinc — the orb's contract: never a brand, reachable only outside any theme. */
+const FALLBACK_RGB: [number, number, number] = [63, 63, 70];
+
+/**
+ * Resolve the bar color once per cache window: prop → var → currentColor →
+ * foreground token. Returns the winning RGB triple: the light-field gradient
+ * needs concrete channels, so candidates that do not parse (invalid input)
+ * fall DOWN the precedence chain rather than poisoning the paint.
+ */
+function resolveBarColor(
+  canvas: HTMLCanvasElement,
+  explicit: string | undefined
+): [number, number, number] {
   const computed = getComputedStyle(canvas);
-  const custom = computed.getPropertyValue('--waveform-color').trim();
-  if (custom) return custom;
-  if (computed.color) return computed.color;
-  return computed.getPropertyValue('--foreground').trim() || '#000000';
+  const candidates = [
+    explicit ?? '',
+    computed.getPropertyValue('--waveform-color').trim(),
+    computed.color ?? '',
+    computed.getPropertyValue('--foreground').trim()
+  ];
+  for (const candidate of candidates) {
+    const parsed = candidate ? parseColorRGB(candidate) : null;
+    if (parsed) return parsed;
+  }
+  return FALLBACK_RGB;
 }
 
 /**
- * The deterministic synthetic "thinking" pattern. Three traveling waves sum
- * under a center-weighted envelope and a slow global breath, so the motion
- * reads as deliberate work — edges calmer than the middle, direction visible
- * in the drift. Pure in (bar, count, time, seed): same moment, same frame,
- * for every viewer.
+ * The deterministic synthetic "thinking" pattern — deliberate work, not
+ * noise. A single wave packet (a raised-cosine lobe) travels across the
+ * strip end to end and re-enters, like a thought passing through the
+ * machine; two slow incommensurate sines ride underneath so the passage is
+ * never exactly repeatable, and a global breath swells the whole frame in
+ * and out. Center-weighted so the edges stay calmer than the middle — the
+ * inverse of the loud-speech scatter a real spectrum shows, which is what
+ * makes processing legible as a different sentence at a glance. Pure in
+ * (bar, count, time, seed) and wall-clock driven: same moment, same frame,
+ * for every viewer — and every instance sharing a seed in a composition
+ * moves as ONE instrument, because the pattern's clock is the wall, not a
+ * private accumulator.
  */
 export function processingMagnitude(
   bar: number,
@@ -275,15 +424,42 @@ export function processingMagnitude(
   seed: number
 ): number {
   if (barCount <= 0) return 0;
-  const center = (bar - (barCount - 1) / 2) / Math.max(1, barCount / 2);
-  const weight = 1 - Math.min(1, Math.abs(center)) * 0.45;
-  const phase = bar * 0.32 + seed * 1.7;
-  const wave =
-    Math.sin(time * 2.3 + phase) * 0.3 +
-    Math.sin(time * 3.9 - phase * 1.6) * 0.22 +
-    Math.sin(time * 1.1 + phase * 0.4) * 0.18;
-  const breath = 0.82 + 0.18 * Math.sin(time * 0.9 + seed);
-  return Math.max(0.06, clamp01((0.3 + wave) * weight * breath));
+  // u in [-1,1], center 0: the lobe position and the weighting share it.
+  const u = barCount > 1 ? (bar / (barCount - 1)) * 2 - 1 : 0;
+  // The packet: center travels the strip at 0.3 sweeps/s — slow enough to
+  // read as motion WITH direction, fast enough never to be mistaken for a
+  // parked animation. The raised cosine is finite-support, so the passage
+  // has a clean front and a clean tail, never a smear.
+  const scan = ((time * 0.3 + seed * 0.618) % 1.4) * 2.8 - 1.4;
+  const distance = Math.abs(u - scan) / 0.42;
+  // Shoulder-widened raised cosine: the packet reads as a mass moving, not
+  // a pinprick sweeping — pow(0.65) broadens the crest without touching the
+  // finite support, so the passage keeps its clean front and tail.
+  const lobeRaw = distance < 1 ? 0.5 + 0.5 * Math.cos(distance * Math.PI) : 0;
+  const lobe = Math.pow(lobeRaw, 0.65);
+  // The counter-echo: a smaller packet traveling the OPPOSITE direction at a
+  // golden-ratio-detuned rate — interference with the primary keeps the
+  // strip composed rather than metronomic, and two passes in view at once
+  // reads as busy machinery instead of a lone ping.
+  const scanEcho = 1.4 - ((time * 0.486 + seed * 0.37) % 1.4) * 2.8;
+  const distanceEcho = Math.abs(u - scanEcho) / 0.3;
+  const echoRaw = distanceEcho < 1 ? 0.5 + 0.5 * Math.cos(distanceEcho * Math.PI) : 0;
+  const echo = Math.pow(echoRaw, 0.7);
+  // Undercurrent: two slow incommensurate sines — movement everywhere, but
+  // calm; the packets carry the intent. Kept subordinate: the eye must find
+  // the traveling things, never a field of noise.
+  const phase = bar * 0.24 + seed * 1.7;
+  const undercurrent =
+    0.095 + 0.065 * Math.sin(time * 1.9 + phase) + 0.044 * Math.sin(time * 3.1 - phase * 1.62);
+  const weight = 1 - Math.min(1, Math.abs(u)) * 0.28;
+  const breath = 0.86 + 0.14 * Math.sin(time * 0.8 + seed * 2.4);
+  // The 1.4 drive: the pattern lives in the upper half of the strip — a
+  // working machine reads occupied, not faint. Crests compress into the
+  // clamp as deliberate plateaus rather than clipping into noise.
+  return Math.max(
+    0.07,
+    clamp01((undercurrent + lobe * 0.85 + echo * 0.38) * weight * breath * 1.4)
+  );
 }
 
 export function LiveWaveform({
@@ -374,11 +550,14 @@ export function LiveWaveform({
     presence: number;
     processMix: number;
     lastColorResolve: number;
-    color: string;
+    color: [number, number, number];
     colorExplicit: string | undefined;
     colorEpoch: number;
     gradient: CanvasGradient | null;
     gradientKey: string;
+    field: CanvasGradient | null;
+    fieldKey: string;
+    batch: { x: number[]; w: number[]; h: number[]; count: number };
   } | null>(null);
   if (brainRef.current === null) {
     brainRef.current = {
@@ -396,11 +575,14 @@ export function LiveWaveform({
       presence: 0,
       processMix: processing ? 1 : 0,
       lastColorResolve: -1,
-      color: '',
+      color: [...FALLBACK_RGB],
       colorExplicit: undefined,
       colorEpoch: -1,
       gradient: null,
-      gradientKey: ''
+      gradientKey: '',
+      field: null,
+      fieldKey: '',
+      batch: { x: [], w: [], h: [], count: 0 }
     };
   }
 
@@ -425,9 +607,14 @@ export function LiveWaveform({
     if (width <= 0 || heightCss <= 0) return;
 
     const now = performance.now();
-    // Delta-time in seconds, clamped: a background-tab pause must not jump
-    // the envelopes or skip half the tape.
-    const dt = Math.min(0.1, Math.max(0.001, (now - (lastFrameRef.current || now)) / 1000));
+    // Wall-time delta, honestly integrated: the tape's commit cadence and
+    // the envelope constants are physical units, so data must advance by
+    // real time even when paint runs at a reduced cadence (the reduced-
+    // motion instrument path) — a clamped dt would silently slow every
+    // meter constant there. The 2s ceiling is the re-wake rule: a hidden
+    // tab owes no catch-up fast-forward, it rejoins with a small coherent
+    // batch instead of hundreds of stale commits.
+    const dt = Math.min(2, Math.max(0.001, (now - (lastFrameRef.current || now)) / 1000));
     lastFrameRef.current = now;
 
     const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
@@ -452,18 +639,21 @@ export function LiveWaveform({
        absolute so multiplexed canvases resolve in the same frame. */
     const colorNow = performance.now();
     const netMs = COLOR_RESOLVE_SECONDS * 1000;
-    if (
-      !brain.color ||
-      Math.floor(colorNow / netMs) > Math.floor(brain.lastColorResolve / netMs) ||
-      brain.colorEpoch !== controlBox.current.epoch ||
-      inputs.barColor !== brain.colorExplicit
-    ) {
+    const firstResolve = brain.lastColorResolve < 0;
+    const netDue =
+      Math.floor(colorNow / netMs) > Math.floor(brain.lastColorResolve / netMs);
+    const epochStale = brain.colorEpoch !== controlBox.current.epoch;
+    const explicitChanged = inputs.barColor !== brain.colorExplicit;
+    const gateOpen = colorNow - brain.lastColorResolve >= RESOLVE_MIN_SECONDS * 1000;
+    // A gated-out epoch change retries next frame automatically: the epoch
+    // comparison keeps disagreeing until a resolution actually runs, so the
+    // flip is never lost — only debounced through the churn.
+    if (firstResolve || netDue || ((epochStale || explicitChanged) && gateOpen)) {
       brain.lastColorResolve = colorNow;
       brain.colorExplicit = inputs.barColor;
       brain.colorEpoch = controlBox.current.epoch;
       brain.color = resolveBarColor(canvas, inputs.barColor);
     }
-    const color = brain.color;
 
     // Coverage-first lane geometry, computed once per frame and shared by the
     // spectrum analysis and the lane-fixed drawing below — one source of
@@ -494,31 +684,49 @@ export function LiveWaveform({
           power += sample * sample;
         }
         const rms = length ? Math.sqrt(power / length) : 0;
-        // Gate → gain → perceptual curve: quiet speech lifts, loud speech
-        // compresses, room tone disappears.
-        const gated = Math.max(0, rms - NOISE_GATE);
+        // Soft-knee noise gate: room tone below the floor is silence exactly,
+        // but the knee TAPER fades across a wider band above it — the same
+        // shape the spectrum keys on — so a voice hovering at the threshold
+        // crossfades in and out instead of flapping the tape on and off.
+        const knee = clamp01((rms - NOISE_GATE) / (NOISE_GATE * 3));
+        const gated = Math.max(0, rms - NOISE_GATE) * knee;
         const instant = clamp01(Math.pow(gated * inputs.gain, LOUDNESS_EXPONENT) * LOUDNESS_SCALE);
 
-        // Continuous envelope: the follower runs at frame rate even though
-        // the tape commits at 40ms, so a transient inside the window is
-        // captured by the fast attack and carried into the commit.
-        const retain =
-          instant > brain.envelope
-            ? Math.exp(-dt / ATTACK_SECONDS)
-            : Math.exp(-dt / RELEASE_SECONDS);
-        brain.envelope = smoothToward(brain.envelope, instant, retain);
-        brain.windowPeak = Math.max(brain.windowPeak, brain.envelope);
-
-        // Fixed-cadence commits in wall time: the tape scrolls at the same
-        // speed on a 30Hz laptop and a 120Hz screen.
+        // The envelope and the commits advance together in sub-steps of the
+        // 40ms tape cadence, never in whole-frame jumps. This matters exactly
+        // where paint runs slower than the tape — the reduced-motion
+        // instrument path and re-wake catch-up: the instantaneous level is
+        // held constant across the batch (it is the only measurement the
+        // frame has — honest approximation), but the ENVELOPE keeps evolving
+        // through it, so a fast attack still registers its transient and a
+        // decaying release distributes its energy across the window it
+        // physically occupies. A naive batch (integrate once, then commit in
+        // a loop) commits the full envelope into the first slot and zeros
+        // into the rest — a comb of spikes instead of a meter reading.
         brain.sampleAccum += dt;
         while (brain.sampleAccum >= SAMPLE_SECONDS) {
+          const stepRetain =
+            instant > brain.envelope
+              ? Math.exp(-SAMPLE_SECONDS / ATTACK_SECONDS)
+              : Math.exp(-SAMPLE_SECONDS / RELEASE_SECONDS);
+          brain.envelope = smoothToward(brain.envelope, instant, stepRetain);
+          brain.windowPeak = Math.max(brain.windowPeak, brain.envelope);
           brain.ring[brain.writeIndex] = brain.windowPeak;
           brain.writeIndex = (brain.writeIndex + 1) % HISTORY_CAP;
           brain.sampleCount = Math.min(HISTORY_CAP, brain.sampleCount + 1);
           brain.windowPeak = 0;
           brain.sampleAccum -= SAMPLE_SECONDS;
         }
+        // The inter-commit remainder evolves the live envelope for the
+        // in-flight preview lane. Same asymmetric follower, same wall-time
+        // honesty — at 60fps this is the whole path, at reduced cadence it
+        // is the tail of the batch.
+        const remainRetain =
+          instant > brain.envelope
+            ? Math.exp(-brain.sampleAccum / ATTACK_SECONDS)
+            : Math.exp(-brain.sampleAccum / RELEASE_SECONDS);
+        brain.envelope = smoothToward(brain.envelope, instant, remainRetain);
+        brain.windowPeak = Math.max(brain.windowPeak, brain.envelope);
 
         brain.bins = analyser.readFrequency(frequency);
 
@@ -536,8 +744,8 @@ export function LiveWaveform({
         // analyser's dB window compresses room tone into visible noise), so
         // the spectrum keys off the time-domain RMS instead. Silence then
         // reads as the same calm flat baseline in both modes, and the gate
-        // never flaps — it fades linearly across half a decade.
-        const loudnessWeight = clamp01((rms - NOISE_GATE) / (NOISE_GATE * 4));
+        // never flaps — it fades linearly across the knee.
+        const loudnessWeight = clamp01((rms - NOISE_GATE) / (NOISE_GATE * 3));
         if (bins > 0) {
           const from = Math.floor(bins * 0.05);
           const to = Math.max(from + 2, Math.floor(bins * 0.4));
@@ -611,23 +819,131 @@ export function LiveWaveform({
     const processMix = brain.processMix;
     const time = now / 1000;
 
-    /* ---- drawing ----------------------------------------------------------- */
+    /* ---- the light field: bars as lit geometry, not paint --------------
+       One vertical gradient shared by every bar, keyed to the container
+       height: ink lives at dim rest near the center axis and brightens
+       continuously toward the tips, normalized so a bar at its maximum
+       (HEIGHT_FILL) reaches full strength exactly at its end. The physical
+       reading is light CONDUCTION — a bar that reaches further from the
+       resting axis reaches further into the field, so energy reads through
+       value structure instead of a per-bar opacity layer. Bars never render
+       darker at the root than the rest floor: the baseline the strip idles
+       on IS the field's floor, continuous by construction. Luminance-
+       independent, no theme branching anywhere: the same channels read as
+       glow on dark surfaces and as ink on light ones. Because one shared
+       fill carries every bar, the whole strip batches into ONE path and one
+       fill() per layer — roundRect path segments, zero state churn, zero
+       allocation beyond the path itself. */
     const centerY = heightCss / 2;
-
-    const drawBar = (x: number, drawnWidth: number, magnitude: number) => {
-      const clamped = clamp01(magnitude);
-      const barHeight = Math.max(inputs.heightMin, clamped * heightCss * HEIGHT_FILL);
-      const y = centerY - barHeight / 2;
-      context.fillStyle = color;
-      context.globalAlpha = 0.35 + clamped * 0.65;
-      const radius = Math.min(inputs.radiusBar, drawnWidth / 2, barHeight / 2);
-      if (radius > 0 && typeof context.roundRect === 'function') {
-        context.beginPath();
-        context.roundRect(x, y, drawnWidth, barHeight, radius);
-        context.fill();
-      } else {
-        context.fillRect(x, y, drawnWidth, barHeight);
+    const rgb = brain.color;
+    const fieldKey = `${heightCss}|${rgb[0]},${rgb[1]},${rgb[2]}`;
+    if (!brain.field || brain.fieldKey !== fieldKey) {
+      brain.fieldKey = fieldKey;
+      const gradient = context.createLinearGradient(0, 0, 0, heightCss);
+      const channel = (alpha: number) =>
+        `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.round(alpha * 100) / 100})`;
+      // Piecewise-linear interpolation of pow(x, 0.85) between rest and
+      // full reach. The calibration lesson, measured: alpha IS the value
+      // structure here because it samples the substrate itself — but alpha
+      // in the 0.4-0.7 band over a light surface reads as washed salmon,
+      // not as ink. So the field keeps its working range HIGH: the floor is
+      // the visibility of the resting axis, the tips ignite to full ink,
+      // and loud-versus-quiet separation rides the WITHIN-bar gradient —
+      // a tall bar's saturated tips over its dim root — rather than a pale
+      // mid-band everywhere. x is normalized distance from the center axis
+      // in units of maximum reach.
+      const shape = (x: number) => {
+        const lift = Math.pow(x, 0.85);
+        return REST_ALPHA + (1 - REST_ALPHA) * lift;
+      };
+      for (const x of [0, 0.2, 0.45, 0.7, 1]) {
+        const alpha = shape(x);
+        const stop = 0.5 - x * 0.5 * HEIGHT_FILL;
+        gradient.addColorStop(stop, channel(alpha));
+        gradient.addColorStop(1 - stop, channel(alpha));
       }
+      brain.field = gradient;
+    }
+
+    /* The axis rail: one hairline along the center line, in the same ink at
+       a whisper of alpha. It is the instrument's reference line — the
+       surface the bars depart from — so the resting strip reads as a
+       measuring instrument at rest rather than a row of dashes floating in
+       a void. Baseline bars at minBarHeight overlap it exactly (same center,
+       same color family), so loud passages never double-paint, and the
+       rail's contribution disappears behind the bars it crosses. */
+    if (heightCss >= 14) {
+      context.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.12)`;
+      context.fillRect(0, centerY - 0.5, width, 1);
+    }
+
+    // Lane-fixed layers snap their x/width to the device-pixel grid: a bar
+    // that never moves horizontally must never shimmer — edges land crisp at
+    // any DPR. The tape is exempt: its positions are continuous wall-time
+    // motion, and antialiased fractional edges ARE the smoothness.
+    const snapLane = (x: number, barW: number): [number, number] => {
+      const device = 1 / dpr;
+      const x0 = Math.round(x * dpr) * device;
+      const x1 = Math.round((x + barW) * dpr) * device;
+      return [x0, Math.max(device, x1 - x0)];
+    };
+
+    // Batched bar pass: one path, one fill. Parallel brain-resident scratch
+    // arrays — no tuples, no push() growth — so the steady-state frame
+    // allocates nothing here either. `magnitude` maps through the shared
+    // geometry contract: minBarHeight floor, HEIGHT_FILL ceiling, radius
+    // clamped into the actual bar so small bars never invert.
+    const batch = brain.batch;
+    const paintBars = () => {
+      if (!batch.count) return;
+      // The field is built in the same frame before any bar lands in the
+      // batch — captured once here so the closure stays honest about the
+      // type instead of leaning on narrowing the compiler cannot see.
+      const field = brain.field;
+      if (!field) {
+        batch.count = 0;
+        return;
+      }
+      context.beginPath();
+      for (let index = 0; index < batch.count; index += 1) {
+        const x = batch.x[index] ?? 0;
+        const barW = batch.w[index] ?? 1;
+        const barH = batch.h[index] ?? 1;
+        const y = centerY - barH / 2;
+        const radius = Math.min(inputs.radiusBar, barW / 2, barH / 2);
+        if (radius > 0.01 && typeof context.roundRect === 'function') {
+          context.roundRect(x, y, barW, barH, radius);
+        } else {
+          context.rect(x, y, barW, barH);
+        }
+      }
+      context.fillStyle = field;
+      context.fill();
+      batch.count = 0;
+    };
+    const barAt = (x: number, barW: number, magnitude: number, snap: boolean) => {
+      const barHeight = Math.max(
+        inputs.heightMin,
+        clamp01(magnitude) * heightCss * HEIGHT_FILL
+      );
+      const index = batch.count;
+      if (index >= batch.x.length) {
+        // Grow in coarse steps — capacity tracks the lane count, which only
+        // grows with the canvas width.
+        batch.x.length = index + 64;
+        batch.w.length = index + 64;
+        batch.h.length = index + 64;
+      }
+      if (snap) {
+        const [sx, sw] = snapLane(x, barW);
+        batch.x[index] = sx;
+        batch.w[index] = sw;
+      } else {
+        batch.x[index] = x;
+        batch.w[index] = barW;
+      }
+      batch.h[index] = barHeight;
+      batch.count = index + 1;
     };
 
     // The synthetic layer paints on the coverage-first lane grid computed
@@ -665,16 +981,19 @@ export function LiveWaveform({
         const x = width - stride * (age + fraction) - inputs.widthBar;
         if (x + inputs.widthBar < 0) break;
         if (x >= width) continue;
-        drawBar(x, inputs.widthBar, value * (1 - processMix));
+        barAt(x, inputs.widthBar, value * (1 - processMix), false);
       }
+      paintBars();
       if (processMix > 0) {
         for (let bar = 0; bar < fitted; bar += 1) {
-          drawBar(
+          barAt(
             laneX(bar),
             drawnWidth,
-            processingMagnitude(bar, fitted, time, inputs.seed) * processMix
+            processingMagnitude(bar, fitted, time, inputs.seed) * processMix,
+            true
           );
         }
+        paintBars();
       }
     } else {
       // Static: coverage-first layout, mirrored spectrum pairs — center bars
@@ -690,8 +1009,9 @@ export function LiveWaveform({
             ? spectrum
             : spectrum * (1 - processMix) +
               processingMagnitude(bar, fitted, time, inputs.seed) * processMix;
-        drawBar(laneX(bar), drawnWidth, magnitude);
+        barAt(laneX(bar), drawnWidth, magnitude, true);
       }
+      paintBars();
     }
     context.globalAlpha = 1;
 
@@ -763,6 +1083,37 @@ export function LiveWaveform({
     observer.observe(container);
     return () => observer.disconnect();
   }, [control]);
+
+  // The reduced-motion instrument: under prefers-reduced-motion the loop
+  // parks after its single frame — correct for anything that is pure
+  // motion, but the tape is DATA. A live input whose history can never
+  // advance renders as a dead-flat line while audio flows, which is not a
+  // composed static frame, it is a lie. So when (and only when) real signal
+  // exists — a connected binding or the processing state — a 400ms
+  // interval drives a stepped repaint: no continuous motion anywhere, no
+  // eases, just the metered truth updating in discrete steps, exactly how
+  // reduced-motion hardware meters behave. Integration is wall-time honest
+  // (see the dt rule in paint), so the tape advances its true distance per
+  // step and silence decays at the real release rate. Idle instruments
+  // never tick: a silent strip costs nothing.
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let interval = 0;
+    const apply = () => {
+      window.clearInterval(interval);
+      interval = 0;
+      const owesSignal = Boolean(binding?.node) || processing;
+      if (media.matches && owesSignal) {
+        interval = window.setInterval(() => control.resume(), 400);
+      }
+    };
+    apply();
+    media.addEventListener('change', apply);
+    return () => {
+      window.clearInterval(interval);
+      media.removeEventListener('change', apply);
+    };
+  }, [control, binding, binding?.node, processing]);
 
   // Idle-state track for aria + styling hooks. `active` here means "binding
   // has a live graph" — cheap state, changes rarely.

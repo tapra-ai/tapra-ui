@@ -8,7 +8,27 @@ import { clamp01, clampValue, formatTimePosition } from '@/lib/voice-core';
 /**
  * Static waveform for pre-computed peaks. Canvas-rendered: thousands of bars
  * cost one paint, no DOM nodes, no React per frame (there is no frame loop —
- * the waveform repaints only when inputs, hover or size change).
+ * the waveform repaints only when inputs, hover or size change, plus short
+ * bounded tween bursts when interaction state moves).
+ *
+ * The instrument contract: bars are LIT, not painted. Magnitude reads as
+ * light — quiet material recedes into dimness, loud moments burn at full
+ * opacity, and the curve is slightly super-linear so the midrange separates
+ * instead of clustering into one gray. One ink, depth through value alone:
+ * no second hue, no decoration. Geometry snaps to device pixels: a 2px bar
+ * on a 2x screen is four hardware pixels exactly, never three-and-a-half
+ * smeared across five — thin bars stay crisp at every width instead of
+ * shimmering as the surface resizes.
+ *
+ * Interaction physics: hover and cursor lanes are alpha followers, not
+ * state flips — they arrive fast (the pointer is already there) and leave
+ * slower (the eye should watch emphasis settle). A click or key commit
+ * flashes its lane once, a short decaying pulse: the instrument
+ * acknowledging the input. All of it runs in one bounded rAF burst that
+ * parks the moment every follower lands — zero React renders throughout,
+ * and reduced motion collapses every follower to its target instantly,
+ * because the information (which lane, which position) never lived in the
+ * motion.
  *
  * Customization contract: geometry (barWidth/barGap/barRadius) is props;
  * color resolves `barColor` prop → `--waveform-color` → currentColor →
@@ -55,6 +75,15 @@ export interface WaveformProps extends HTMLAttributes<HTMLDivElement> {
   fadeWidth?: number;
   /** Container height, number (px) or CSS length. Default 96. */
   height?: number | string;
+  /**
+   * Rise-in on first paint: bars grow into place in a staggered sweep,
+   * left-to-right in the direction media time flows — the instrument
+   * powering on. Plays once, never replays (a resize or a prop edit is not
+   * a new waveform), collapses to the static composition under reduced
+   * motion. Default false: a waveform inside a list or a chat history is
+   * furniture, not a subject — opt in where the surface is the point.
+   */
+  animateEntrance?: boolean;
   /** Called with the loudest peak index when a bar is clicked or keyed to. Omit for a passive display. */
   onBarClick?: (index: number) => void;
   /**
@@ -82,6 +111,20 @@ export interface WaveformProps extends HTMLAttributes<HTMLDivElement> {
 const MAX_DPR = 2;
 /** Vertical headroom: peaks never quite touch the container edge. */
 const HEIGHT_FILL = 0.92;
+/**
+ * Lane and hotness follower time constants (seconds). Arrival is fast — the
+ * pointer is already there, so the lane catching up slowly would read as
+ * lag; release is slower, because watching emphasis settle is what makes
+ * the surface feel physical rather than switched. The asymmetric inverse
+ * pair, applied to paint.
+ */
+const LANE_IN_SECONDS = 0.09;
+const LANE_OUT_SECONDS = 0.19;
+/** Commit pulse: the lane's one acknowledgment flash, decaying in a third of a second. */
+const PULSE_SECONDS = 0.3;
+/** Entrance: per-bar rise duration and the stagger spread across the surface. */
+const ENTRANCE_RISE_MS = 200;
+const ENTRANCE_STAGGER_MS = 260;
 
 function clampNumber(
   value: number | undefined,
@@ -93,14 +136,43 @@ function clampNumber(
   return Math.min(max, Math.max(min, value));
 }
 
-/** Resolve the bar color once per paint: prop → var → currentColor → foreground token. */
-function resolveBarColor(canvas: HTMLCanvasElement, explicit: string | undefined): string {
-  if (explicit) return explicit;
+/**
+ * Resolve the bar color once per paint: prop → var → currentColor →
+ * foreground token. Canvas fillStyle cannot parse `var()` — assigning one
+ * is silently DROPPED, leaving whatever paint the previous operation set
+ * (a defect that rendered a `barColor='var(--token)'` waveform as the edge
+ * fade's gradient: invisible bars). A custom property read back from
+ * getComputedStyle arrives fully resolved — but the explicit prop never
+ * passes through computed style. So any candidate carrying `var(` is
+ * resolved through a hidden probe element inside the container: assigning
+ * the candidate to its color and reading the computed value back performs
+ * the full CSS variable resolution in the component's own inheritance
+ * context — nested vars, theme-scoped tokens, all of it. An unresolvable
+ * reference degrades to the inherited ink, exactly the chain's own
+ * currentColor fallback.
+ */
+function resolveBarColor(
+  canvas: HTMLCanvasElement,
+  explicit: string | undefined,
+  probe: HTMLElement | null
+): string {
   const computed = getComputedStyle(canvas);
-  const custom = computed.getPropertyValue('--waveform-color').trim();
-  if (custom) return custom;
-  if (computed.color) return computed.color;
-  return computed.getPropertyValue('--foreground').trim() || '#000000';
+  const candidate =
+    explicit?.trim() ||
+    computed.getPropertyValue('--waveform-color').trim() ||
+    computed.color ||
+    computed.getPropertyValue('--foreground').trim() ||
+    '#000000';
+  if (!candidate.includes('var(') || !probe) return candidate;
+  probe.style.color = '';
+  probe.style.color = candidate;
+  return getComputedStyle(probe).color || candidate;
+}
+
+/** Out-quartic: a close cousin of the canonical ease, cheap enough to inline per bar. */
+function easeOutQuart(ratio: number): number {
+  const rest = 1 - clamp01(ratio);
+  return 1 - rest * rest * rest * rest;
 }
 
 /**
@@ -233,6 +305,7 @@ export function Waveform({
   fadeEdges = true,
   fadeWidth = 24,
   height = 96,
+  animateEntrance = false,
   onBarClick,
   duration,
   formatValueText,
@@ -261,7 +334,8 @@ export function Waveform({
     heightMin,
     barColor,
     fadeEdges,
-    fadeWidth
+    fadeWidth,
+    animateEntrance
   });
   inputsRef.current = {
     data,
@@ -271,7 +345,8 @@ export function Waveform({
     heightMin,
     barColor,
     fadeEdges,
-    fadeWidth
+    fadeWidth,
+    animateEntrance
   };
   const sizeRef = useRef({ width: 0, height: 0 });
   /** Bar under the pointer, -1 when none. Imperative: hover never re-renders. */
@@ -279,6 +354,9 @@ export function Waveform({
   /** Keyboard cursor in peak-index space; -1 until the user first interacts. */
   const cursorPeakRef = useRef(-1);
   const schedulePaintRef = useRef<() => void>(() => {});
+  /** Interaction light shared with the paint closure: handlers trigger the
+      commit pulse through it; the closure owns decay. */
+  const lightRef = useRef({ pulse: 0 });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -286,6 +364,31 @@ export function Waveform({
     if (!canvas || !container) return;
 
     let raf = 0;
+    let pumpRunning = false;
+    /** Snapshot of the moment the pump last painted — dt source for the followers. */
+    let lastFrame = 0;
+    /** Interaction light, all followers: lane alphas and the commit pulse. */
+    let hoverGain = 0;
+    let cursorGain = 0;
+    const light = lightRef.current;
+    /** Wall-clock start of the entrance rise; -1 until the first paint with
+        the prop on, after which the sweep is fixed — replays are noise. */
+    let entranceStart = -1;
+    let reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    /* Paint-time caches, keyed — never rebuilt per frame. */
+    let edgeFadeKey = '';
+    let edgeFade: CanvasGradient | null = null;
+    let laneFadeKey = '';
+    let laneFade: CanvasGradient | null = null;
+
+    /* The var() resolution probe: a hidden element inside the container, so
+       custom properties resolve in exactly the inheritance context the bars
+       paint in. display:none — it is a resolver, never a render. */
+    const probe = document.createElement('span');
+    probe.style.display = 'none';
+    probe.setAttribute('aria-hidden', 'true');
+    container.appendChild(probe);
 
     const barLayout = () => {
       const { width } = sizeRef.current;
@@ -293,11 +396,19 @@ export function Waveform({
       return computeBarLayout(width, barW, gap);
     };
 
-    const paint = () => {
+    /**
+     * One paint. Returns false while any light is still traveling — the pump
+     * re-arms for exactly that long and then parks, because a settled
+     * waveform is exact: repainting it would cost battery for zero pixels.
+     */
+    const paint = (now: number): boolean => {
       const context = canvas.getContext('2d');
-      if (!context) return;
+      if (!context) return true;
       const { width, height: heightCss } = sizeRef.current;
-      if (width <= 0 || heightCss <= 0) return;
+      if (width <= 0 || heightCss <= 0) return true;
+
+      const dt = Math.min(0.1, Math.max(0.001, (now - (lastFrame || now)) / 1000));
+      lastFrame = now;
 
       const dpr = Math.min(MAX_DPR, window.devicePixelRatio || 1);
       const targetWidth = Math.round(width * dpr);
@@ -313,88 +424,205 @@ export function Waveform({
       const peaks = inputs.data;
       const { count: barCount, stride } = barLayout();
       const centerY = heightCss / 2;
-      const color = resolveBarColor(canvas, inputs.barColor);
+      const color = resolveBarColor(canvas, inputs.barColor, probe);
       const hoverBar = hoverBarRef.current;
       const cursorBar =
         cursorPeakRef.current >= 0 && peaks.length > 0
           ? barForPeakIndex(cursorPeakRef.current, peaks.length, barCount)
           : -1;
 
+      /* ---- followers: interaction light moves in continuous time ----------
+         Targets are binary (a lane exists or it does not); the gains are
+         exponential followers, so a hover sliding across bars keeps its
+         light instead of blinking lane to lane, and a commit flashes once
+         and settles. Reduced motion is not a degraded mode here: the same
+         state, arrived at instantly — the information never lived in the
+         travel. */
+      const hoverTarget = hoverBar >= 0 && hoverBar < barCount ? 1 : 0;
+      const cursorTarget = cursorBar >= 0 ? 1 : 0;
+      if (reduced) {
+        hoverGain = hoverTarget;
+        cursorGain = cursorTarget;
+        light.pulse = 0;
+      } else {
+        hoverGain +=
+          (hoverTarget - hoverGain) *
+          (1 - Math.exp(-dt / (hoverTarget > hoverGain ? LANE_IN_SECONDS : LANE_OUT_SECONDS)));
+        cursorGain +=
+          (cursorTarget - cursorGain) *
+          (1 - Math.exp(-dt / (cursorTarget > cursorGain ? LANE_IN_SECONDS : LANE_OUT_SECONDS)));
+        light.pulse *= Math.exp(-dt / PULSE_SECONDS);
+        if (light.pulse < 0.004) light.pulse = 0;
+      }
+      const pulse = light.pulse;
+
+      /* ---- entrance: the power-on sweep ------------------------------------
+         Bars rise in place, staggered across the width in the direction time
+         flows. Computed from wall time and bar index only — two synchronized
+         layers (the playback wipe's dim/bright pair) perform the identical
+         sweep frame for frame. */
+      let entranceDone = true;
+      let entranceAt: ((bar: number) => number) | null = null;
+      if (inputs.animateEntrance && !reduced) {
+        if (entranceStart < 0) entranceStart = now;
+        const elapsed = now - entranceStart;
+        entranceDone = elapsed >= ENTRANCE_STAGGER_MS + ENTRANCE_RISE_MS;
+        if (!entranceDone) {
+          entranceAt = (bar) =>
+            easeOutQuart(
+              (elapsed - (bar / Math.max(1, barCount - 1)) * ENTRANCE_STAGGER_MS) /
+                ENTRANCE_RISE_MS
+            );
+        }
+      }
+
       // Lane underlays first: the hover lane follows the pointer, the cursor
       // lane persists a click/keyboard position. Same hue as the bars, so the
-      // feedback reads as emphasis, not as a foreign element. A lane centers
-      // on its bar: half the stride to either side of the bar's center — at
-      // the physical edges the canvas clips the overflow, so edge lanes end
-      // exactly at the edge instead of overrunning it or leaving a gap.
-      const laneAt = (bar: number) => {
+      // feedback reads as emphasis, not as a foreign element — and the column
+      // is lit, not flat: the wash gathers toward the vertical center where
+      // the bars live and dissolves before the edges, so the highlight reads
+      // as light pooling on the surface rather than a rectangle pasted over
+      // it. A lane centers on its bar: half the stride to either side of the
+      // bar's center — at the physical edges the canvas clips the overflow,
+      // so edge lanes end exactly at the edge instead of overrunning it or
+      // leaving a gap.
+      const laneAt = (bar: number, alpha: number) => {
+        if (alpha < 0.004) return;
         const drawnWidth = Math.min(inputs.widthBar, stride, width);
         const center =
           barCount === 1 ? width / 2 : Math.min(width - drawnWidth, bar * stride) + drawnWidth / 2;
+        context.globalAlpha = alpha;
         context.fillRect(center - stride / 2, 0, stride, heightCss);
+        // Vertical dissolve: knock the column's top and bottom with a cached
+        // erase gradient — color-agnostic, so the lane keeps whatever hue
+        // the bars carry.
+        const key = `${Math.round(heightCss)}`;
+        if (laneFadeKey !== key || !laneFade) {
+          laneFadeKey = key;
+          laneFade = context.createLinearGradient(0, 0, 0, heightCss);
+          laneFade.addColorStop(0, 'rgba(0,0,0,1)');
+          laneFade.addColorStop(0.18, 'rgba(0,0,0,0)');
+          laneFade.addColorStop(0.82, 'rgba(0,0,0,0)');
+          laneFade.addColorStop(1, 'rgba(0,0,0,1)');
+        }
+        context.save();
+        context.globalCompositeOperation = 'destination-out';
+        context.globalAlpha = 1;
+        context.fillStyle = laneFade;
+        context.fillRect(center - stride / 2, 0, stride, heightCss);
+        context.restore();
+        context.fillStyle = color;
       };
-      if (hoverBar >= 0 && hoverBar < barCount) {
-        context.fillStyle = color;
-        context.globalAlpha = 0.09;
-        laneAt(hoverBar);
-      }
-      if (cursorBar >= 0) {
-        // Paints even under the hover lane: overlapping, the two sum into the
-        // strongest emphasis — exactly what a committed position under the
-        // pointer should read as.
-        context.fillStyle = color;
-        context.globalAlpha = 0.14;
-        laneAt(cursorBar);
-      }
-
       context.fillStyle = color;
+      if (hoverBar >= 0 && hoverBar < barCount) laneAt(hoverBar, 0.15 * hoverGain);
+      // The cursor lane paints even under the hover lane: overlapping, the
+      // two sum into the strongest emphasis — exactly what a committed
+      // position under the pointer should read as. The pulse rides on top:
+      // one flash of acknowledgment, decaying into the steady lane.
+      if (cursorBar >= 0) laneAt(cursorBar, 0.19 * cursorGain + 0.1 * pulse);
+
+      /* ---- bars ------------------------------------------------------------
+         Device-pixel snapping: every edge lands on a hardware pixel
+         boundary, so thin bars render at full contrast instead of smearing
+         their energy across two pixels at half strength each — the aliasing
+         shimmer thin geometry otherwise carries through every resize. The
+         quantization error is a quarter pixel at worst; the eye reads edge
+         contrast, and edge contrast is exactly what snapping protects. */
       for (let bar = 0; bar < barCount; bar += 1) {
         const magnitude = peakAt(peaks, bar, barCount);
-        const barHeight = Math.max(inputs.heightMin, magnitude * heightCss * HEIGHT_FILL);
+        let barHeight = Math.max(inputs.heightMin, magnitude * heightCss * HEIGHT_FILL);
+        if (entranceAt) barHeight *= entranceAt(bar);
         const drawnWidth = Math.min(inputs.widthBar, stride, width);
         // Bars tile their stride lane from its leading edge: lane 0 starts at
         // x=0 and the last lane ends at width — coverage is truly edge-to-edge.
         // A lone bar centers instead (no edge rhythm exists to align to).
-        const x =
+        const xCss =
           barCount === 1
             ? Math.max(0, (width - drawnWidth) / 2)
             : Math.min(width - drawnWidth, bar * stride);
-        const y = centerY - barHeight / 2;
-        const hot = bar === hoverBar || bar === cursorBar;
-        context.globalAlpha = peaks.length
-          ? Math.min(1, 0.35 + magnitude * 0.65 + (hot ? 0.2 : 0))
-          : hot
-            ? 0.5
-            : 0.35;
-        const radius = Math.min(inputs.radiusBar, drawnWidth / 2, barHeight / 2);
-        if (radius > 0 && typeof context.roundRect === 'function') {
-          context.beginPath();
-          context.roundRect(x, y, drawnWidth, barHeight, radius);
-          context.fill();
+        const yCss = centerY - barHeight / 2;
+        // Snap to device pixels: round the edges, not the origin, so width
+        // and height survive quantization intact.
+        const x0 = Math.round(xCss * dpr) / dpr;
+        const x1 = Math.round((xCss + drawnWidth) * dpr) / dpr;
+        const y0 = Math.round(yCss * dpr) / dpr;
+        const y1 = Math.round((yCss + barHeight) * dpr) / dpr;
+        const w = Math.max(1 / dpr, x1 - x0);
+        const h = Math.max(1 / dpr, y1 - y0);
+
+        // Light, not paint: opacity carries magnitude — quiet material
+        // recedes into dimness, loud moments burn at full strength, and the
+        // curve is slightly super-linear so the midrange separates instead
+        // of clustering into one gray. The hot lanes add their emphasis
+        // through the same currency — the lane wash reads softly, the bar
+        // under the pointer answers with light — and the commit pulse
+        // flashes the cursor's bar along with its lane.
+        const hotWeight =
+          (bar === hoverBar ? hoverGain : 0) + (bar === cursorBar ? cursorGain + pulse * 0.9 : 0);
+        const baseAlpha = peaks.length
+          ? Math.min(1, 0.32 + Math.pow(magnitude, 1.25) * 0.68 + hotWeight * 0.22)
+          : Math.min(1, 0.32 + hotWeight * 0.22);
+
+        const radius = Math.min(inputs.radiusBar, w / 2, h / 2);
+        const rounded = radius > 0 && typeof context.roundRect === 'function';
+        context.globalAlpha = baseAlpha;
+        context.beginPath();
+        if (rounded) {
+          context.roundRect(x0, y0, w, h, radius);
         } else {
-          context.fillRect(x, y, drawnWidth, barHeight);
+          context.rect(x0, y0, w, h);
         }
+        context.fill();
       }
       context.globalAlpha = 1;
 
       if (inputs.fadeEdges && inputs.fadeWidth > 0 && width > inputs.fadeWidth * 2) {
-        const fadeRatio = Math.min(0.25, inputs.fadeWidth / width);
-        const gradient = context.createLinearGradient(0, 0, width, 0);
-        gradient.addColorStop(0, 'rgba(0,0,0,1)');
-        gradient.addColorStop(fadeRatio, 'rgba(0,0,0,0)');
-        gradient.addColorStop(1 - fadeRatio, 'rgba(0,0,0,0)');
-        gradient.addColorStop(1, 'rgba(0,0,0,1)');
+        // Cached per width/fadeWidth: a gradient is not a cheap object, and
+        // resize repaints arrive in long runs.
+        const key = `${width}:${inputs.fadeWidth}`;
+        if (edgeFadeKey !== key || !edgeFade) {
+          edgeFadeKey = key;
+          const fadeRatio = Math.min(0.25, inputs.fadeWidth / width);
+          edgeFade = context.createLinearGradient(0, 0, width, 0);
+          edgeFade.addColorStop(0, 'rgba(0,0,0,1)');
+          edgeFade.addColorStop(fadeRatio, 'rgba(0,0,0,0)');
+          edgeFade.addColorStop(1 - fadeRatio, 'rgba(0,0,0,0)');
+          edgeFade.addColorStop(1, 'rgba(0,0,0,1)');
+        }
         context.globalCompositeOperation = 'destination-out';
-        context.fillStyle = gradient;
+        context.fillStyle = edgeFade;
         context.fillRect(0, 0, width, heightCss);
         context.globalCompositeOperation = 'source-over';
       }
+
+      // Settled when every follower has landed: gains within a hair of their
+      // binary targets, the pulse decayed away, the entrance complete.
+      return (
+        Math.abs(hoverGain - hoverTarget) > 0.004 ||
+        Math.abs(cursorGain - cursorTarget) > 0.004 ||
+        pulse > 0 ||
+        !entranceDone
+      );
     };
 
-    const schedulePaint = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(paint);
+    const frame = (timestamp: number) => {
+      pumpRunning = false;
+      const traveling = paint(timestamp);
+      if (traveling) {
+        pumpRunning = true;
+        raf = requestAnimationFrame(frame);
+      }
     };
-    schedulePaintRef.current = schedulePaint;
+
+    /** Wake the pump for at least one paint; it re-arms itself while any
+        light is still traveling and parks the frame after everything lands. */
+    const wake = () => {
+      if (pumpRunning) return;
+      cancelAnimationFrame(raf);
+      pumpRunning = true;
+      raf = requestAnimationFrame(frame);
+    };
+    schedulePaintRef.current = wake;
 
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
@@ -402,7 +630,7 @@ export function Waveform({
       sizeRef.current = { width: rect.width, height: rect.height };
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
-      schedulePaint();
+      wake();
     });
     observer.observe(container);
 
@@ -416,12 +644,12 @@ export function Waveform({
     //   handful of elements costs nothing per frame; a missed repaint costs
     //   invisible bars on a flipped theme, so the cost choice is one-sided.
     const repaintOnVisible = () => {
-      if (!document.hidden) schedulePaint();
+      if (!document.hidden) wake();
     };
     document.addEventListener('visibilitychange', repaintOnVisible);
 
     const themeObserver = new MutationObserver(() => {
-      if (!document.hidden) schedulePaint();
+      if (!document.hidden) wake();
     });
     let ancestor: HTMLElement | null = container;
     while (ancestor) {
@@ -435,11 +663,24 @@ export function Waveform({
       });
     }
 
-    schedulePaint();
+    // A user flipping their OS motion preference mid-session is rare but
+    // free to honor: followers snap to their targets and the next paint is
+    // the static composition — the same information with zero travel.
+    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onMotionPreference = (event: MediaQueryListEvent) => {
+      reduced = event.matches;
+      wake();
+    };
+    motionQuery.addEventListener('change', onMotionPreference);
+
+    wake();
     return () => {
       cancelAnimationFrame(raf);
+      pumpRunning = false;
       observer.disconnect();
       themeObserver.disconnect();
+      probe.remove();
+      motionQuery.removeEventListener('change', onMotionPreference);
       document.removeEventListener('visibilitychange', repaintOnVisible);
     };
   }, []);
@@ -496,7 +737,7 @@ export function Waveform({
     return clampValue(bar, 0, layout.count - 1);
   };
 
-  const commitPeak = (peakIndex: number) => {
+  const commitPeak = (peakIndex: number, { pulseLane = true }: { pulseLane?: boolean } = {}) => {
     cursorPeakRef.current = clampValue(peakIndex, 0, data.length - 1);
     // Screen-reader truth moves with the cursor, not with React: written
     // imperatively, same contract as the lane highlight. Time units when the
@@ -508,18 +749,32 @@ export function Waveform({
       container.setAttribute('aria-valuenow', aria.now.toFixed(2));
       container.setAttribute('aria-valuetext', aria.text);
     }
+    // The commit flash: the instrument acknowledging the input. Handlers
+    // trigger it through the shared light — the paint closure owns the decay.
+    if (pulseLane) lightRef.current.pulse = 1;
     schedulePaintRef.current();
     onBarClick?.(cursorPeakRef.current);
   };
 
-  const handleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!interactive) return;
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
     const layout = layoutForHitTest();
     if (!layout) return;
-    // Same bar-centered zone math as the pointer-move hit test: a click must
-    // land on the bar its lane highlighted.
+    // Commit on press, not release: a seek surface answers the finger going
+    // down — the scrub-bar contract — because feedback delayed to mouseup
+    // reads as lag, not as caution. Same bar-centered zone math as the
+    // pointer-move hit test: a press must land on the bar its lane
+    // highlighted.
     const bar = barFromClientX(event.clientX);
     if (bar < 0) return;
+    // preventDefault keeps the press from selecting surrounding text during
+    // a scrub, but it also suppresses the browser's default click-to-focus —
+    // so focus is imposed explicitly. A pointer seek that cannot be continued
+    // with the arrow keys is a broken transport; preventScroll keeps the
+    // focus grab from yanking the page.
+    event.preventDefault();
+    containerRef.current?.focus({ preventScroll: true });
     commitPeak(peakIndexForBar(data, bar, layout.count));
   };
 
@@ -564,8 +819,10 @@ export function Waveform({
     }
     if (next === null) return;
     event.preventDefault();
-    // Keys are not a gesture: commit immediately, exactly like a click.
-    commitPeak(next);
+    // Keys are not a gesture: commit immediately, exactly like a click. No
+    // pulse — arrow walks fire per keypress and often in rapid repetition,
+    // and a flash per step is noise, not acknowledgment.
+    commitPeak(next, { pulseLane: false });
   };
 
   const heightStyle = { height: typeof height === 'number' ? `${height}px` : height, ...style };
@@ -632,7 +889,7 @@ export function Waveform({
       )}
       style={heightStyle}
       onKeyDown={handleKeyDown}
-      onClick={handleClick}
+      onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       {...props}

@@ -48,6 +48,25 @@ import { useCanvasLoop, type LoopControl } from '@/components/ui/live-waveform';
  * ragged right margin. Resize mid-stream never restarts motion: displayed
  * heights resample across the count change instead of collapsing to zero.
  *
+ * The instrument contract, shared with the waveform: bars are LIT, not
+ * painted. Alpha carries magnitude on the family's super-linear curve —
+ * quiet material recedes into dimness, the midrange separates instead of
+ * clustering into one gray, and loud moments burn at full strength. Every
+ * bar edge snaps to hardware pixels at the current DPR: a thin bar is
+ * exactly N device pixels wide, never N-and-a-half smeared across N+1,
+ * which is the difference between a crisp instrument and shimmer.
+ *
+ * Peak-hold caps: with a live binding every bar carries a thin cap that
+ * registers the bar's recent peak — the classic meter grammar. It pins
+ * instantly (registration is measurement, not animation), holds four
+ * hundred milliseconds so the eye can catch it, then falls at a fixed
+ * linear rate until it lands on the bar and disappears into it. Caps are
+ * meter artifacts and measure the input, so they belong to measured input
+ * only: explicit band snapshots are already settled frames (no motion to
+ * remember) and synthetic state motion is choreography, not a measurement —
+ * neither wears a cap, because a cap there would imply information the
+ * display does not carry.
+ *
  * The animation loop is the shared useCanvasLoop (live-waveform): it tracks
  * prefers-reduced-motion live, pauses hidden/offscreen, and its resume()
  * repaints a parked loop — so static frames never freeze stale when props
@@ -101,6 +120,19 @@ const HEIGHT_FILL = 0.92;
 const ATTACK_SECONDS = 0.045;
 const RELEASE_SECONDS = 0.28;
 /**
+ * Peak-cap discipline. Registration is instant — a cap exists to catch a
+ * transient, and a transient cannot wait. The hold is long enough for the
+ * eye to register the mark (beyond persistence of vision, short enough to
+ * stay current), then the cap falls at a fixed linear rate: a held peak
+ * clears a full-height track in under two seconds, slow enough to read as
+ * memory, fast enough to never lie about the present. Falling is physical,
+ * pinning is not — the asymmetry IS the grammar.
+ */
+const PEAK_HOLD_SECONDS = 0.22;
+const PEAK_FALL_PER_SECOND = 1.6;
+/** A cap only shows while meaningfully clear of its bar — hairline separation is noise, not memory. */
+const PEAK_SHOW_GAP = 0.02;
+/**
  * The voice window as fractions of the analyser's bin span. Byte frequency
  * data covers 0..Nyquist; for a 48kHz stream that is 24kHz while speech
  * energy lives almost entirely below 8kHz. Bars outside the window would
@@ -122,6 +154,31 @@ function clampNumber(
 ): number {
   if (value === undefined || Number.isNaN(value)) return fallback;
   return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Resolve the bar color: `--visualizer-color` → currentColor → foreground.
+ * Canvas fillStyle cannot parse `var()` — assigning one is silently
+ * DROPPED, leaving whatever paint the previous operation set. A custom
+ * property read back from getComputedStyle arrives fully resolved, but a
+ * var() chain written into it (`--visualizer-color: var(--primary)`) does
+ * not resolve through this lookup alone. So any candidate carrying `var(`
+ * is resolved through the hidden probe element inside the container:
+ * assigning the candidate to its color and reading the computed value back
+ * performs the full CSS variable resolution in the component's own
+ * inheritance context — nested vars, theme-scoped tokens, all of it.
+ */
+function resolveBarColor(canvas: HTMLCanvasElement, probe: HTMLElement | null): string {
+  const computed = getComputedStyle(canvas);
+  const candidate =
+    computed.getPropertyValue('--visualizer-color').trim() ||
+    computed.color ||
+    computed.getPropertyValue('--foreground').trim() ||
+    '#000000';
+  if (!candidate.includes('var(') || !probe) return candidate;
+  probe.style.color = '';
+  probe.style.color = candidate;
+  return getComputedStyle(probe).color || candidate;
 }
 
 /**
@@ -278,6 +335,15 @@ export function BarVisualizer({
 
   /** Displayed bar heights, resampled across count changes — never reset. */
   const heightsRef = useRef<number[]>([]);
+  /** Peak-cap positions per bar in follower-value units, plus the hang time
+      left before the fall resumes. Parallel arrays, resampled with heights.
+      Live-measurement only: zeroed out the moment input leaves. */
+  const peaksRef = useRef<number[]>([]);
+  const peakHoldsRef = useRef<number[]>([]);
+  /** The var() resolution probe: display:none inside the container, so
+      custom properties resolve in exactly the inheritance context the bars
+      paint in. It is a resolver, never a render. */
+  const probeRef = useRef<HTMLElement | null>(null);
   /** Scratch: explicit/analyser targets in bar space. Reused every frame. */
   const targetsRef = useRef<number[]>([]);
   /** Scratch: collapsed spectrum bands. Reused every frame. collapseSpectrum
@@ -289,6 +355,14 @@ export function BarVisualizer({
   const colorRef = useRef({ lastResolve: -1, value: '', epoch: -1 });
   const lastFrameRef = useRef(0);
   const loopBox = useRef<LoopControl>({ pause: () => {}, resume: () => {}, epoch: 0 });
+  // Reduced motion is read inside the paint, per frame: the loop already
+  // parks motion, but a parked frame must still be a COMPOSED frame — the
+  // state or the measurement at full honesty — not whatever transitional
+  // moment the first frame happened to catch.
+  const reducedMotionRef = useRef<MediaQueryList | null>(null);
+  if (reducedMotionRef.current === null && typeof window !== 'undefined') {
+    reducedMotionRef.current = window.matchMedia('(prefers-reduced-motion: reduce)');
+  }
 
   const paint = () => {
     const canvas = canvasRef.current;
@@ -331,12 +405,7 @@ export function BarVisualizer({
     ) {
       colorCache.lastResolve = colorNow;
       colorCache.epoch = loopBox.current.epoch;
-      const computed = getComputedStyle(canvas);
-      colorCache.value =
-        computed.getPropertyValue('--visualizer-color').trim() ||
-        computed.color ||
-        computed.getPropertyValue('--foreground').trim() ||
-        '#000000';
+      colorCache.value = resolveBarColor(canvas, probeRef.current);
     }
     const color = colorCache.value;
 
@@ -357,6 +426,8 @@ export function BarVisualizer({
     /* ---- count changes resample heights, never reset them ---------------- */
     // Resizing mid-stream (or a barCount prop change) must not collapse the
     // display to zero and rebuild: the motion continues from where it was.
+    // The caps resample on the same interpolation: a resize never makes a
+    // peak jump or vanish — it was measured, and the measurement travels.
     if (heightsRef.current.length !== count) {
       const old = heightsRef.current;
       const next: number[] = Array.from({ length: count }, () => 0);
@@ -372,6 +443,23 @@ export function BarVisualizer({
         next[bar] = (old[low] ?? 0) + ((old[high] ?? 0) - (old[low] ?? 0)) * mix;
       }
       heightsRef.current = next;
+    }
+    if (peaksRef.current.length !== count) {
+      const old = peaksRef.current;
+      const next: number[] = Array.from({ length: count }, () => 0);
+      for (let bar = 0; bar < count; bar += 1) {
+        if (old.length === 0) {
+          next[bar] = 0;
+          continue;
+        }
+        const position = (bar / Math.max(1, count - 1)) * (old.length - 1);
+        const low = Math.floor(position);
+        const high = Math.min(old.length - 1, low + 1);
+        const mix = position - low;
+        next[bar] = (old[low] ?? 0) + ((old[high] ?? 0) - (old[low] ?? 0)) * mix;
+      }
+      peaksRef.current = next;
+      peakHoldsRef.current = Array.from({ length: count }, () => 0);
     }
     if (targetsRef.current.length !== count) {
       targetsRef.current = Array.from({ length: count }, () => 0);
@@ -474,13 +562,51 @@ export function BarVisualizer({
     const attackRetain = Math.exp(-dt / ATTACK_SECONDS);
     const releaseRetain = Math.exp(-dt / RELEASE_SECONDS);
     const heights = heightsRef.current;
+    const peaks = peaksRef.current;
+    const holds = peakHoldsRef.current;
+    // Caps measure real input only: a band snapshot is already its own
+    // settled frame, and the state choreography is a signifier, not a
+    // measurement — pinning peaks onto it would lie.
+    const capsLive = Boolean(analyser);
+
+    const reduced = reducedMotionRef.current?.matches ?? false;
 
     context.fillStyle = color;
     for (let bar = 0; bar < count; bar += 1) {
       const target = targets[bar] ?? 0;
       const current = heights[bar] ?? 0;
-      const next = smoothToward(current, target, target > current ? attackRetain : releaseRetain);
+      // Reduced motion is not a degraded mode: the follower snaps to its
+      // target, so the single composed frame IS the state or the
+      // measurement — the information never lived in the travel.
+      const next = reduced
+        ? target
+        : smoothToward(current, target, target > current ? attackRetain : releaseRetain);
       heights[bar] = next;
+
+      // The cap: pin on the way up (registration is measurement, not
+      // animation), hold so the eye catches it, then fall at a fixed linear
+      // rate. It never falls THROUGH the bar — landing on it is the settle.
+      if (capsLive) {
+        const peak = peaks[bar] ?? 0;
+        if (reduced) {
+          // Memory is motion: a static frame carries no transient to recall,
+          // and a frozen cap would lie about both. The cap IS the bar.
+          peaks[bar] = next;
+          holds[bar] = 0;
+        } else if (next >= peak) {
+          peaks[bar] = next;
+          holds[bar] = PEAK_HOLD_SECONDS;
+        } else if ((holds[bar] ?? 0) > 0) {
+          holds[bar] = Math.max(0, (holds[bar] ?? 0) - dt);
+        } else {
+          peaks[bar] = Math.max(next, peak - PEAK_FALL_PER_SECOND * dt);
+        }
+      } else if ((peaks[bar] ?? 0) > 0) {
+        // Input gone or turned synthetic: the measurement is void, the caps
+        // clear — a stale cap over state motion would keep claiming recall.
+        peaks[bar] = 0;
+        holds[bar] = 0;
+      }
 
       const magnitude = Math.max(inputs.minRatio, next);
       const barHeight = magnitude * height * HEIGHT_FILL;
@@ -492,15 +618,56 @@ export function BarVisualizer({
           ? Math.max(0, (width - drawnWidth) / 2)
           : Math.min(width - drawnWidth, bar * stride);
       const y = inputs.centerAlign ? (height - barHeight) / 2 : height - barHeight;
-      const radius = Math.min(inputs.radiusBar ?? drawnWidth / 2, drawnWidth / 2, barHeight / 2);
-      // Alpha carries the energy too: loud bars lift forward, quiet bars sink.
-      context.globalAlpha = 0.32 + clamp01(next) * 0.68;
+
+      // Device-pixel snapping: every edge lands on a hardware pixel
+      // boundary, so thin bars render at full contrast instead of smearing
+      // their energy across two pixels at half strength each — the aliasing
+      // shimmer thin geometry otherwise carries. Edges are rounded, not
+      // origins, so width and height survive quantization intact; motion is
+      // follower-continuous within half a device pixel, so the quantization
+      // never reads as stepping. The vertical mirror keeps center-aligned
+      // bars exactly symmetric about the middle.
+      const x0 = Math.round(x * dpr) / dpr;
+      const x1 = Math.round((x + drawnWidth) * dpr) / dpr;
+      const w = Math.max(1 / dpr, x1 - x0);
+      const y0 = Math.round(y * dpr) / dpr;
+      const y1 = Math.round((y + barHeight) * dpr) / dpr;
+      const h = Math.max(1 / dpr, y1 - y0);
+
+      const radius = Math.min(inputs.radiusBar ?? w / 2, w / 2, h / 2);
+      // Light, not paint: alpha carries magnitude on the family's super-linear
+      // curve (the waveform's own) — quiet material recedes into dimness,
+      // the midrange separates instead of clustering into one gray, and loud
+      // moments burn at full strength. Height carries the floor; alpha
+      // answers the measured value alone, so the resting floor reads as
+      // presence, never as loudness.
+      context.globalAlpha = 0.32 + Math.pow(clamp01(next), 1.25) * 0.68;
       if (radius > 0 && typeof context.roundRect === 'function') {
         context.beginPath();
-        context.roundRect(x, y, drawnWidth, barHeight, radius);
+        context.roundRect(x0, y0, w, h, radius);
         context.fill();
       } else {
-        context.fillRect(x, y, drawnWidth, barHeight);
+        context.fillRect(x0, y0, w, h);
+      }
+
+      // The cap: one crisp device pixel, never rounded — the cap is the
+      // measurement edge, not part of the bar's body. It inherits the same
+      // alpha curve at its own (higher) value: a peak from a loud moment
+      // burns bright, a barely-lifted one stays dim — the memory scales with
+      // the energy it remembers, never outshining the bars themselves. One
+      // cap per bar, always: center-aligned bars are symmetric, but the cap
+      // is a reading instrument, not part of the symmetry — one edge carries
+      // the fact, the mirror would only double the noise.
+      const peak = peaks[bar] ?? 0;
+      if (peak - next > PEAK_SHOW_GAP) {
+        const capMagnitude = Math.max(inputs.minRatio, peak) * HEIGHT_FILL;
+        const capThickness = 1 / dpr;
+        context.globalAlpha = 0.32 + Math.pow(clamp01(peak), 1.25) * 0.68;
+        const capTop = inputs.centerAlign
+          ? height / 2 - (capMagnitude * height) / 2
+          : height - capMagnitude * height;
+        const cy = Math.round(capTop * dpr) / dpr;
+        context.fillRect(x0, cy, w, capThickness);
       }
     }
     context.globalAlpha = 1;
@@ -543,6 +710,14 @@ export function BarVisualizer({
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
+    // The var() resolution probe rides inside the container: custom
+    // properties resolve in exactly the inheritance context the bars paint
+    // in. display:none — it is a resolver, never a render.
+    const probe = document.createElement('span');
+    probe.style.display = 'none';
+    probe.setAttribute('aria-hidden', 'true');
+    container.appendChild(probe);
+    probeRef.current = probe;
     const observer = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
       if (!rect) return;
@@ -553,7 +728,11 @@ export function BarVisualizer({
       loopControl.resume();
     });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      probe.remove();
+      probeRef.current = null;
+    };
   }, [loopControl]);
 
   // Mount fade-in rides a CSS transition, not the rAF loop: compositor-cheap,

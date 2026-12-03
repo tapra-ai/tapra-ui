@@ -14,7 +14,7 @@ import {
 import { SendHorizonal, Square } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
-import { clampValue } from '@/lib/voice-core';
+import { clamp01, clampValue, peakDecay } from '@/lib/voice-core';
 import { Button } from '@/components/ui/button';
 import {
   VoiceButton,
@@ -109,14 +109,49 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  * acquired — the same binding can feed the orb, the waveform and this bar.
  */
 
-/** The colocated CSS: only what utilities cannot express — the input's
-    scrollbar theming (a browser surface that should never ship unstyled in a
-    polished composer), the reduced-motion floor for the icon crossfade, and
-    the action button's hit-area floor. */
+/** The colocated CSS: everything utilities cannot express. Beyond the input's
+    scrollbar theming and the action button's hit-area floor, this is where
+    the strip's own physical sentences live:
+
+    - THE FIELD ANSWERS THE VOICE: while listening, the strip carries a
+      level-reactive hairline outline in --voice-ring ink — the same
+      discipline speech-input established — driven by the same imperative
+      custom property the rAF loop writes (zero React renders). It lives on
+      ::after for exactly the reason the VoiceButton's ring does: the calc()
+      is rewritten per frame, so in the listening state the pseudo's
+      transition is zeroed and the paint tracks the measurement exactly,
+      while in every other state the 240ms transition owns the RETREAT and
+      the ring breathes out instead of vanishing in one frame. The entrance
+      is a one-shot keyframe animating FROM nothing toward the live values —
+      staged, then handed back to physics.
+    - FOCUS COMPOSITION: while listening AND focused, the strip's focus ring
+      resolves in the voice accent at a hushed alpha and the presence
+      outline whispers lower — two full-strength bands in the same hue would
+      read as one thick neon frame, not as two meanings.
+    - THE SEND WAKE: the empty composer's action button is not a dimmed
+      primary — it is a COMPOSED REST: transparent surface, muted ink, quiet
+      at exactly the affordance level of a button that cannot act yet. The
+      first keystroke wakes it into the primary fill. The whole surface
+      interpolates — color travel, never a snap — so empty→ready reads as
+      one continuous gesture.
+    - THE TRIAD: hover and press arrive fast (110ms / 90ms — the pointer is
+      already there) and settle at 190ms on the canonical ease, the family
+      inverse pair. Press scale rides the independent CSS property, so it
+      composes with the primitive's active translate instead of fighting it.
+    - THE PLACEHOLDER: typing hides it fast (60ms — nothing may linger over
+      fresh text), emptiness brings it back gently (220ms — the composer's
+      exhale after a send). Both opacity, compositor-only. */
 const CONVERSATION_BAR_CSS = `
 [data-slot='conversation-bar-input'] {
+  caret-color: var(--voice-ring, var(--primary));
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
+}
+[data-slot='conversation-bar-input']::selection {
+  /* 40% of the voice accent: reads as the composer's own identity while the
+     ink underneath keeps full contrast — the same tint discipline as the
+     dictation field. */
+  background: color-mix(in oklab, var(--voice-ring, var(--primary)) 40%, transparent);
 }
 [data-slot='conversation-bar-input']::-webkit-scrollbar {
   width: 6px;
@@ -128,18 +163,179 @@ const CONVERSATION_BAR_CSS = `
 [data-slot='conversation-bar-input']::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* The strip: focus ring timing as an inverse pair. Arrival is quick (110ms —
+   the user is already inside), the departure settles (190ms), both on the
+   canonical ease. The utility class names the PROPERTIES; the colocated
+   sheet owns WHEN, because positional inverse pairs cannot be expressed in
+   utilities. */
+[data-slot='conversation-bar'] {
+  --voice-level: 0;
+  position: relative;
+  transition-duration: 190ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='conversation-bar']:focus-within {
+  transition-duration: 110ms;
+}
+
+/* The listening presence. Deliberately SPEECH-DRIVEN, not session-driven:
+   the button's ring already owns the silence baseline — the affordance that
+   the session is live — so the strip answering the same silence would be a
+   second loudspeaker saying the same sentence. What the strip answers is
+   the VOICE itself: silent input is nothing (outline alpha starts at 0 —
+   wider than a hairline never appears), real speech swells a whisper of the
+   voice accent around the field. There is no border tint at all: three
+   nested orange edges (tinted border, presence outline, button ring)
+   measured as a neon frame, not a composition. The strip is context; the
+   button is the instrument — the context speaks one register quieter and
+   only when there is something to say. Entrance is a one-shot keyframe
+   animating FROM nothing toward the live values — staged, then handed back
+   to physics. */
+@keyframes tapra-conversation-bar-presence-in {
+  from {
+    outline-width: 0px;
+    outline-color: transparent;
+  }
+}
+[data-slot='conversation-bar']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  outline-style: solid;
+  outline-offset: 1px;
+  outline-width: 0px;
+  outline-color: transparent;
+  transition-property: outline-width, outline-color;
+  transition-duration: 240ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='conversation-bar'][data-state='listening']::after {
+  outline-width: calc(0.8px + (var(--voice-level, 0) * 1.2px));
+  outline-color: color-mix(in oklab, var(--voice-ring, var(--primary)) calc(var(--voice-level, 0) * 26%), transparent);
+  transition-duration: 0ms;
+  animation: tapra-conversation-bar-presence-in 280ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+}
+[data-slot='conversation-bar'][data-state='listening']:focus-within {
+  /* One color sentence per state: while the session is live, focus resolves
+     in the voice accent at a hushed alpha — it is the loudest of the voice
+     edges that would otherwise stack into a neon frame — and the presence
+     outline whispers lower so the two bands keep two meanings. */
+  --tw-ring-color: color-mix(in oklab, var(--voice-ring, var(--primary)) 30%, transparent);
+}
+[data-slot='conversation-bar'][data-state='listening']:focus-within::after {
+  outline-color: color-mix(in oklab, var(--voice-ring, var(--primary)) calc(var(--voice-level, 0) * 15%), transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  /* Reduced motion, designed rather than frozen: the strip's presence is
+     voice ENERGY — a quantity that cannot be flattened into one static
+     stroke without printing a loudness lie, so the static composition is
+     deliberate silence on the strip. Nothing is lost: the session baseline
+     (is the mic live?) is the VoiceButton ring's own static composition,
+     one inch away. The rules that remain kill the keyframe entrance and the
+     retreat transition so the residual level-0 edges snap honestly. */
+  [data-slot='conversation-bar']::after {
+    transition: none;
+  }
+  [data-slot='conversation-bar'][data-state='listening']::after {
+    animation: none;
+  }
+  [data-slot='conversation-bar'] {
+    transition-duration: 100ms;
+  }
+  [data-slot='conversation-bar']:focus-within {
+    transition-duration: 100ms;
+  }
+}
+
+/* The placeholder's inverse pair: typing clears it fast — nothing may linger
+   over fresh text — while emptiness returns it gently, the exhale after a
+   send. Always mounted, opacity-only, pointer-events-none: measurement never
+   sees it and selection never meets it. */
+[data-slot='conversation-bar-placeholder'] {
+  opacity: 0;
+  transition-property: opacity;
+  transition-duration: 60ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='conversation-bar'][data-empty] [data-slot='conversation-bar-placeholder'] {
+  opacity: 1;
+  transition-duration: 220ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='conversation-bar-placeholder'] {
+    transition: none;
+  }
+}
+
+/* The action button: rest → hover → press as one physical sentence. The
+   positional duration list is load-bearing — color channels and gesture
+   channels are different conversations: state moves (the empty→ready wake,
+   the send→interrupt morph) travel at the 150ms micro duration, while the
+   gesture channels (translate, scale) settle at 190. Hover quickens arrival
+   to 110, press commits in 90 — measured: the canonical ease reaches its
+   visual asymptote inside the anticipation window the hover opened. */
+[data-slot='conversation-bar-action'] {
+  position: relative;
+  transition-property: color, background-color, border-color, box-shadow, opacity, translate, scale;
+  transition-duration: 150ms, 150ms, 150ms, 150ms, 150ms, 190ms, 190ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='conversation-bar-action']:hover {
+  transition-duration: 110ms, 110ms, 110ms, 110ms, 110ms, 190ms, 190ms;
+}
+[data-slot='conversation-bar-action']:active {
+  transition-duration: 90ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='conversation-bar-action'],
+  [data-slot='conversation-bar-action']:hover,
+  [data-slot='conversation-bar-action']:active {
+    transition-duration: 100ms;
+  }
+}
+/* The composed rest: an empty composer's send is not a half-transparent
+   primary — it is deliberately quiet chrome, muted ink on the strip's own
+   surface, at exactly the affordance level of a button that cannot act yet.
+   The first keystroke interpolates the whole surface into the primary fill,
+   so the wake is color travel — one gesture — never a snap. Scoped to the
+   send action: the interrupt surface is never empty-dimmed. */
+[data-slot='conversation-bar'][data-empty] [data-slot='conversation-bar-action'][data-action='send'] {
+  background-color: transparent;
+  color: var(--muted-foreground);
+}
+
 /* Hit-area floor: 36px visuals grow to the library's 40px standard the same
    way VoiceButton's does — an invisible pseudo-element. The expansion (2px
    per side) stays inside the 4px layout gap and the strip's 6px padding, so
    neighbors and the strip edge are never overlapped. */
-[data-slot='conversation-bar-action'] {
-  position: relative;
-}
 [data-slot='conversation-bar-action']::before {
   content: '';
   position: absolute;
   inset: -2px;
 }
+
+/* The send/interrupt icon crossfade as an inverse pair: the departing glyph
+   clears fast (160ms) so it never ghosts underneath the arrival, the
+   arriving one settles slowly (340ms) so the state change reads as a
+   morphing arrival, not a swap. Both on the canonical ease, both resident in
+   the DOM, so a rapid speaking↔listening oscillation retargets mid-fade. */
+[data-slot='conversation-bar-action-icon'] > span {
+  transition-property: opacity, scale, filter;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='conversation-bar-action-icon'] > span[data-active] {
+  transition-duration: 340ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='conversation-bar-action-icon'] > span {
+    transition: none;
+  }
+}
+
 /* Disabled opacity is SINGLE-sourced: the strip fades as a whole, so the
    controls inside must not dim a second time (two 50%s compound to an
    unreadable 25%). The neutralization is scoped to the data-disabled strip
@@ -225,6 +421,25 @@ export function ConversationBar({
   // themselves) converged on for this race.
   const compositionEndAtRef = useRef(0);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  // Send-collapse animation window: while nonzero, ResizeObserver passes are
+  // skipped so the height transition is never re-measured into a snap.
+  const collapseAnimatingUntilRef = useRef(0);
+
+  // The user's ref composes with the internal one the presence loop needs —
+  // passing the prop straight through would strand the measurement target.
+  const composedStripRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      stripRef.current = node;
+      if (!ref) return;
+      if (typeof ref === 'function') {
+        ref(node);
+      } else {
+        (ref as { current: HTMLDivElement | null }).current = node;
+      }
+    },
+    [ref]
+  );
 
   const lines = Math.round(clampValue(maxLines, 1, 12));
 
@@ -232,6 +447,12 @@ export function ConversationBar({
     if (controlled) onValueChange?.(next);
     else setInternal(next);
   };
+
+  // Latest-binding mirror for the presence loop: the binding object is
+  // replaced when streams reconnect, and a loop captured at mount would read
+  // a dead analyser forever.
+  const bindingRef = useRef(binding);
+  bindingRef.current = binding;
 
   /**
    * The autogrow measure: collapse → read → restore, capped at maxLines.
@@ -262,10 +483,59 @@ export function ConversationBar({
     // (see the overlay at the textarea: no native attribute reaches the DOM),
     // which is what makes this fast path unconditionally correct.
     if (element.value === '') {
-      element.style.height = `${lineHeight + padY}px`;
+      const resting = lineHeight + padY;
+      // The send collapse: a multi-line draft vanishes whole, and an instant
+      // snap back to one line reads as a glitch — the box closing on nothing.
+      // While the box was meaningfully taller, the collapse TRAVELS instead:
+      // 200ms of compositor-free but layout-cheap transition, applied only
+      // for this one gesture. Typing growth is never animated (every serious
+      // composer converged on instant growth — animating layout charges an
+      // attention tax per keystroke); the collapse is different because it
+      // is the acknowledgment of a discrete act, not the echo of one.
+      //
+      // The guard is what makes the gesture possible at all: measure() runs
+      // twice per send (the change handler, then the layout effect), and the
+      // height animation itself retriggers the ResizeObserver. Any rewrite
+      // of the transitioned properties mid-flight — including the trivial
+      // idempotent-looking ones — retargets or kills the transition, so a
+      // collapse in progress owns the element: no measure may touch it until
+      // the window closes. The window is wall-clock, not frame-count, so a
+      // throttled tab still lands exact.
+      if (Date.now() < collapseAnimatingUntilRef.current) return;
+      const wasTall = element.offsetHeight > resting + lineHeight * 0.5;
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (wasTall && !reduceMotion) {
+        collapseAnimatingUntilRef.current = Date.now() + 240;
+        element.style.transition = 'height 200ms cubic-bezier(0.22, 1, 0.36, 1)';
+        element.style.overflowY = 'hidden';
+        // The start height is whatever the tall composer already has — it
+        // stays written this pass, the rAF writes the target on the next
+        // frame, and the transition runs between them. Same-frame writes
+        // would coalesce into no transition at all.
+        requestAnimationFrame(() => {
+          if (inputRef.current === element && element.value === '') {
+            element.style.height = `${resting}px`;
+          }
+        });
+        window.setTimeout(() => {
+          element.style.transition = '';
+          collapseAnimatingUntilRef.current = 0;
+          // Landing state, exact: the transition never owns the final frame.
+          if (element.value === '') {
+            element.style.height = `${resting}px`;
+            element.style.overflowY = 'hidden';
+          }
+        }, 220);
+        return;
+      }
+      element.style.transition = '';
+      element.style.height = `${resting}px`;
       element.style.overflowY = 'hidden';
       return;
     }
+    element.style.transition = '';
     element.style.height = '0px';
     const content = element.scrollHeight;
     const grows = content > cap + 0.5;
@@ -286,11 +556,19 @@ export function ConversationBar({
   // Width-driven rewraps change the content height without any keystroke:
   // the ResizeObserver catches panel resizes, viewport rotations and sidebar
   // openings. Late-loading fonts change line metrics silently — one re-measure
-  // on fonts.ready closes that gap.
+  // on fonts.ready closes that gap. The mid-collapse guard: the send
+  // collapse animates height, which retriggers this observer — re-measuring
+  // there would strip the transition and snap the collapse, so observer
+  // passes inside the animation window are skipped. Real width-driven
+  // rewraps during those 200ms are re-measured on the next keystroke or
+  // resize tick, an acceptable lag for a one-frame-invisible case.
   useEffect(() => {
     const element = inputRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => measure());
+    const observer = new ResizeObserver(() => {
+      if (Date.now() < collapseAnimatingUntilRef.current) return;
+      measure();
+    });
     observer.observe(element);
     let cancelled = false;
     void document.fonts?.ready.then(() => {
@@ -301,6 +579,79 @@ export function ConversationBar({
       observer.disconnect();
     };
   }, [measure]);
+
+  // The field-answers-the-voice loop: while listening, the strip reads the
+  // injected binding's level on rAF and writes --voice-level imperatively —
+  // zero React renders, same measurement contract as the VoiceButton's ring.
+  // The two loops are deliberately independent: custom properties inherit
+  // DOWN the tree, so the sibling button's property can never reach the
+  // strip. One RMS pass per loop per frame — the cost of one multiplication
+  // chain per millisecond of audio, nothing. Pauses hidden/offscreen, dies
+  // with the state change; reduced motion runs no loop at all (the static
+  // CSS ring owns the state there, composed rather than frozen).
+  useEffect(() => {
+    if (state !== 'listening') return;
+    const element = stripRef.current;
+    if (!element) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    let raf = 0;
+    let running = false;
+    let inView = true;
+    let display = 0;
+    let lastTime = 0;
+    const scratch = new Float32Array(2048) as Float32Array<ArrayBuffer>;
+
+    const tick = (time: number) => {
+      if (!running) return;
+      const dt = lastTime ? Math.min(100, time - lastTime) : 1000 / 60;
+      lastTime = time;
+      const analyser = bindingRef.current;
+      let level = 0;
+      if (analyser?.node) {
+        const length = analyser.readTimeDomain(scratch);
+        let power = 0;
+        for (let index = 0; index < length; index += 1) {
+          power += scratch[index] * scratch[index];
+        }
+        level = length ? Math.sqrt(power / length) : 0;
+      }
+      // The composer's outline speaks one register quieter than the button's
+      // ring: same envelope, gentler gain — the strip is context, the button
+      // is the instrument.
+      const target = clamp01(level * 2.2);
+      display = peakDecay(display, target, 0.06, dt);
+      element.style.setProperty('--voice-level', display.toFixed(3));
+      raf = requestAnimationFrame(tick);
+    };
+
+    const evaluate = () => {
+      const shouldRun = !document.hidden && inView;
+      if (shouldRun && !running) {
+        running = true;
+        raf = requestAnimationFrame(tick);
+      } else if (!shouldRun && running) {
+        running = false;
+        cancelAnimationFrame(raf);
+      }
+    };
+
+    const observer = new IntersectionObserver((entries) => {
+      inView = entries[0]?.isIntersecting ?? true;
+      evaluate();
+    });
+    observer.observe(element);
+    document.addEventListener('visibilitychange', evaluate);
+    evaluate();
+
+    return () => {
+      running = false;
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', evaluate);
+      element.style.removeProperty('--voice-level');
+    };
+  }, [state]);
 
   const send = () => {
     const text = draft.trim();
@@ -352,7 +703,7 @@ export function ConversationBar({
       data-state={state}
       data-empty={draft.trim().length === 0 || undefined}
       data-disabled={disabled || undefined}
-      ref={ref}
+      ref={composedStripRef}
       className={cn(
         // One strip, one ring: focus-within lights the whole control for
         // whichever child is engaged — the ring belongs to the composite,
@@ -393,16 +744,22 @@ export function ConversationBar({
         column at 320px viewports.
       */}
       <div data-slot='conversation-bar-input-frame' className='relative min-w-[100px] flex-1'>
-        {draft === '' ? (
-          <span
-            data-slot='conversation-bar-placeholder'
-            aria-hidden='true'
-            dir='auto'
-            className='text-muted-foreground pointer-events-none absolute inset-x-0 top-1/2 block -translate-y-1/2 truncate px-2.5 text-sm leading-5 whitespace-nowrap select-none pointer-coarse:text-base'
-          >
-            {placeholder}
-          </span>
-        ) : null}
+        {/*
+          The placeholder never unmounts: its visibility is opacity-driven by
+          the strip's data-empty (see the colocated sheet), so the exit is a
+          fast 60ms retreat and the return a gentle 220ms exhale instead of
+          two pops. Measurement is unaffected in both directions — the span
+          is absolutely positioned out of flow, and the empty-draft fast path
+          in measure() never reads scrollHeight.
+        */}
+        <span
+          data-slot='conversation-bar-placeholder'
+          aria-hidden='true'
+          dir='auto'
+          className='text-muted-foreground pointer-events-none absolute inset-x-0 top-1/2 block -translate-y-1/2 truncate px-2.5 text-sm leading-5 whitespace-nowrap select-none pointer-coarse:text-base'
+        >
+          {placeholder}
+        </span>
         <textarea
           ref={inputRef}
           data-slot='conversation-bar-input'
@@ -508,8 +865,12 @@ export function ConversationBar({
         title={actionLabel}
         onClick={interrupting ? onInterrupt : send}
         className={cn(
+          // Transition TIMING is colocated, not a utility: the inverse pairs
+          // (fast hover arrival, slow settle; the 150ms state-travel the wake
+          // and the morph share) are positional duration lists no utility
+          // expresses. The utility would only fight the sheet for ownership.
           'shrink-0 focus-visible:border-transparent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60',
-          'transition-[color,background-color,border-color,box-shadow,opacity,translate,scale] active:scale-[0.96]'
+          'active:scale-[0.96] motion-reduce:active:scale-100'
         )}
       >
         <span data-slot='conversation-bar-action-icon' className='relative grid place-items-center'>
@@ -521,21 +882,25 @@ export function ConversationBar({
             keeps the concerns apart: the crossfade layer owns opacity/scale/
             blur, the glyph inside it carries the static rtl:-scale-x-100
             mirror, and the two compose multiplicatively — mirrored glyphs
-            shrink correctly on exit.
+            shrink correctly on exit. The durations are data-active-driven
+            (the inverse pair lives in the colocated sheet): the departure
+            clears fast, the arrival settles slowly.
           */}
           <span
+            data-active={interrupting ? undefined : true}
             className={cn(
               'col-start-1 row-start-1 flex items-center justify-center',
-              'transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:scale-100 motion-reduce:blur-none motion-reduce:transition-none',
+              'motion-reduce:scale-100 motion-reduce:blur-none',
               interrupting ? 'scale-[0.25] opacity-0 blur-[4px]' : 'scale-100 opacity-100 blur-none'
             )}
           >
             <SendHorizonal aria-hidden='true' className='size-4 rtl:-scale-x-100' />
           </span>
           <span
+            data-active={interrupting ? true : undefined}
             className={cn(
               'col-start-1 row-start-1 flex items-center justify-center',
-              'transition-[opacity,scale,filter] duration-300 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:scale-100 motion-reduce:blur-none motion-reduce:transition-none',
+              'motion-reduce:scale-100 motion-reduce:blur-none',
               interrupting ? 'scale-100 opacity-100 blur-none' : 'scale-[0.25] opacity-0 blur-[4px]'
             )}
           >

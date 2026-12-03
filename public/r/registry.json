@@ -97,7 +97,8 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": [
-        "lucide-react"
+        "lucide-react",
+        "@base-ui/react"
       ],
       "registryDependencies": [
         "https://ui.tapra.tn/r/voice-core.json",
@@ -139,7 +140,8 @@
       "type": "registry:ui",
       "hidden": false,
       "dependencies": [
-        "lucide-react"
+        "lucide-react",
+        "@base-ui/react"
       ],
       "registryDependencies": [
         "select",
@@ -274,6 +276,7 @@
       "registryDependencies": [
         "button",
         "https://ui.tapra.tn/r/voice-core.json",
+        "https://ui.tapra.tn/r/live-waveform.json",
         "https://ui.tapra.tn/r/use-audio-analyser.json",
         "https://ui.tapra.tn/r/use-stable-callback.json"
       ]
@@ -291,7 +294,10 @@
       "name": "emotion-tag-editor",
       "type": "registry:ui",
       "hidden": false,
-      "dependencies": [],
+      "dependencies": [
+        "@base-ui/react",
+        "lucide-react"
+      ],
       "registryDependencies": [
         "https://ui.tapra.tn/r/voice-core.json"
       ]

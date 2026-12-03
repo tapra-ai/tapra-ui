@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Orb, type OrbAgentState } from '@/components/ui/orb';
 import { useMicrophoneStream, useStreamAnalyser } from '@/hooks/use-audio-analyser';
@@ -9,7 +9,8 @@ export const demoMeta = [
   { id: 'states', title: 'Agent states', component: 'OrbStates' },
   { id: 'live', title: 'Microphone-reactive', component: 'OrbLive' },
   { id: 'volume', title: 'Input vs output channels', component: 'OrbVolume' },
-  { id: 'colors', title: 'Color theming', component: 'OrbColors' }
+  { id: 'colors', title: 'Color theming', component: 'OrbColors' },
+  { id: 'sizes', title: 'Size scaling', component: 'OrbSizes' }
 ];
 
 const STATES: OrbAgentState[] = [
@@ -21,54 +22,138 @@ const STATES: OrbAgentState[] = [
   'error'
 ];
 
-const STATE_BUTTON =
-  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
+/**
+ * The auto-cycle choreography: one complete conversation per loop, told at
+ * conversational rhythm. Dwell times are the state's dramatic weight —
+ * connecting flashes past (it is a threshold, not a place), listening and
+ * speaking carry the long middle (they ARE the conversation), and error
+ * arrives as one short unresolved beat inside the return — a recovery arc,
+ * not a mood: presence withdraws, composes itself, and the loop closes back
+ * to rest. The order is the arc of a call, so a visitor watching the loop
+ * watches a product story, never a shuffled sampler.
+ */
+const CHOREOGRAPHY: ReadonlyArray<{ state: OrbAgentState; dwell: number }> = [
+  { state: 'idle', dwell: 2600 },
+  { state: 'connecting', dwell: 1600 },
+  { state: 'listening', dwell: 3400 },
+  { state: 'thinking', dwell: 2800 },
+  { state: 'speaking', dwell: 3800 },
+  { state: 'error', dwell: 1500 }
+];
 
 /**
- * The state vocabulary, two ways: one large orb walking the states live —
- * transitions crossfade instead of jumping, which IS the demo — and the
- * full set frozen side by side for shape comparison. Auto-cycling stops on
- * first manual pick; the button row always owns the truth.
+ * The synthetic voice: a speech-shaped envelope, deterministic per seed.
+ * Speech is not noise — it is phrased: bursts of syllables inside breath
+ * groups, pauses between them. This generator composes exactly that: slow
+ * phrase gating (incommensurate sines, quantized into voiced/unvoiced by a
+ * smooth threshold), syllabic amplitude inside each phrase, and a small
+ * fast jitter for texture. Driven through the orb's own input refs it makes
+ * the auto-cycling demo a HONEST rehearsal of the audio response — the same
+ * code path a real voice takes — never a fake animation.
+ */
+function makeSpeechEnvelope(seedPhase: number): () => number {
+  return () => {
+    const t = performance.now() / 1000 + seedPhase;
+    // Phrase gating: two incommensurate sines multiplied, then shaped into
+    // voiced/unvoiced regions — silence between breath groups.
+    const gate = Math.sin(t * 0.83) * Math.sin(t * 1.31 + 2.1);
+    const voiced = Math.max(0, gate - 0.08) / 0.92;
+    // Syllables: fast amplitude contour inside the phrase.
+    const syllables =
+      0.62 +
+      0.28 * Math.sin(t * 9.7 + Math.sin(t * 3.1) * 1.7) +
+      0.1 * Math.sin(t * 17.3 + 1.2);
+    const level = Math.pow(voiced, 0.8) * Math.max(0, syllables);
+    return Math.min(1, level * 0.85);
+  };
+}
+
+const STATE_BUTTON =
+  'rounded-md px-2.5 py-1 font-mono text-[11px] font-medium tracking-[0.04em] uppercase transition-colors duration-150 aria-pressed:bg-primary aria-pressed:text-primary-foreground bg-muted text-muted-foreground hover:text-foreground';
+
+/**
+ * The state vocabulary, two ways: one large orb performing the full
+ * conversation cycle live — driven by synthetic speech envelopes, so
+ * listening rings its ripples and speaking churns its core exactly as a
+ * wired orb would — and the full set frozen side by side for shape
+ * comparison. Auto-cycling stops on first manual pick; the button row
+ * always owns the truth.
  */
 export function OrbStates() {
-  const [state, setState] = useState<OrbAgentState>('idle');
+  const [stepIndex, setStepIndex] = useState(0);
   const [cycling, setCycling] = useState(true);
+  const step = CHOREOGRAPHY[stepIndex % CHOREOGRAPHY.length];
+  const state = step.state;
 
+  // The synthetic voices: input murmurs while listening, output speaks
+  // while speaking — fed through refs, the exact contract a real pipeline
+  // uses. Both envelopes fall silent in every other state.
+  const inputRef = useRef(0);
+  const outputRef = useRef(0);
+  const inputEnvelope = useMemo(() => makeSpeechEnvelope(0), []);
+  const outputEnvelope = useMemo(() => makeSpeechEnvelope(41.7), []);
   useEffect(() => {
     if (!cycling) return;
-    const interval = setInterval(() => {
-      setState((current) => STATES[(STATES.indexOf(current) + 1) % STATES.length]);
-    }, 2200);
-    return () => clearInterval(interval);
-  }, [cycling]);
+    let raf = 0;
+    const tick = () => {
+      inputRef.current = state === 'listening' ? inputEnvelope() * 0.7 : 0;
+      outputRef.current = state === 'speaking' ? outputEnvelope() : 0;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [cycling, state, inputEnvelope, outputEnvelope]);
+
+  // Manual pinning drives silence: the button row shows the pure state
+  // signatures. The envelopes only perform while the cycle runs.
+  useEffect(() => {
+    if (!cycling) return;
+    const timeout = setTimeout(() => {
+      setStepIndex((index) => (index + 1) % CHOREOGRAPHY.length);
+    }, step.dwell);
+    return () => clearTimeout(timeout);
+  }, [cycling, stepIndex, step.dwell]);
 
   const pick = (value: OrbAgentState) => {
     setCycling(false);
-    setState(value);
+    inputRef.current = 0;
+    outputRef.current = 0;
+    setStepIndex(STATES.indexOf(value));
+  };
+
+  const advance = () => {
+    setCycling(false);
+    inputRef.current = 0;
+    outputRef.current = 0;
+    setStepIndex((index) => (index + 1) % CHOREOGRAPHY.length);
   };
 
   return (
-    <div className='flex w-full max-w-2xl flex-col items-center gap-6'>
+    <div className='flex w-full max-w-2xl flex-col items-center gap-7'>
       <div className='flex flex-col items-center gap-3'>
-        {/* The orb itself is a control: click cycles the state — the wall
-            of states is live, not a poster. Keyboard-reachable as a button,
-            labelled with where the click goes. */}
+        {/* The orb itself is a control: click advances the conversation —
+            the wall of states is live, not a poster. Keyboard-reachable as
+            a button, labelled with where the click goes. */}
         <button
           type='button'
           aria-label={`Cycle orb state — currently ${state}`}
-          onClick={() => {
-            setCycling(false);
-            setState((current) => STATES[(STATES.indexOf(current) + 1) % STATES.length]);
-          }}
-          className='focus-visible:ring-ring/50 size-44 cursor-pointer rounded-full transition-transform focus-visible:ring-2 focus-visible:outline-none active:scale-[0.97]'
+          onClick={advance}
+          className='focus-visible:ring-ring/50 size-48 cursor-pointer rounded-full transition-transform duration-150 focus-visible:ring-2 focus-visible:outline-none active:scale-[0.97]'
         >
-          <Orb agentState={state} seed={3} />
+          <Orb
+            agentState={state}
+            inputVolumeRef={inputRef}
+            outputVolumeRef={outputRef}
+            seed={3}
+          />
         </button>
-        {/* The live readout: auto-cycling never shows aria-pressed, so without
-            this line the current state is invisible — motion is not a label.
-            Fixed-width tabular text keeps the row below from shifting. */}
-        <p className='flex h-5 items-baseline gap-1.5 text-sm'>
-          <span className='inline-block w-20 text-end font-medium tabular-nums' dir='ltr'>
+        {/* The live readout, instrument-grade: mono uppercase, tabular,
+            fixed-width so the row never reflows mid-cycle. */}
+        <p className='flex h-5 items-baseline gap-2'>
+          <span
+            className='inline-block w-24 text-end font-mono text-xs font-medium tracking-[0.08em] uppercase'
+            dir='ltr'
+          >
             {state}
           </span>
           <span className='text-muted-foreground text-xs'>
@@ -109,7 +194,9 @@ export function OrbStates() {
               <div className='size-16 @min-[540px]:size-20'>
                 <Orb agentState={value} seed={3} />
               </div>
-              <span className='text-muted-foreground max-w-full truncate text-xs'>{value}</span>
+              <span className='text-muted-foreground max-w-full truncate font-mono text-[10px] tracking-[0.06em] uppercase'>
+                {value}
+              </span>
             </div>
           ))}
         </div>
@@ -172,7 +259,7 @@ export function OrbLive() {
       <button
         type='button'
         onClick={() => setActive((value) => !value)}
-        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold'
+        className='bg-primary text-primary-foreground inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold transition-transform duration-150 active:scale-[0.97]'
       >
         {active ? 'Stop microphone' : 'Start microphone'}
       </button>
@@ -202,8 +289,10 @@ export function OrbVolume() {
       <div className='size-44'>
         <Orb agentState='listening' inputVolume={input} outputVolume={output} seed={3} />
       </div>
-      <div className='grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2 text-xs'>
-        <span className='text-muted-foreground'>input</span>
+      <div className='grid w-full grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-2.5 text-xs'>
+        <span className='text-muted-foreground font-mono text-[10px] tracking-[0.08em] uppercase'>
+          input
+        </span>
         <input
           type='range'
           min={0}
@@ -214,10 +303,12 @@ export function OrbVolume() {
           onChange={(event) => setInput(Number(event.target.value))}
           className='accent-primary h-1.5 w-full'
         />
-        <span className='text-muted-foreground w-10 text-end tabular-nums' dir='ltr'>
+        <span className='text-muted-foreground w-10 text-end font-mono tabular-nums' dir='ltr'>
           {input.toFixed(2)}
         </span>
-        <span className='text-muted-foreground'>output</span>
+        <span className='text-muted-foreground font-mono text-[10px] tracking-[0.08em] uppercase'>
+          output
+        </span>
         <input
           type='range'
           min={0}
@@ -228,7 +319,7 @@ export function OrbVolume() {
           onChange={(event) => setOutput(Number(event.target.value))}
           className='accent-primary h-1.5 w-full'
         />
-        <span className='text-muted-foreground w-10 text-end tabular-nums' dir='ltr'>
+        <span className='text-muted-foreground w-10 text-end font-mono tabular-nums' dir='ltr'>
           {output.toFixed(2)}
         </span>
       </div>
@@ -250,24 +341,30 @@ export function OrbColors() {
     <div className='flex w-full max-w-2xl flex-wrap items-end justify-center gap-x-6 gap-y-5'>
       <div className='flex flex-col items-center gap-2'>
         <div className='size-24 sm:size-28'>
-          <Orb agentState='speaking' seed={5} />
+          <Orb agentState='speaking' outputVolume={0.35} seed={5} />
         </div>
-        <span className='text-muted-foreground text-xs'>theme defaults</span>
+        <span className='text-muted-foreground font-mono text-[10px] tracking-[0.06em] uppercase'>
+          theme defaults
+        </span>
       </div>
       <div className='flex flex-col items-center gap-2'>
         <div className='size-24 sm:size-28'>
-          <Orb agentState='speaking' seed={5} colors={['#7c3aed', '#0ea5e9']} />
+          <Orb agentState='speaking' outputVolume={0.35} seed={5} colors={['#7c3aed', '#0ea5e9']} />
         </div>
-        <span className='text-muted-foreground text-xs'>colors prop</span>
+        <span className='text-muted-foreground font-mono text-[10px] tracking-[0.06em] uppercase'>
+          colors prop
+        </span>
       </div>
       <div className='flex flex-col items-center gap-2'>
         <div
           className='size-24 sm:size-28'
           style={{ ['--orb-color-a' as string]: '#e11d48', ['--orb-color-b' as string]: '#f59e0b' }}
         >
-          <Orb agentState='speaking' seed={5} />
+          <Orb agentState='speaking' outputVolume={0.35} seed={5} />
         </div>
-        <span className='text-muted-foreground text-xs'>CSS variables</span>
+        <span className='text-muted-foreground font-mono text-[10px] tracking-[0.06em] uppercase'>
+          CSS variables
+        </span>
       </div>
       <div className='flex flex-col items-center gap-2'>
         <div
@@ -277,10 +374,41 @@ export function OrbColors() {
             ['--orb-color-b' as string]: 'var(--ring)'
           }}
         >
-          <Orb agentState='speaking' seed={5} />
+          <Orb agentState='speaking' outputVolume={0.35} seed={5} />
         </div>
-        <span className='text-muted-foreground text-xs'>semantic tokens</span>
+        <span className='text-muted-foreground font-mono text-[10px] tracking-[0.06em] uppercase'>
+          semantic tokens
+        </span>
       </div>
+    </div>
+  );
+}
+
+/**
+ * One organism at every scale: the same speaking state rendered from hero
+ * size down to pip size. Small sizes are the audit, not an apology — the
+ * halo pulls in, the glint steps back, and the silhouette carries the state
+ * because identity lives in shape and rhythm, never in surface detail.
+ */
+export function OrbSizes() {
+  const sizes: Array<{ px: number; note: string }> = [
+    { px: 128, note: 'hero' },
+    { px: 64, note: 'card' },
+    { px: 32, note: 'pip' },
+    { px: 20, note: 'inline' }
+  ];
+  return (
+    <div className='flex w-full max-w-2xl flex-wrap items-end justify-center gap-x-8 gap-y-5'>
+      {sizes.map(({ px, note }) => (
+        <div key={px} className='flex flex-col items-center gap-2'>
+          <div style={{ width: px, height: px }}>
+            <Orb agentState='speaking' outputVolume={0.4} seed={5} />
+          </div>
+          <span className='text-muted-foreground font-mono text-[10px] tracking-[0.06em] uppercase'>
+            {px}px · {note}
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

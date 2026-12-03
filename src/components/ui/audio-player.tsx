@@ -11,7 +11,8 @@ import {
   type HTMLAttributes,
   type ReactNode
 } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Check, ChevronDown, Pause, Play } from 'lucide-react';
+import { Select as SelectPrimitive } from '@base-ui/react/select';
 
 import { cn } from '@/lib/utils';
 import { clamp01, clampValue, formatClock, formatTimePosition } from '@/lib/voice-core';
@@ -84,6 +85,79 @@ interface AudioPlayerContextValue {
   /** Subscribe a per-frame ticker: fn(currentTime, duration). Unsubscribe on return. */
   subscribe: (ticker: (time: number, duration: number) => void) => () => void;
 }
+
+/**
+ * The colocated CSS: transport choreography that utilities cannot express.
+ *
+ * - The press sentence is per-property asymmetric: background-color snaps in
+ *   fast on hover (100ms) and settles out slow (150ms), while scale presses
+ *   in fast (110ms) and releases slow (200ms) — rest/hover/press/release
+ *   reading as one continuous physical gesture, per the polish contract.
+ *   One transition-duration for everything cannot express the split, so the
+ *   pairs live here. All on the canonical ease cubic-bezier(0.22,1,0.36,1).
+ * - The buffering spinner carries its own enter/exit: the play/pause morph
+ *   crossfades with it instead of the spinner hard-cutting over dead icons.
+ *   Animation binds only while buffering — constant motion exists only where
+ *   it is seen.
+ * - The waveform wipe edge: a 1.5px solid-primary leading edge composited
+ *   INTO the tint gradient. DOM borders cannot do this (a 0-width fill would
+ *   still show its border as a sliver at position zero, and a full-width
+ *   border overflows the track end). One gradient, one edge, DPR-crisp.
+ * - The speed menu's chevron disclosure: 180° on open. Spinning glyphs
+ *   always rotate on the same axis in both writing directions — no mirror.
+ * - Reduced motion: the press scale disappears entirely (transforms carry
+ *   no information here), while colors and the morph crossfade keep their
+ *   fast, quiet choreography — nothing reads as frozen.
+ */
+const AUDIO_PLAYER_CSS = `
+[data-slot='audio-player-button'],
+[data-slot='audio-player-mute'],
+[data-slot='audio-player-speed'] {
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='audio-player-button']:hover,
+[data-slot='audio-player-mute']:hover,
+[data-slot='audio-player-speed']:hover {
+  transition:
+    background-color 100ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 100ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='audio-player-button']:active,
+[data-slot='audio-player-mute']:active,
+[data-slot='audio-player-speed']:active,
+[data-slot='audio-player-speed'][data-pressed] {
+  scale: 0.96;
+  transition:
+    background-color 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 110ms cubic-bezier(0.22, 1, 0.36, 1),
+    scale 110ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='audio-player-button'],
+  [data-slot='audio-player-mute'],
+  [data-slot='audio-player-speed'] {
+    scale: 1 !important;
+  }
+  [data-slot='audio-player-spinner'] {
+    animation-duration: 1.5s;
+  }
+}
+[data-slot='audio-player-speed-chevron'] svg {
+  transition: rotate 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='audio-player-speed'][data-popup-open] [data-slot='audio-player-speed-chevron'] svg {
+  rotate: 180deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='audio-player-speed-chevron'] svg {
+    transition: none;
+  }
+}
+`;
 
 const AudioPlayerContext = createContext<AudioPlayerContextValue | null>(null);
 
@@ -423,6 +497,11 @@ export function AudioPlayer({
 
   return (
     <AudioPlayerContext.Provider value={context}>
+      {/* href/precedence dedupes identical blocks across instances (React 19):
+          one style element per page no matter how many players compose. */}
+      <style href='audio-player' precedence='default'>
+        {AUDIO_PLAYER_CSS}
+      </style>
       <div
         data-slot='audio-player'
         data-playing={playing || undefined}
@@ -493,7 +572,9 @@ function useImperativePlayhead(
     progress: HTMLElement | null;
     thumb: HTMLElement | null;
     track: HTMLElement | null;
-  }>({ progress: null, thumb: null, track: null });
+    overlay: HTMLElement | null;
+    edge: HTMLElement | null;
+  }>({ progress: null, thumb: null, track: null, overlay: null, edge: null });
   const [committed, setCommitted] = useState(0);
 
   const writePlayhead = (now: number, durationValue: number) => {
@@ -501,7 +582,9 @@ function useImperativePlayhead(
     if (!root) return;
     const slots = slotsRef.current;
     // Slot nodes are stable for the composition's lifetime; re-resolve only
-    // when missing or disconnected (custom children can swap them).
+    // when missing or disconnected (custom children can swap them). The
+    // karaoke overlay and its edge ride the same write path: one imperatively
+    // painted position, never two truths.
     if (!slots.progress?.isConnected) {
       slots.progress = root.querySelector('[data-slot=scrub-bar-progress]');
     }
@@ -511,10 +594,26 @@ function useImperativePlayhead(
     if (!slots.track?.isConnected) {
       slots.track = root.querySelector('[data-slot=scrub-bar-track]');
     }
+    if (!slots.overlay?.isConnected) {
+      slots.overlay = root.querySelector('[data-slot=audio-player-wipe-overlay]');
+    }
+    if (!slots.edge?.isConnected) {
+      slots.edge = root.querySelector('[data-slot=audio-player-wipe-edge]');
+    }
     const ratio = clamp01(now / Math.max(durationValue, 0.01));
     const percent = `${ratio * 100}%`;
     if (slots.progress) slots.progress.style.width = percent;
     if (slots.thumb) slots.thumb.style.left = percent;
+    if (slots.overlay) {
+      slots.overlay.style.clipPath = `inset(0 ${((1 - ratio) * 100).toFixed(3)}% 0 0)`;
+    }
+    if (slots.edge) {
+      slots.edge.style.left = `${(ratio * 100).toFixed(3)}%`;
+      // At the extremes the line would overhang the surface: it fades rather
+      // than sticking out past the first or last bar — the boundary truth is
+      // already carried by the wipe itself there.
+      slots.edge.style.opacity = ratio <= 0.002 || ratio >= 0.998 ? '0' : '1';
+    }
     if (slots.track) {
       slots.track.setAttribute('aria-valuenow', now.toFixed(2));
       slots.track.setAttribute('aria-valuetext', formatRef.current(now, durationValue));
@@ -613,26 +712,26 @@ export function AudioPlayerButton({
   // The spinner means "you asked for sound and it isn't here yet": buffering
   // against playback intent, exactly the state the pump computes.
   const loading = buffering && !error;
-  const content =
+  const custom =
     typeof children === 'function'
       ? children({ playing, buffering: loading, error: error !== null })
-      : (children ??
-        (playing ? (
-          <Pause className='size-4' fill='currentColor' aria-hidden='true' />
-        ) : (
-          <Play className='size-4' fill='currentColor' aria-hidden='true' />
-        )));
+      : children;
   return (
     <button
       type='button'
       data-slot='audio-player-button'
       data-playing={playing || undefined}
       data-buffering={loading || undefined}
+      data-error={error ? true : undefined}
       aria-label={playing ? 'Pause' : 'Play'}
       aria-pressed={playing}
       aria-busy={loading || undefined}
       className={cn(
-        'relative inline-flex size-9 items-center justify-center rounded-full transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50',
+        // shrink-0 is load-bearing, not hygiene: transport buttons are fixed
+        // chrome, and without it a greedy flexible sibling (the waveform's
+        // min-content) compresses the button to zero width inside narrow
+        // rows — the play control vanishing exactly where space is tightest.
+        'relative inline-flex size-9 shrink-0 items-center justify-center rounded-full hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
         // A 36px circle is the right visual size for a transport, but a finger
         // is not 36px: the hit area extends 2px past the box in every direction
         // (40px effective) via the pseudo-element — the same invisible-growth
@@ -647,25 +746,74 @@ export function AudioPlayerButton({
       }}
       {...props}
     >
+      {custom !== undefined ? (
+        // A consumer-provided face owns the morph; the spinner still fades
+        // over it while buffering — the custom content is not expected to
+        // know the network's state.
+        <span
+          aria-hidden='true'
+          className={cn(
+            'inline-flex items-center justify-center transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+            loading ? 'scale-[0.6] opacity-0' : 'scale-100 opacity-100'
+          )}
+        >
+          {custom}
+        </span>
+      ) : (
+        // The default face is a composed morph, not a swap: play and pause
+        // are two glyphs sharing one center, each crossfading through a
+        // mid-scale so neither pops. Forward-in-time is physical right in
+        // every locale — media direction never mirrors, so no rtl inversion
+        // and no logical properties anywhere in the glyph geometry.
+        <>
+          <span
+            aria-hidden='true'
+            className={cn(
+              'absolute inset-0 flex items-center justify-center transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              playing || loading ? 'scale-[0.55] opacity-0' : 'scale-100 opacity-100'
+            )}
+          >
+            {/* Optical centering: a triangle's visual center sits right of
+                its box center (verified at 3× on both faces — the math
+                center reads as leaning backwards). The correction is a
+                PHYSICAL translate, never logical padding: it must not flip
+                in RTL, because the glyph itself never flips. */}
+            <Play className='size-4 translate-x-[0.5px] fill-current' />
+          </span>
+          <span
+            aria-hidden='true'
+            className={cn(
+              'absolute inset-0 flex items-center justify-center transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              playing && !loading ? 'scale-100 opacity-100' : 'scale-[0.55] opacity-0'
+            )}
+          >
+            <Pause className='size-4 fill-current' />
+          </span>
+        </>
+      )}
+      {/* The spinner is always mounted — a hard-mount swap would pop over
+          the dead icons mid-morph. It enters and exits on the same 150ms
+          scale/opacity pair as the glyphs, so buffering reads as one
+          continuous handoff: glyph shrinks away, spinner grows into place. */}
       <span
         aria-hidden='true'
         className={cn(
-          'inline-flex items-center justify-center transition-opacity',
-          loading && 'opacity-0'
+          'absolute inset-0 flex items-center justify-center transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+          loading ? 'scale-100 opacity-100' : 'scale-[0.7] opacity-0'
         )}
       >
-        {content}
+        {/* currentColor throughout: the button may carry any fill (primary,
+            outline, ghost) and the spinner belongs to its text color. The
+            animation binds only while buffering — invisible spinning is
+            paint cost for zero pixels. */}
+        <span
+          data-slot='audio-player-spinner'
+          className={cn(
+            'size-3.5 rounded-full border-2 border-current/20 border-t-current',
+            loading && 'animate-spin'
+          )}
+        />
       </span>
-      {loading ? (
-        <span className='absolute inset-0 flex items-center justify-center' aria-hidden='true'>
-          {/* currentColor throughout: the button may carry any fill (primary,
-              outline, ghost) and the spinner belongs to its text color. */}
-          <span
-            data-slot='audio-player-spinner'
-            className='size-3.5 animate-spin rounded-full border-2 border-current/20 border-t-current motion-reduce:animate-none motion-reduce:opacity-60'
-          />
-        </span>
-      ) : null}
     </button>
   );
 }
@@ -719,7 +867,9 @@ export function AudioPlayerProgress({
     <div
       data-slot='audio-player-progress'
       ref={rootRef}
-      className={cn('flex-1', className)}
+      // min-w-0: the track is the greedy sibling by design — it must give
+      // width back before the fixed transport chrome ever yields a pixel.
+      className={cn('min-w-0 flex-1', className)}
       {...props}
     >
       <ScrubBar
@@ -797,7 +947,7 @@ export function AudioPlayerWaveformProgress({
     <div
       data-slot='audio-player-waveform-progress'
       ref={rootRef}
-      className={cn('flex-1', className)}
+      className={cn('min-w-0 flex-1', className)}
       {...props}
     >
       <ScrubBar
@@ -824,20 +974,55 @@ export function AudioPlayerWaveformProgress({
           onKeyDownCapture={handleTrackKeyCapture}
         >
           <div className='pointer-events-none relative' style={{ height }}>
-            <Waveform
-              data={peaks}
-              height='100%'
-              fadeEdges={false}
-              className='text-muted-foreground'
+            {/* The karaoke sentence, shared with the waveform family: the
+                same bars twice — the base dimmed to a third of its light,
+                the overlay at full strength clipped imperatively to the
+                played fraction by the pump. Played reads as light, unplayed
+                recedes; the value separation carries in both themes without
+                a drop of color noise. Both layers fill the same box with
+                identical geometry, so bars align exactly. */}
+            {/* h-full is load-bearing: the percentage height chain is
+                wrapper (fixed px) → this div (100%) → waveform (100%).
+                Without it the waveform resolves 100% against an auto-height
+                parent and escapes the surface entirely. */}
+            <div className='h-full opacity-40'>
+              <Waveform
+                data={peaks}
+                height='100%'
+                fadeEdges={false}
+                className='text-foreground'
+              />
+            </div>
+            <div
+              data-slot='audio-player-wipe-overlay'
+              aria-hidden='true'
+              className='absolute inset-0'
+              style={{ clipPath: 'inset(0 100% 0 0)' }}
+            >
+              <Waveform
+                data={peaks}
+                height='100%'
+                fadeEdges={false}
+                className='text-foreground'
+              />
+            </div>
+            {/* The playhead: a hairline of primary ink riding the wipe
+                boundary, imperatively positioned with the clip. It fades at
+                the extremes rather than overhanging the surface. The bar at
+                the boundary is sliced mid-stride — honest: playback does
+                not quantize to bars. */}
+            <div
+              data-slot='audio-player-wipe-edge'
+              aria-hidden='true'
+              className='absolute inset-y-0 w-[2px] -translate-x-1/2 rounded-full bg-primary opacity-0'
+              style={{ left: '0%' }}
             />
-            {/* The fill overlays the full waveform height, so it opts out of
-                the rail centering the base classes carry: inset-y-0 replaces
-                top-1/2, h-auto replaces h-1, and translate-y-0 cancels the
-                -translate-y-1/2 that would drag a full-height fill halfway
-                off the top. The thumb keeps the base centering — the inner
-                div is the positioning context, so the dot sits mid-waveform. */}
-            <ScrubBarProgress className='bg-primary/25 inset-y-0 h-auto translate-y-0' />
-            <ScrubBarThumb />
+            {/* The resting thumb dot is removed entirely: the wipe edge is
+                the position truth, and a small square sitting on the first
+                bar at rest was clutter. The dot still scales in under
+                hover/focus/drag as the grab handle the gesture needs —
+                scale-0 suppresses only its resting state. */}
+            <ScrubBarThumb className='scale-0' />
           </div>
         </ScrubBarTrack>
       </ScrubBar>
@@ -868,9 +1053,15 @@ export function AudioPlayerTime({
   useEffect(() => {
     return player.subscribe((now, durationValue) => {
       if (!spanRef.current) return;
-      spanRef.current.textContent = showRemaining
-        ? `-${format(Math.max(0, durationValue - now))}`
-        : format(now);
+      // Unknown duration is honest, not mathematical: a remaining count of
+      // "-0:00" would lie about knowing the length. --:-- is the instrument
+      // answer, same as the duration readout's.
+      if (showRemaining) {
+        spanRef.current.textContent =
+          durationValue > 0 ? `-${format(Math.max(0, durationValue - now))}` : '--:--';
+      } else {
+        spanRef.current.textContent = format(now);
+      }
     });
   }, [player, format, showRemaining]);
 
@@ -879,10 +1070,17 @@ export function AudioPlayerTime({
       data-slot='audio-player-time'
       ref={spanRef}
       dir='ltr'
-      className={cn('text-xs text-muted-foreground tabular-nums', className)}
+      className={cn(
+        // Instrument readouts are mono first and tabular second: digits are
+        // what the readout IS, and mono digits never jitter sideways as the
+        // count advances — tabular-nums is belt for fonts whose default
+        // figures are proportional.
+        'font-mono text-xs text-muted-foreground tabular-nums',
+        className
+      )}
       {...props}
     >
-      {showRemaining && player.duration > 0 ? `-${format(player.duration)}` : format(0)}
+      {showRemaining ? (player.duration > 0 ? `-${format(player.duration)}` : '--:--') : format(0)}
     </span>
   );
 }
@@ -897,7 +1095,7 @@ export function AudioPlayerDuration({
     <span
       data-slot='audio-player-duration'
       dir='ltr'
-      className={cn('text-xs text-muted-foreground tabular-nums', className)}
+      className={cn('font-mono text-xs text-muted-foreground tabular-nums', className)}
       {...props}
     >
       {duration > 0 ? format(duration) : '--:--'}
@@ -909,50 +1107,130 @@ export function AudioPlayerDuration({
 /* Rate and volume                                                           */
 /* ------------------------------------------------------------------------ */
 
-export interface AudioPlayerSpeedProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface AudioPlayerSpeedProps extends Omit<
+  SelectPrimitive.Trigger.Props,
+  'children'
+> {
   speeds?: readonly number[];
+  children?: ReactNode;
+}
+
+/** The human label of a rate — "0.5x", "1x", "1.25x" — never FP-noise. */
+function speedLabel(rate: number): string {
+  return `${Math.round(rate * 100) / 100}x`;
 }
 
 /**
- * Cycles playback rates. Rates off the menu (set imperatively) still cycle
- * sanely: the next rate is the smallest speed above the current one, so a
- * 1.1x rate steps to 1.25x rather than teleporting to the list head.
- * The rate is physical too: label always dir=ltr.
+ * The playback-rate menu. A compact pill showing the CURRENT rate honestly —
+ * even one set imperatively off-menu — opening a menu whose check sits on
+ * the true value. Rates off the menu surface as a temporary extra item, so
+ * the current-value display never lies and the check never disappears into
+ * nothing. Selection is instant-composed: the popup closes on the canonical
+ * ease and the rate is live before the motion finishes. The chevron is the
+ * disclosure affordance: it rotates on open, never mirrors — spinning
+ * glyphs rotate on the same axis in both writing directions. The label is
+ * physical: rate digits run left-to-right in every locale, dir=ltr.
  */
 export function AudioPlayerSpeed({
   speeds = [0.5, 1, 1.25, 1.5, 2],
   className,
   children,
-  onClick,
   ...props
 }: AudioPlayerSpeedProps) {
   const { playbackRate, setPlaybackRate } = useAudioPlayer('AudioPlayerSpeed');
+  // One decimal-fingerprinted set: a rate arrives off-menu (imperative
+  // setPlaybackRate, a clamped consumer value) and the menu must still tell
+  // the truth — the extra item exists so the check and the trigger can.
+  const ordered = useMemo(() => {
+    const known = speeds.toSorted((a, b) => a - b);
+    if (known.some((speed) => Math.abs(speed - playbackRate) < 0.001)) return known;
+    return [...known, playbackRate].toSorted((a, b) => a - b);
+  }, [speeds, playbackRate]);
+  const items = useMemo(
+    () => ordered.map((speed) => ({ value: String(speed), label: speedLabel(speed) })),
+    [ordered]
+  );
   return (
-    <button
-      type='button'
-      data-slot='audio-player-speed'
-      aria-label={`Playback speed: ${playbackRate}x. Activate to change.`}
-      dir='ltr'
-      className={cn(
-        'relative inline-flex h-7 items-center justify-center rounded-md px-2 text-xs font-medium tabular-nums transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
-        // The pill reads compact at 28px tall, but the press zone is not: the
-        // hit area extends past the box (≥40px tall, ≥37px wide at the default
-        // one-digit label) via the pseudo-element — see ScrubBarTrack's rail
-        // for the same invisible-growth idiom. Only the grab zone grows.
-        'before:absolute before:inset-x-[-4px] before:inset-y-[-6px] before:rounded-lg before:content-[""]',
-        className
-      )}
-      onClick={(event) => {
-        onClick?.(event);
-        if (event.defaultPrevented) return;
-        const ordered = speeds.toSorted((a, b) => a - b);
-        const next = ordered.find((speed) => speed > playbackRate + 0.001) ?? ordered[0] ?? 1;
-        setPlaybackRate(next);
+    <SelectPrimitive.Root
+      items={items}
+      value={String(playbackRate)}
+      onValueChange={(next) => {
+        const rate = Number(next);
+        if (Number.isFinite(rate) && Math.abs(rate - playbackRate) > 0.0001) {
+          setPlaybackRate(rate);
+        }
       }}
-      {...props}
     >
-      {children ?? `${playbackRate}x`}
-    </button>
+      <SelectPrimitive.Trigger
+        data-slot='audio-player-speed'
+        aria-label={`Playback speed, currently ${speedLabel(playbackRate)}`}
+        dir='ltr'
+        className={cn(
+          // shrink-0: fixed chrome yields to nothing — same contract as the
+          // play and mute buttons.
+          'relative inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md ps-2 pe-1.5 font-mono text-xs font-medium tabular-nums hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none data-disabled:pointer-events-none data-disabled:opacity-50',
+          // The pill reads compact at 28px tall, but the press zone is not: the
+          // hit area extends past the box (≥40px tall, ≥37px wide at the default
+          // one-digit label) via the pseudo-element — see ScrubBarTrack's rail
+          // for the same invisible-growth idiom. Only the grab zone grows.
+          'before:absolute before:inset-x-[-4px] before:inset-y-[-6px] before:rounded-lg before:content-[""]',
+          className
+        )}
+        {...props}
+      >
+        {children ?? speedLabel(playbackRate)}
+        <span data-slot='audio-player-speed-chevron' className='inline-flex items-center'>
+          <ChevronDown className='size-3 text-muted-foreground' aria-hidden='true' />
+        </span>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Positioner
+          side='top'
+          sideOffset={6}
+          align='end'
+          collisionPadding={8}
+          className='z-50 outline-none'
+        >
+          <SelectPrimitive.Popup
+            data-slot='audio-player-speed-menu'
+            dir='ltr'
+            className={cn(
+              // The disclosure sentence: open 200ms, close 120ms, canonical
+              // ease — inverse-paired like every disclosure in the library.
+              // Scale originates from the trigger edge (the menu opens
+              // upward, so growth radiates from its bottom corner). The
+              // transition MUST name `scale`, not `transform`: Tailwind v4
+              // writes scale-95 as the standalone `scale` property, and
+              // `transition-[transform,…]` silently drops it.
+              'min-w-[4.5rem] origin-bottom rounded-lg border border-border bg-popover p-1 font-mono text-popover-foreground shadow-md',
+              'transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-ending-style:duration-[120ms]',
+              'data-starting-style:scale-95 data-starting-style:opacity-0 data-ending-style:scale-95 data-ending-style:opacity-0',
+              'motion-reduce:transition-none'
+            )}
+          >
+            {items.map((item) => (
+              <SelectPrimitive.Item
+                key={item.value}
+                value={item.value}
+                // Selection is instant: highlight and press get no travel,
+                // because a chosen rate is a fact, not a position. Digits
+                // share one column across rows (tabular mono), the check
+                // rides the inline end, and rows read as one instrument
+                // strip — not a mini settings panel.
+                className='relative flex h-7 cursor-pointer items-center rounded-md ps-2 pe-7 text-xs outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50'
+              >
+                <SelectPrimitive.ItemText className='tabular-nums'>
+                  {item.label}
+                </SelectPrimitive.ItemText>
+                <SelectPrimitive.ItemIndicator className='absolute end-1.5 flex size-3.5 items-center justify-center'>
+                  <Check className='size-3.5' aria-hidden='true' />
+                </SelectPrimitive.ItemIndicator>
+              </SelectPrimitive.Item>
+            ))}
+          </SelectPrimitive.Popup>
+        </SelectPrimitive.Positioner>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
   );
 }
 
@@ -980,7 +1258,7 @@ export interface AudioPlayerMuteButtonProps extends Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
   'children'
 > {
-  children?: ReactNode | ((state: { muted: boolean }) => ReactNode);
+  children?: ReactNode | ((state: { muted: boolean; volume: number }) => ReactNode);
 }
 
 export function AudioPlayerMuteButton({
@@ -998,7 +1276,9 @@ export function AudioPlayerMuteButton({
       aria-label={silent ? 'Unmute' : 'Mute'}
       aria-pressed={silent}
       className={cn(
-        'relative inline-flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        // shrink-0: the mute control is fixed chrome; flexible siblings must
+        // never compress it away (see the play button for the full argument).
+        'relative inline-flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
         // 32px is the right visual weight beside a slim volume rail; the press
         // zone is not: the hit area extends 4px past the box in every direction
         // (40px effective) via the pseudo-element — the invisible-growth idiom
@@ -1012,7 +1292,7 @@ export function AudioPlayerMuteButton({
       }}
       {...props}
     >
-      {typeof children === 'function' ? children({ muted: silent }) : children}
+      {typeof children === 'function' ? children({ muted: silent, volume }) : children}
     </button>
   );
 }
@@ -1079,7 +1359,12 @@ export function AudioPlayerVolumeSlider({
         >
           <ScrubBarRail />
           <ScrubBarProgress />
-          <ScrubBarThumb className='size-2.5 border' />
+          {/* A small thumb for a small rail — size-2.5 with a single border
+              ring. The rail grows on hover like every scrub surface, but
+              the dot must not: it sits at the rail's end half the time, and
+              a growing dot reads as a stray square overhanging the track
+              (scale-100 inherits the studio bloom; scale-75 keeps it a dot). */}
+          <ScrubBarThumb className='size-2.5 scale-75 border pointer-fine:group-hover/track:scale-75 group-focus-visible/track:scale-75 group-data-[dragging=true]/track:scale-75' />
         </ScrubBarTrack>
       </ScrubBar>
     </div>

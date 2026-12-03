@@ -12,6 +12,7 @@ import {
   type HTMLAttributes,
   type ReactNode
 } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowDown } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
@@ -108,14 +109,108 @@ function innerScrollableConsumingWheel(
   return null;
 }
 
+/**
+ * The colocated stylesheet — the one mechanism utilities cannot express:
+ * edge fades that are honest about scroll position.
+ *
+ * SCROLL FADES AS INFORMATION. An edge fades ONLY while content continues
+ * past it: the fade is a scrollbar substitute that never lies. The mask is
+ * a four-stop approximation of an ease rather than a straight line — a
+ * linear ramp dies away too late and reads as a grey band laid over legible
+ * text. The structure NEVER changes: one gradient carries both ends, driven
+ * by two @property-registered lengths, so state transitions INTERPOLATE —
+ * the fade arrives and leaves as a 180ms/240ms asymmetric pair on the
+ * canonical ease instead of snapping in and out of existence. (Appear is
+ * the fast answer — content continues, the scroll surface says so at once;
+ * disappear is the slow settle, because reaching an edge is a resolution,
+ * not a command.) Stops collapse harmlessly at 0px — at a degenerate length
+ * the whole ramp ties at one position and the final opaque stop wins,
+ * which is exactly the unfaded state.
+ *
+ * Engine notes:
+ * - @property registration is what makes the lengths animatable; in a
+ *   browser without it the fades still render, they just swap instantly.
+ * - The state is data (data-fade on the scroller); CSS does all the
+ *   reacting. JavaScript never touches a style or a pixel here.
+ * - The mask also dims the gutter scrollbar at the extremes — correct,
+ *   because the scrollbar's dead zones are exactly where the fade lives.
+ * - Reduced motion kills the interpolation but not the mask: the fade is
+ *   positional information, not decoration — it stays, static.
+ * - 32px, not the studio panel's 52px: chat rows are short and a deep ramp
+ *   would eat a full bubble edge. 32px reads as "content continues" without
+ *   ever lying over more than the first line of a row.
+ */
+const CONVERSATION_CSS = `
+@property --conversation-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@property --conversation-fade-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+[data-slot='conversation-scroller'] {
+  --conversation-fade-top: 0px;
+  --conversation-fade-bottom: 0px;
+  mask-image:
+    linear-gradient(
+      to bottom,
+      transparent 0px,
+      rgba(0, 0, 0, 0.14) calc(var(--conversation-fade-top) * 0.12),
+      rgba(0, 0, 0, 0.46) calc(var(--conversation-fade-top) * 0.3),
+      rgba(0, 0, 0, 0.86) calc(var(--conversation-fade-top) * 0.62),
+      #000 var(--conversation-fade-top),
+      #000 calc(100% - var(--conversation-fade-bottom)),
+      rgba(0, 0, 0, 0.86) calc(100% - var(--conversation-fade-bottom) * 0.62),
+      rgba(0, 0, 0, 0.46) calc(100% - var(--conversation-fade-bottom) * 0.3),
+      rgba(0, 0, 0, 0.14) calc(100% - var(--conversation-fade-bottom) * 0.12),
+      transparent 100%
+    );
+  /* The asymmetric inverse pair, inverted: the base duration is the settle
+     OUT (an edge reached), state rules override to the faster answer IN
+     (content continues). Same-duration-everywhere would read mechanical. */
+  transition:
+    --conversation-fade-top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    --conversation-fade-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-slot='conversation-scroller'][data-fade='top'],
+[data-slot='conversation-scroller'][data-fade='both'] {
+  --conversation-fade-top: 32px;
+}
+[data-slot='conversation-scroller'][data-fade='bottom'],
+[data-slot='conversation-scroller'][data-fade='both'] {
+  --conversation-fade-bottom: 32px;
+}
+[data-slot='conversation-scroller'][data-fade='top'],
+[data-slot='conversation-scroller'][data-fade='bottom'],
+[data-slot='conversation-scroller'][data-fade='both'] {
+  transition:
+    --conversation-fade-top 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    --conversation-fade-bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='conversation-scroller'] {
+    transition: none;
+  }
+}
+`;
+
 interface ConversationContextValue {
   following: boolean;
   scrollToBottom: () => void;
+  /** The overlay element the scroll button portals into — a sibling of the
+      scroller, NOT inside it: the scroller carries the edge-fade mask, and
+      anything inside it would be masked off at the very bottom edge where
+      the button floats. */
+  overlayHost: HTMLDivElement | null;
 }
 
 const ConversationContext = createContext<ConversationContextValue>({
   following: true,
-  scrollToBottom: () => undefined
+  scrollToBottom: () => undefined,
+  overlayHost: null
 });
 
 export interface ConversationProps extends HTMLAttributes<HTMLDivElement> {
@@ -123,6 +218,23 @@ export interface ConversationProps extends HTMLAttributes<HTMLDivElement> {
   label?: string;
 }
 
+/**
+ * The root is the visual box (border, radius, height — the consumer's
+ * className lands here) and the scroll region is its absolute-fill child.
+ * The split exists for two reasons:
+ *
+ * - Edge fades are a MASK on the scroller, and a mask clips its whole
+ *   subtree — including the jump pill, which floats exactly where the
+ *   bottom fade lives. So the pill portals OUT of the scroller into the
+ *   overlay layer, where it rides above the fade unmasked. (The previous
+ *   sticky-inside-the-scroller trick also had the pill's positioning
+ *   translate fighting the base Button's active:translate-y-px — press
+ *   jumped the pill a full height. Both problems end with the same cut.)
+ * - The focus ring belongs to the visual box, not the scrolling layer: an
+ *   inset ring on the scroller is masked off at any faded edge. The ring
+ *   draws on the root via :has(), rounded correctly with the consumer's
+ *   radius, always fully visible.
+ */
 export function Conversation({
   label = 'Conversation',
   className,
@@ -131,6 +243,7 @@ export function Conversation({
   ...props
 }: ConversationProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const [overlayHost, setOverlayHost] = useState<HTMLDivElement | null>(null);
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(following);
   followingRef.current = following;
@@ -158,6 +271,19 @@ export function Conversation({
     if (!scroller) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: reduced ? 'auto' : 'smooth' });
+  }, []);
+
+  /** The fade edges recomputed from live geometry: an edge fades ONLY while
+      content continues past it, with 2px of slack against sub-pixel scroll
+      heights. Writes the data attribute at scroll frequency — never React
+      state — and the mask interpolation happens in the compositor. */
+  const updateFades = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const before = scroller.scrollTop > 2;
+    const more = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop > 2;
+    const next = more && before ? 'both' : more ? 'bottom' : before ? 'top' : 'none';
+    if (scroller.dataset.fade !== next) scroller.dataset.fade = next;
   }, []);
 
   /** Every upward gesture funnels here. Guards: no scrollable overflow means
@@ -297,6 +423,7 @@ export function Conversation({
       const scrollHeight = scroller.scrollHeight;
       const grew = scrollHeight > lastScrollHeightRef.current;
       lastScrollHeightRef.current = scrollHeight;
+      updateFades();
 
       // A live selection inside the log outranks follow: snapping now would
       // collapse it. The next mutation after the selection ends re-snaps.
@@ -355,7 +482,7 @@ export function Conversation({
       mutationObserver.disconnect();
       resizeObserver.disconnect();
     };
-  }, [snapToEnd, smoothToEnd]);
+  }, [snapToEnd, smoothToEnd, updateFades]);
 
   // First paint must already be at the end — a chat that flashes its oldest
   // message for one frame before jumping reads as broken. Layout effect, not
@@ -363,17 +490,19 @@ export function Conversation({
   // so this runs exactly once.
   useIsomorphicLayoutEffect(() => {
     if (followingRef.current) snapToEnd();
+    updateFades();
     // Direction inference reads deltas against this — seed it with the real
     // position, or the first broken-scroll delta is measured against zero.
     const scroller = scrollerRef.current;
     if (scroller) lastScrollTopRef.current = scroller.scrollTop;
-  }, [snapToEnd]);
+  }, [snapToEnd, updateFades]);
 
   const handleScroll = useStableCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     const scrollTop = scroller.scrollTop;
     const distance = scroller.scrollHeight - scrollTop - scroller.clientHeight;
+    updateFades();
 
     // The pending upward touch-drag intent consumes the first real upward
     // scroll movement: the drag has now demonstrably scrolled the log, so
@@ -426,31 +555,64 @@ export function Conversation({
   });
 
   const contextValue = useMemo<ConversationContextValue>(
-    () => ({ following, scrollToBottom: jumpToLatest }),
-    [following, jumpToLatest]
+    () => ({ following, scrollToBottom: jumpToLatest, overlayHost }),
+    [following, jumpToLatest, overlayHost]
   );
 
   return (
     <ConversationContext.Provider value={contextValue}>
       <div
         data-slot='conversation'
-        data-following={following || undefined}
-        role='log'
-        aria-label={label}
-        // Scrollable regions must be keyboard-focusable or keyboard users
-        // cannot scroll them at all — and the End key then reaches the end
-        // natively, no keymap required.
-        tabIndex={tabIndex}
-        ref={scrollerRef}
-        onScroll={handleScroll}
         className={cn(
-          'relative overflow-y-auto overscroll-contain outline-none',
-          'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset',
+          // The column flex is the sizing contract: a fixed-height consumer
+          // (h-80) gets a scroller that fills it exactly; an unconstrained
+          // consumer gets a content-height log; a max-h consumer gets a log
+          // that grows with content and starts scrolling at the cap — the
+          // constraint travels through the flex chain into the scrollbox.
+          'relative flex flex-col',
+          // The focus ring lives on the box, not the scrolling layer: an
+          // inset ring inside the scroller is masked off wherever an edge
+          // fade is active — a clipped focus ring is a broken promise. :has
+          // draws it here, radius-correct, always whole.
+          'has-[[data-slot=conversation-scroller]:focus-visible]:ring-3 has-[[data-slot=conversation-scroller]:focus-visible]:ring-ring/50',
           className
         )}
         {...props}
       >
-        {children}
+        <div
+          data-slot='conversation-scroller'
+          data-following={following || undefined}
+          role='log'
+          aria-label={label}
+          // Scrollable regions must be keyboard-focusable or keyboard users
+          // cannot scroll them at all — and the End key then reaches the end
+          // natively, no keymap required.
+          tabIndex={tabIndex}
+          ref={scrollerRef}
+          onScroll={handleScroll}
+          className={cn(
+            // grow WITHOUT basis-0: an auto-basis flex item keeps its
+            // content height in an unconstrained container (basis-0 would
+            // collapse it to zero there) while still filling a fixed-height
+            // one; min-h-0 lets it shrink below content height so the cap
+            // cases actually scroll.
+            'min-h-0 w-full grow overflow-y-auto overscroll-contain outline-none',
+            // Reserve the scrollbar strip from the start: without it, the
+            // first overflow mid-stream re-lays-out the whole thread 15px
+            // narrower — a horizontal jitter exactly when the eye is reading.
+            // On overlay-scrollbar platforms (macOS, mobile) this is a no-op.
+            '[scrollbar-gutter:stable]'
+          )}
+        >
+          {children}
+        </div>
+        {/* The overlay layer the jump pill portals into: a sibling of the
+            scroller, never masked by the edge fades, never intercepting a
+            pointer meant for the text beneath it. */}
+        <div ref={setOverlayHost} data-slot='conversation-overlay' className='pointer-events-none' />
+        <style href='tapra-conversation' precedence='tapra-registry'>
+          {CONVERSATION_CSS}
+        </style>
       </div>
     </ConversationContext.Provider>
   );
@@ -462,7 +624,7 @@ export function ConversationContent({ className, ...props }: ConversationContent
   return (
     <div
       data-slot='conversation-content'
-      className={cn('flex flex-col gap-4 px-4 py-4', className)}
+      className={cn('flex flex-col gap-4 px-4 py-5', className)}
       {...props}
     />
   );
@@ -478,24 +640,25 @@ export interface ConversationScrollButtonProps extends HTMLAttributes<HTMLDivEle
 /**
  * "Jump to latest", visible only while follow is broken.
  *
- * Positioning trick, because `absolute` inside a scroll container scrolls
- * away with the content it is meant to float over: a zero-height wrapper
- * sticks to the bottom edge (`sticky bottom-3`) without adding scrollable
- * height, and the pill rides above it on a negative translate. The flex
- * wrapper centers it horizontally — direction-invariant, unlike any
- * start/translate-X trick — so there is not one physical left/right anywhere
- * in this part.
+ * The pill portals into the conversation's overlay layer — a sibling of the
+ * scroller — because the scroller carries the edge-fade mask, and a mask
+ * clips its whole subtree: rendered inside, the pill would be half-faded
+ * exactly where it floats. The overlay also frees the positioning from the
+ * sticky-zero-height trick the mask used to require: plain absolute
+ * placement, direction-invariant centering, no positioning translate for
+ * the Button base's active:translate-y-px to fight (a press no longer
+ * jumps the pill a full height — that conflict was a defect).
  *
- * Entrance and exit are Web Animations API micro-animations (opacity + rise
- * + scale from 0.92 — never from nothing) so they need no keyframes in the
- * user's stylesheet: copy-paste purity. The entrance runs on mount; the exit
- * plays out BEFORE unmount — state stays mounted until `animation.finished`
- * — because a control that vanishes the instant it is clicked reads as a
- * glitch, not a dismissal. The exit is shorter and drops only 3px: softer
- * than the entrance, same direction of travel, ease-out both ways. The
- * positioning translate survives because Tailwind v4's translate/scale
- * utilities are individual CSS properties, independent of the `transform`
- * the animations write. Reduced motion gets the fades only.
+ * Entrance and exit are Web Animations API micro-animations so they need no
+ * keyframes in the user's stylesheet: copy-paste purity. The entrance is
+ * the slower, more deliberate half of the pair — 200ms rising 8px from a
+ * near-complete 0.94 scale, the canonical ease: the pill is an answer
+ * arriving. The exit is shorter and smaller — 120ms, a 2px drop and a fade
+ * — because dismissals should be softer than arrivals, same direction of
+ * travel. State stays mounted until `animation.finished` — a control that
+ * vanishes the instant it is clicked reads as a glitch, not a dismissal.
+ * Reduced motion gets the fades only: the positional information (where the
+ * end is) never depended on the rise.
  */
 export function ConversationScrollButton({
   label = 'Jump to latest',
@@ -503,7 +666,7 @@ export function ConversationScrollButton({
   children,
   ...props
 }: ConversationScrollButtonProps) {
-  const { following, scrollToBottom } = useContext(ConversationContext);
+  const { following, scrollToBottom, overlayHost } = useContext(ConversationContext);
   const buttonRef = useRef<HTMLButtonElement>(null);
   // Mounted-ness lags `following` by exactly the exit animation: the pill
   // enters when follow breaks, but only unmounts after its exit finishes.
@@ -520,40 +683,46 @@ export function ConversationScrollButton({
     if (!element) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!following) {
-      // Entrance: rise + settle from 0.92.
+      // Entrance: rise 8px + settle from 0.94 — an answer arriving, on the
+      // canonical ease at the open duration.
       const animation = element.animate(
         reduced
           ? [{ opacity: 0 }, { opacity: 1 }]
           : [
-              { opacity: 0, transform: 'translateY(6px) scale(0.92)' },
+              { opacity: 0, transform: 'translateY(8px) scale(0.94)' },
               { opacity: 1, transform: 'translateY(0px) scale(1)' }
             ],
-        { duration: reduced ? 120 : 180, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+        { duration: reduced ? 120 : 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
       );
       return () => animation.cancel();
     }
-    // Exit: shorter than the entrance, a smaller fixed drop — dismissals
-    // should be softer than arrivals. The unmount waits for the animation,
-    // and a cancellation (re-break mid-exit) correctly skips it.
+    // Exit: shorter and smaller than the entrance — dismissals are softer
+    // than arrivals. The unmount waits for the animation, and a cancellation
+    // (re-break mid-exit) correctly skips it.
     const animation = element.animate(
       reduced
         ? [{ opacity: 1 }, { opacity: 0 }]
         : [
             { opacity: 1, transform: 'translateY(0px) scale(1)' },
-            { opacity: 0, transform: 'translateY(3px) scale(0.95)' }
+            { opacity: 0, transform: 'translateY(2px) scale(0.97)' }
           ],
-      { duration: reduced ? 100 : 140, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+      { duration: reduced ? 100 : 120, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     );
     animation.finished.then(() => setRenderPill(false)).catch(() => undefined);
     return () => animation.cancel();
   }, [following, renderPill]);
 
-  return (
+  if (!overlayHost) return null;
+
+  return createPortal(
     <div
       data-slot='conversation-scroll-button'
       data-visible={!following || undefined}
       aria-hidden={following || undefined}
-      className={cn('sticky bottom-3 z-10 flex h-0 justify-center overflow-visible', className)}
+      className={cn(
+        'pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center',
+        className
+      )}
       {...props}
     >
       {renderPill && (
@@ -569,8 +738,9 @@ export function ConversationScrollButton({
             // jump just answered, and the End-key path stays one keystroke
             // away. Mouse users see nothing: focus-visible never triggers on
             // pointer input, and pointer focus never lands here to move.
+            const root = event.currentTarget.closest('[data-slot=conversation]');
+            const scroller = root?.querySelector('[data-slot=conversation-scroller]');
             const wrapper = event.currentTarget.closest('[data-slot=conversation-scroll-button]');
-            const scroller = event.currentTarget.closest('[data-slot=conversation]');
             if (wrapper?.contains(document.activeElement) && scroller instanceof HTMLElement) {
               scroller.focus();
             }
@@ -578,7 +748,14 @@ export function ConversationScrollButton({
           }}
           aria-label={label}
           tabIndex={following ? -1 : undefined}
-          className='border-border/60 -translate-y-full gap-1.5 rounded-full border shadow-lg active:scale-[0.96]'
+          // Floating glass: the pill rides over LIVE content by design, and
+          // the content at its elevation is always half-faded by the bottom
+          // mask. Fully opaque cream/brown sits dead on top of moving text;
+          // 85% surface plus backdrop blur keeps the moving stream present
+          // underneath but illegible — depth without dirt. The blur is what
+          // earns the alpha: translucency over moving text WITHOUT it reads
+          // as a rendering bug, with it as a floating control.
+          className='border-border/60 bg-secondary/85 pointer-events-auto gap-1.5 rounded-full border shadow-lg backdrop-blur-md active:scale-[0.96]'
         >
           {children ?? (
             <>
@@ -588,6 +765,48 @@ export function ConversationScrollButton({
           )}
         </Button>
       )}
+    </div>,
+    overlayHost
+  );
+}
+
+export interface ConversationSeparatorProps extends HTMLAttributes<HTMLDivElement> {
+  /** The divider label — a date, a day, an unread marker. Rendered exactly
+      as passed; formatting (locale, calendar) is the consumer's. */
+  children?: ReactNode;
+}
+
+/**
+ * The in-flow divider of a long thread — day boundaries, unread markers.
+ * A centered small-caps line with hairlines growing out of it: the rhythm
+ * mark a long exchange needs, quiet enough that a dense log never reads as
+ * ruled paper. The label re-resolves its own direction with dir='auto' and
+ * tabular-nums keeps a column of dates from jittering sideways as digits
+ * change. Both hairlines are logical flex children — RTL mirrors the
+ * composition for free, and there is not one physical left/right here.
+ */
+export function ConversationSeparator({
+  className,
+  children,
+  ...props
+}: ConversationSeparatorProps) {
+  return (
+    <div
+      data-slot='conversation-separator'
+      role='separator'
+      className={cn('flex items-center gap-3 py-1 select-none', className)}
+      {...props}
+    >
+      <span aria-hidden='true' className='bg-border/70 h-px flex-1' />
+      {children ? (
+        <span
+          dir='auto'
+          className='text-muted-foreground/80 shrink-0 text-[11px] leading-4 font-medium tracking-[0.04em] tabular-nums'
+        >
+          {children}
+        </span>
+      ) : null}
+      <span aria-hidden='true' className='bg-border/70 h-px flex-1' />
     </div>
   );
 }
@@ -602,6 +821,14 @@ export interface ConversationEmptyStateProps extends Omit<HTMLAttributes<HTMLDiv
   children?: ReactNode;
 }
 
+/**
+ * The zero-message surface. Composition notes: the icon rides inside a
+ * quiet tile (muted at 50% with a hairline ring — a surface, not a glyph
+ * floating in air), the title is the only full-ink line, and the
+ * description is capped at chat measure so a long hint wraps as prose
+ * rather than a banner. Everything centers on the vertical middle of the
+ * log — an empty conversation should read as an invitation, not an error.
+ */
 export function ConversationEmptyState({
   icon,
   title = 'No messages yet',
@@ -614,18 +841,24 @@ export function ConversationEmptyState({
     <div
       data-slot='conversation-empty-state'
       className={cn(
-        'flex h-full min-h-32 flex-col items-center justify-center gap-3 px-4 py-8 text-center',
+        'flex h-full min-h-32 flex-col items-center justify-center gap-4 px-6 py-8 text-center',
         className
       )}
       {...props}
     >
       {children ?? (
         <>
-          {icon ? <div className='text-muted-foreground [&_svg]:size-6'>{icon}</div> : null}
-          <div className='space-y-1'>
+          {icon ? (
+            <div className='bg-muted/50 ring-foreground/5 text-muted-foreground flex size-11 items-center justify-center rounded-xl ring-1 [&_svg]:size-5'>
+              {icon}
+            </div>
+          ) : null}
+          <div className='space-y-1.5'>
             {title ? <p className='text-foreground text-sm font-medium'>{title}</p> : null}
             {description ? (
-              <p className='text-muted-foreground max-w-sm text-xs'>{description}</p>
+              <p className='text-muted-foreground mx-auto max-w-[34ch] text-xs leading-relaxed text-balance'>
+                {description}
+              </p>
             ) : null}
           </div>
         </>

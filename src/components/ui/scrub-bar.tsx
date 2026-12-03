@@ -11,7 +11,13 @@ import {
 } from 'react';
 
 import { cn } from '@/lib/utils';
-import { formatClock, formatTimePosition, timeFromPointer, clampValue } from '@/lib/voice-core';
+import {
+  clampValue,
+  formatClock,
+  formatTimePosition,
+  ratioFromPointer,
+  timeFromPointer
+} from '@/lib/voice-core';
 import { useStableCallback } from '@/hooks/use-stable-callback';
 
 /**
@@ -65,6 +71,8 @@ interface ScrubBarContextValue {
   /** Imperative position writer shared by drag, keys and value updates. */
   writeRatio: (ratio: number) => void;
   trackRef: React.RefObject<HTMLDivElement | null>;
+  /** The hover preview mark (when composed): position is written imperatively. */
+  hoverMarkRef: React.RefObject<HTMLDivElement | null>;
   dragTimeRef: React.MutableRefObject<number | null>;
   /**
    * Last position actually written to the DOM. Keyboard stepping reads this,
@@ -122,6 +130,7 @@ export function ScrubBar({
   const progressRef = useRef<HTMLDivElement | null>(null);
   const thumbRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const hoverMarkRef = useRef<HTMLDivElement | null>(null);
   const dragTimeRef = useRef<number | null>(null);
   const labelsRef = useRef(new Map<HTMLElement, (seconds: number) => string>());
 
@@ -165,6 +174,7 @@ export function ScrubBar({
       progressRef,
       thumbRef,
       trackRef,
+      hoverMarkRef,
       writeRatio,
       dragTimeRef,
       positionRef,
@@ -217,6 +227,7 @@ export function ScrubBarTrack({
     disabled,
     formatValueText,
     trackRef,
+    hoverMarkRef,
     writeRatio,
     dragTimeRef,
     positionRef
@@ -251,6 +262,24 @@ export function ScrubBarTrack({
     []
   );
 
+  /**
+   * The hover preview mark chases the pointer: imperative width/left writes,
+   * zero React. Visibility is pure CSS (group-hover), so only the position
+   * is written here — the mark is the truth of "a press here lands exactly
+   * here", never a decorative cursor echo.
+   */
+  const writeHoverMark = (clientX: number) => {
+    const mark = hoverMarkRef.current;
+    const track = trackRef.current;
+    if (!mark || !track) return;
+    const rect = track.getBoundingClientRect();
+    mark.style.left = `${ratioFromPointer(clientX, rect.left, rect.width) * 100}%`;
+  };
+
+  const handlePointerEnter = (event: React.PointerEvent<HTMLDivElement>) => {
+    writeHoverMark(event.clientX);
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
@@ -259,6 +288,7 @@ export function ScrubBarTrack({
     const track = trackRef.current;
     if (!track) return;
     event.preventDefault();
+    writeHoverMark(event.clientX);
     // preventDefault above keeps the press from selecting text mid-drag, but
     // it also suppresses the browser's default click-to-focus — so focus is
     // imposed explicitly. A mouse scrub that cannot be continued with the
@@ -287,6 +317,7 @@ export function ScrubBarTrack({
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    writeHoverMark(event.clientX);
     if (!draggingRef.current || event.pointerId !== activePointerRef.current) return;
     const track = trackRef.current;
     if (!track) return;
@@ -347,12 +378,20 @@ export function ScrubBarTrack({
         // grab zone grows. Horizontal stays at the box edges: end-to-end
         // extension would eat the controls sitting beside the track.
         'before:absolute before:inset-x-0 before:-inset-y-2 before:content-[""]',
-        'focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none',
+        // Focus is composed like any other state: a hairline ring breathing
+        // off the pill — crisp and quiet — never a heavy halo around the
+        // whole transport. The offset ring reads as focus at a glance while
+        // the bloom inside it keeps doing the talking.
+        'focus-visible:ring-1 focus-visible:ring-ring/70 focus-visible:ring-offset-2 focus-visible:ring-offset-background focus-visible:outline-none',
+        // A grab is not a press on flat chrome: the hand closes around the
+        // playhead — the cursor follows suit while the drag owns the pointer.
+        'data-[dragging=true]:cursor-grabbing',
         disabled && 'pointer-events-none opacity-50',
         className
       )}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
+      onPointerEnter={handlePointerEnter}
       onPointerUp={(event) => {
         if (event.pointerId !== activePointerRef.current) return;
         endDrag(event.clientX);
@@ -373,11 +412,28 @@ export function ScrubBarTrack({
 }
 
 /**
+ * The layer bloom, shared by rail, buffered and progress: engagement thickens
+ * the rail hairline into the bar a finger can land on. The pair is asymmetric
+ * — 90ms arriving (the pointer is already there; slow anticipation reads as
+ * lag), 190ms leaving (emphasis settles while the eye watches) — on the one
+ * canonical ease of the library. The class string is exported so the hover
+ * mark blooms in lockstep with the layers it sits among.
+ */
+const LAYER_BLOOM =
+  'transition-transform duration-190 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ' +
+  'pointer-fine:group-hover/track:scale-y-200 pointer-fine:group-hover/track:duration-90 ' +
+  'group-focus-visible/track:scale-y-200 group-focus-visible/track:duration-90 ' +
+  'group-data-[dragging=true]/track:scale-y-200 group-data-[dragging=true]/track:duration-90';
+
+/**
  * The rail the playhead travels. Purely visual; pointer events pass through
- * to the track. At rest it sits quiet; under hover, keyboard focus or an
- * active drag it thickens — the progressive-disclosure affordance every
- * studio-grade scrubber converges on. All state comes from CSS reacting to
- * the track, never from React.
+ * to the track. At rest it is a hairline — a quiet ink-wash, the least
+ * reading that still establishes the strip. Under hover, keyboard
+ * focus or an active drag it blooms: the progressive-disclosure affordance
+ * every studio-grade scrubber converges on. Ink-based (foreground alpha),
+ * never the muted surface token: on the cream family `--muted` is barely a
+ * step off the page, and the rail must read in every theme as absence of
+ * media, not absence of instrument.
  */
 export function ScrubBarRail({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
@@ -385,9 +441,8 @@ export function ScrubBarRail({ className, ...props }: HTMLAttributes<HTMLDivElem
       data-slot='scrub-bar-rail'
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-muted',
-        'transition-transform duration-150 ease-out motion-reduce:transition-none',
-        'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
+        'pointer-events-none absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-foreground/14',
+        LAYER_BLOOM,
         className
       )}
       {...props}
@@ -405,9 +460,8 @@ export function ScrubBarProgress({ className, ...props }: HTMLAttributes<HTMLDiv
       ref={progressRef}
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-primary',
-        'transition-transform duration-150 ease-out motion-reduce:transition-none',
-        'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
+        'pointer-events-none absolute top-1/2 left-0 h-0.5 -translate-y-1/2 rounded-full bg-primary',
+        LAYER_BLOOM,
         className
       )}
       style={{ width: `${ratio * 100}%` }}
@@ -429,7 +483,14 @@ export interface ScrubBarBufferedProps extends HTMLAttributes<HTMLDivElement> {
  * The buffered fill: media already downloaded ahead of the playhead, as a
  * wash between the rail and the progress. Width is React-set — buffering
  * advances in chunks per media events, never per frame, so there is no
- * per-frame render cost to hide. Thickens with the rail like the rest.
+ * per-frame render cost to hide.
+ *
+ * The value structure is one ink ramp, honest in both themes: rail at 14%
+ * foreground, buffered at 18% (it composites over the rail into roughly a
+ * third-strength wash), progress at full strength. Buffered reads as
+ * material already here — stronger than the empty strip, quieter than the
+ * played strip — and the layering means a buffered run behind the playhead
+ * never punches through the fill.
  */
 export function ScrubBarBuffered({ time = 0, className, ...props }: ScrubBarBufferedProps) {
   const { duration } = useScrubBar('ScrubBarBuffered');
@@ -439,9 +500,8 @@ export function ScrubBarBuffered({ time = 0, className, ...props }: ScrubBarBuff
       data-slot='scrub-bar-buffered'
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 left-0 h-1 -translate-y-1/2 rounded-full bg-muted-foreground/25',
-        'transition-transform duration-150 ease-out motion-reduce:transition-none',
-        'pointer-fine:group-hover/track:scale-y-150 group-focus-visible/track:scale-y-150 group-data-[dragging=true]/track:scale-y-150',
+        'pointer-events-none absolute top-1/2 left-0 h-0.5 -translate-y-1/2 rounded-full bg-foreground/18',
+        LAYER_BLOOM,
         className
       )}
       style={{ width: `${ratio * 100}%` }}
@@ -451,10 +511,64 @@ export function ScrubBarBuffered({ time = 0, className, ...props }: ScrubBarBuff
 }
 
 /**
+ * The hover preview: a hairline notch riding exactly where the pointer
+ * hovers — the honest answer to "where would a press land". Position is
+ * written imperatively by the track on pointer entry and every move; the
+ * notch appears and fades in CSS through the track's group-hover, so the
+ * whole preview costs zero renders and zero React involvement.
+ *
+ * Honesty rules baked into the design:
+ * - Mouse-precision only (pointer-fine): touch has no hover, and a ghost
+ *   appearing on tap would be noise chasing the very press it predicts.
+ * - It sits in the bloom layer stack, thickening with the rail it notches,
+ *   and renders BEHIND the thumb in paint order (compose it before the
+ *   thumb): mid-drag it coincides exactly with the grabbed thumb and adds
+ *   nothing but the truth.
+ * - It is optional: compose it into the track or omit it. It announces
+ *   nothing (aria-hidden) — the position it shows is the position a press
+ *   would commit, and committing is what speaks.
+ */
+export function ScrubBarHoverMark({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+  const { hoverMarkRef } = useScrubBar('ScrubBarHoverMark');
+  return (
+    <div
+      data-slot='scrub-bar-hover-mark'
+      ref={hoverMarkRef}
+      aria-hidden='true'
+      className={cn(
+        'pointer-events-none absolute top-1/2 hidden h-0.5 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/40 opacity-0 pointer-fine:block',
+        // One transition covers fade and bloom together. The pair is
+        // asymmetric like everything else here: arrival at 90ms (the pointer
+        // is already there), departure at 190ms (the mark dissolves rather
+        // than snapping off).
+        'transition-[opacity,scale] duration-190 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        'pointer-fine:group-hover/track:scale-y-200 pointer-fine:group-hover/track:opacity-100 pointer-fine:group-hover/track:duration-90',
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
+/**
  * The grab handle. Position is written imperatively during drags. At rest it
- * is a small dot on the rail; it grows to full size under hover, focus or
- * drag, and lifts its shadow while a drag is open — the same idiom YouTube
- * and pro editors use so the transport reads quiet until the hand arrives.
+ * is a small, flat dot on the rail — a nub, presence without demand. The
+ * interaction triad is one physical sentence:
+ *
+ * - HOVER is the anticipation: the thumb grows to its full size and lifts
+ *   into a light shadow, fast — 90ms, because the pointer is already there
+ *   and slow anticipation reads as lag.
+ * - GRAB is the commitment: the thumb grows a step further (scale 1.08) and
+ *   the shadow deepens — the hand closing around the control, the object
+ *   rising to meet it. Pressing a round knob cannot mean sinking; grabbing
+ *   it means holding.
+ * - RELEASE is the settle: 190ms back to whatever state the pointer still
+ *   owns — hover, focus, or the flat resting dot — emphasis dissolving while
+ *   the eye watches instead of snapping off.
+ *
+ * All of it is CSS reading the track's group states: zero renders, and
+ * reduced motion keeps every state composed but instant — the information
+ * (which state the control is in) never lived in the travel.
  */
 export function ScrubBarThumb({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   const { thumbRef, value, duration } = useScrubBar('ScrubBarThumb');
@@ -465,9 +579,15 @@ export function ScrubBarThumb({ className, ...props }: HTMLAttributes<HTMLDivEle
       ref={thumbRef}
       aria-hidden='true'
       className={cn(
-        'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary shadow-md',
-        'scale-[0.6] transition-[scale,box-shadow] duration-150 ease-out motion-reduce:transition-none',
-        'pointer-fine:group-hover/track:scale-100 group-focus-visible/track:scale-100 group-data-[dragging=true]/track:scale-100 group-data-[dragging=true]/track:shadow-lg',
+        'pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary',
+        // Rest: no shadow at all — a flat nub riding the hairline, flush
+        // with it rather than floating beside it. The resting scale is 70%:
+        // present enough to mark the position, quiet enough that engagement
+        // reads as arrival.
+        'scale-[0.7] transition-[scale,box-shadow] duration-190 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        'pointer-fine:group-hover/track:scale-100 pointer-fine:group-hover/track:shadow-sm pointer-fine:group-hover/track:duration-90',
+        'group-focus-visible/track:scale-100 group-focus-visible/track:shadow-sm group-focus-visible/track:duration-90',
+        'group-data-[dragging=true]/track:scale-[1.08] group-data-[dragging=true]/track:shadow-md group-data-[dragging=true]/track:duration-90',
         className
       )}
       style={{ left: `${ratio * 100}%` }}

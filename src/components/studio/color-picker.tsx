@@ -524,7 +524,7 @@ export function ColorPickerPanel({
         aria-valuenow={Math.round(s * 100)}
         onKeyDown={onSpectrumKey}
       >
-        <canvas ref={specRef} width={SPEC_W} height={SPEC_H} className='block h-[132px] w-full' />
+        <canvas ref={specRef} width={SPEC_W} height={SPEC_H} aria-hidden='true' className='block h-[132px] w-full' />
         <div
           ref={specCursorRef}
           aria-hidden='true'
@@ -546,7 +546,7 @@ export function ColorPickerPanel({
         aria-valuenow={Math.round(h)}
         onKeyDown={onHueKey}
       >
-        <canvas ref={hueRef} width={STRIP_W} height={STRIP_H} className='block h-3 w-full' />
+        <canvas ref={hueRef} width={STRIP_W} height={STRIP_H} aria-hidden='true' className='block h-3 w-full' />
         <div
           ref={hueCursorRef}
           aria-hidden='true'
@@ -573,7 +573,7 @@ export function ColorPickerPanel({
           backgroundSize: '8px 8px'
         }}
       >
-        <canvas ref={alphaRef} width={STRIP_W} height={STRIP_H} className='block h-3 w-full' />
+        <canvas ref={alphaRef} width={STRIP_W} height={STRIP_H} aria-hidden='true' className='block h-3 w-full' />
         <div
           ref={alphaCursorRef}
           aria-hidden='true'

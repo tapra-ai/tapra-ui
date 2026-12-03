@@ -6,16 +6,38 @@ import { appendTranscript, SpeechInput } from '@/components/ui/speech-input';
 import { useMicrophoneStream, useStreamAnalyser } from '@/hooks/use-audio-analyser';
 
 export const demoMeta = [
-  { id: 'basic', title: 'Fake provider, controlled wiring', component: 'SpeechInputBasic' },
+  { id: 'basic', title: 'The canonical dictation field', component: 'SpeechInputBasic' },
+  { id: 'states', title: 'The state machine, side by side', component: 'SpeechInputStates' },
   { id: 'mic-levels', title: 'Real microphone levels', component: 'SpeechInputMicLevels' },
+  { id: 'bidi', title: 'RTL composition', component: 'SpeechInputBidi' },
+  { id: 'error', title: 'Error and recovery', component: 'SpeechInputErrorRecovery' },
   { id: 'enter-submit', title: 'Enter submits — IME-safe', component: 'SpeechInputEnterSubmit' }
 ];
+
+/* Instrument-grade caption: mono, uppercase, tracked — the component's vitals,
+   never prose. Numbers are physical: dir=ltr, tabular figures. Arabic captions
+   are Arabic typography instead: no letter tracking (spacing breaks the
+   joining), no uppercase transform. */
+function Caption({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span
+      dir='ltr'
+      className={`text-muted-foreground font-mono text-[10px] tracking-[0.08em] uppercase tabular-nums ${className}`}
+    >
+      {children}
+    </span>
+  );
+}
+
+function ArabicCaption({ children, className = '' }: { children: React.ReactNode; className?: string }) {
+  return <span className={`text-muted-foreground text-[11px] ${className}`}>{children}</span>;
+}
 
 /**
  * A deliberately mixed Derja/French stream — the text shape every Tunisian
  * dictation product actually sees, code-switched mid-sentence.
  */
-const SCRIPT = [
+const SCRIPT_MIXED = [
   'أهلا،',
   'je',
   'veux',
@@ -36,6 +58,27 @@ const SCRIPT = [
 ];
 
 /**
+ * An RTL-anchored stream: Arabic runs first, so the input resolves RTL and
+ * the French words that follow sit inside it as embedded LTR islands — the
+ * bidi stress case the ghost overlay exists for.
+ */
+const SCRIPT_RTL = [
+  'نحب',
+  'نأكد',
+  'الـ',
+  'rendez-vous',
+  'متاع',
+  'demain',
+  'الساعة',
+  'اثنين،',
+  'w',
+  'ba3d',
+  'نبعثلك',
+  'le',
+  'devis'
+];
+
+/**
  * Simulates a streaming transcription provider: the current word grows into
  * `tentative` character by character the way live partials do, batches
  * finalize into the text through the same smart-join the library exports. A
@@ -50,15 +93,26 @@ function useFakeProvider({
   dictating,
   setDictating,
   setText,
-  setTentative
+  setTentative,
+  script = SCRIPT_MIXED,
+  continuous = false,
+  enabled = true
 }: {
   dictating: boolean;
   setDictating: (next: boolean) => void;
   setText: Dispatch<SetStateAction<string>>;
   setTentative: (next: string) => void;
+  /** The word stream to speak. */
+  script?: string[];
+  /** Loop forever instead of finalizing at the script's end — for pinned
+      states that must never finish talking. A loop restart resets the text,
+      so the cycle reads as a fresh utterance, never an endless append. */
+  continuous?: boolean;
+  /** False mutes the provider entirely (an errored session speaks nothing). */
+  enabled?: boolean;
 }) {
   useEffect(() => {
-    if (!dictating) {
+    if (!dictating || !enabled) {
       setTentative('');
       return;
     }
@@ -74,12 +128,20 @@ function useFakeProvider({
       setTentative('');
     };
     const timer = setInterval(() => {
-      if (wordIndex >= SCRIPT.length) {
+      if (wordIndex >= script.length) {
         flush();
-        setDictating(false);
+        if (!continuous) {
+          setDictating(false);
+          return;
+        }
+        // The loop: end the utterance, breathe, start a fresh one on a clean
+        // field — the pinned state keeps talking without growing unbounded.
+        wordIndex = 0;
+        charIndex = 0;
+        setText('');
         return;
       }
-      const word = SCRIPT[wordIndex] ?? '';
+      const word = script[wordIndex] ?? '';
       const letters = Array.from(word);
       charIndex += 2;
       if (charIndex < letters.length) {
@@ -97,13 +159,21 @@ function useFakeProvider({
       else setTentative(pending.join(' '));
     }, 110);
     return () => clearInterval(timer);
-  }, [dictating, setDictating, setText, setTentative]);
+  }, [dictating, setDictating, setText, setTentative, script, continuous, enabled]);
 }
 
+/* ------------------------------------------------------------------------ */
+/*  Canonical                                                                 */
+/* ------------------------------------------------------------------------ */
+
 /**
- * Controlled wiring end to end: the parent owns the text, owns the dictating
- * flag, and feeds partials. Note the manual-edit contract for free — type
- * mid-dictation and the session ends itself.
+ * The canonical thing, perfectly framed: one field at the size it ships at.
+ * Controlled wiring end to end — the parent owns the text, owns the dictating
+ * flag, and feeds partials. Press the mic: the border picks up the voice
+ * accent, partials grow in the ghost overlay, finals smart-join into the
+ * text — Derja and French mixing mid-sentence while the overlay follows the
+ * input's own direction resolution. Type anything mid-dictation: the session
+ * ends and your edit wins. Escape while dictating stops listening.
  */
 export function SpeechInputBasic() {
   const [text, setText] = useState('');
@@ -113,7 +183,7 @@ export function SpeechInputBasic() {
   useFakeProvider({ dictating, setDictating, setText, setTentative });
 
   return (
-    <div className='w-full max-w-xl space-y-3'>
+    <div className='w-full max-w-xl space-y-2.5'>
       <SpeechInput
         value={text}
         onValueChange={setText}
@@ -122,22 +192,141 @@ export function SpeechInputBasic() {
         tentative={tentative}
         placeholder='Click the mic, or just type…'
         labels={{ input: 'Message' }}
+        hint={
+          dictating
+            ? 'Listening — partials arrive as the dimmed suffix; finals commit in place'
+            : undefined
+        }
       />
-      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
-        The words above come from a <code>setInterval</code> fake — partials grow in the ghost
-        overlay, finals smart-join into the text. Derja and French mix mid-sentence and the overlay
-        follows the input direction. Type anything mid-dictation: the session ends and your edit
-        wins. Press Escape while dictating to stop listening.
-      </p>
+      <div className='flex items-baseline justify-between gap-3'>
+        <Caption>click the mic · escape stops · typing wins</Caption>
+        <Caption>mixed-script stream · dir=auto</Caption>
+      </div>
     </div>
   );
 }
 
+/* ------------------------------------------------------------------------ */
+/*  States, side by side                                                      */
+/* ------------------------------------------------------------------------ */
+
 /**
- * Same fake transcription, but the mic button now shows REAL input levels:
- * the stream is captured with useMicrophoneStream and analyzed through the
- * shared binding contract. In a real app this exact stream also feeds the
- * speech recognizer — the visualizer never opens its own microphone.
+ * The machine's whole vocabulary in one column: rest, content, the live
+ * capture moment, the failure, the inert surface. The listening row is a
+ * real session on a continuous loop — press its mic and the dictation is
+ * yours: the border carries the voice accent, the ghost suffix lands where
+ * the text ends, the stop surface answers the press. Every row is a working
+ * field, never a screenshot of one.
+ */
+export function SpeechInputStates() {
+  return (
+    <div className='w-full max-w-xl space-y-5'>
+      <IdleRow />
+      <FilledRow />
+      <ListeningRow />
+      <FailedRow />
+      <div className='space-y-1.5'>
+        <Caption>disabled · inert surface</Caption>
+        <SpeechInput
+          defaultValue='A draft waiting for its owner'
+          disabled
+          labels={{ input: 'Message' }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function IdleRow() {
+  const [text, setText] = useState('');
+  return (
+    <div className='space-y-1.5'>
+      <Caption>idle · at rest</Caption>
+      <SpeechInput
+        value={text}
+        onValueChange={setText}
+        placeholder='Nothing yet — the field waits'
+        labels={{ input: 'Message' }}
+      />
+    </div>
+  );
+}
+
+function FilledRow() {
+  const [text, setText] = useState('نبعثلك التفاصيل بعد لقاء الغد');
+  return (
+    <div className='space-y-1.5'>
+      <Caption>idle · content owned, direction resolved</Caption>
+      <SpeechInput
+        value={text}
+        onValueChange={setText}
+        placeholder='Message…'
+        labels={{ input: 'Message' }}
+      />
+    </div>
+  );
+}
+
+function ListeningRow() {
+  const [text, setText] = useState('');
+  const [dictating, setDictating] = useState(false);
+  const [tentative, setTentative] = useState('');
+
+  useFakeProvider({
+    dictating,
+    setDictating,
+    setText,
+    setTentative,
+    continuous: true
+  });
+
+  return (
+    <div className='space-y-1.5'>
+      <Caption>listening · press the mic — live loop</Caption>
+      <SpeechInput
+        value={text}
+        onValueChange={setText}
+        dictating={dictating}
+        onDictatingChange={setDictating}
+        tentative={tentative}
+        labels={{ input: 'Message' }}
+        hint={dictating ? 'The continuous script loops; the field resets each utterance' : undefined}
+      />
+    </div>
+  );
+}
+
+function FailedRow() {
+  const [text, setText] = useState('The draft survives the failure');
+  return (
+    <div className='space-y-1.5'>
+      <Caption>error · nothing lost, retry invited</Caption>
+      <SpeechInput
+        value={text}
+        onValueChange={setText}
+        labels={{ input: 'Message' }}
+        hint={
+          <span className='text-destructive'>
+            Microphone unreachable — your text is intact. Press the mic to try again.
+          </span>
+        }
+      />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/*  Real microphone levels                                                    */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Same fake transcription, but the meter is REAL input level: the stream is
+ * captured with useMicrophoneStream and analyzed through the shared binding
+ * contract. Speak while dictating and watch the sentence compose in layers —
+ * the three bars inside the button dance, and the field's outline swells on
+ * the same envelope: one measurement, two surfaces, zero React renders per
+ * frame. In a real app this exact stream also feeds the speech recognizer —
+ * the visualizer never opens its own microphone.
  */
 export function SpeechInputMicLevels() {
   const [text, setText] = useState('');
@@ -150,7 +339,7 @@ export function SpeechInputMicLevels() {
   useFakeProvider({ dictating, setDictating, setText, setTentative });
 
   return (
-    <div className='w-full max-w-xl space-y-3'>
+    <div className='w-full max-w-xl space-y-2.5'>
       <SpeechInput
         value={text}
         onValueChange={setText}
@@ -160,15 +349,141 @@ export function SpeechInputMicLevels() {
         binding={binding}
         placeholder='Dictation with live input level…'
         labels={{ input: 'Message' }}
+        hint={
+          dictating && binding?.node
+            ? 'Speak — the bars and the field edge answer the same envelope'
+            : undefined
+        }
       />
-      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
-        {permission === 'denied'
-          ? 'Microphone permission denied — dictation still works, the level indicator simply stays a stop square.'
-          : 'Speak while dictating: the three bars inside the mic button are your real input level, written imperatively — zero React renders per frame.'}
+      <div className='flex items-baseline justify-between gap-3'>
+        <Caption>
+          {permission === 'denied'
+            ? 'mic denied — dictation works, the meter rests'
+            : 'speak while dictating · the field edge answers'}
+        </Caption>
+        <Caption>one envelope · zero renders</Caption>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/*  RTL composition                                                           */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Direction honesty as a lived composition, inside an RTL surface: the field
+ * starts from committed Arabic — the input resolves RTL, the placeholder and
+ * caret anchor to the right, the mic button correctly sits at the reading
+ * END (the physical left). Dictation then continues with embedded French
+ * islands inside the Arabic sentence: the ghost suffix parks exactly where
+ * the text ends in every mix, because it is measured off the mirror, never
+ * computed. Flip the frame's direction toggle for the inverse composition.
+ */
+export function SpeechInputBidi() {
+  const [text, setText] = useState('أهلا،');
+  const [dictating, setDictating] = useState(false);
+  const [tentative, setTentative] = useState('');
+
+  useFakeProvider({ dictating, setDictating, setText, setTentative, script: SCRIPT_RTL });
+
+  return (
+    <div dir='rtl' className='w-full max-w-xl space-y-2.5'>
+      <div className='flex items-baseline justify-between gap-3'>
+        <ArabicCaption>املأ بالصوت — الكلمات تتبع اتجاه الجملة</ArabicCaption>
+        <ArabicCaption>الزرّ في آخر السطر، مثل ما تقرأ</ArabicCaption>
+      </div>
+      <SpeechInput
+        value={text}
+        onValueChange={setText}
+        dictating={dictating}
+        onDictatingChange={setDictating}
+        tentative={tentative}
+        placeholder='اكتب أو احكي…'
+        labels={{ input: 'الرسالة' }}
+      />
+      <p className='text-muted-foreground text-xs leading-5'>
+        الجملة تبدأ عربي — النص يثبت يمين والكلمات الفرنسية تدخل جوّاها جزرًا صغيرة، والظلّ يوصل
+        دائمًا حيث يقف النص الحقيقي.
       </p>
     </div>
   );
 }
+
+/* ------------------------------------------------------------------------ */
+/*  Error and recovery                                                        */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Composed honesty for the failure a real provider eventually has: the first
+ * press simulates a provider that never answers — after a beat the session
+ * ends, and the truth lands under the field in destructive ink, next to the
+ * intact draft. Nothing is lost, nothing is hidden, and the retry is one
+ * press away: the second attempt connects and the dictation flows. The
+ * status line is the consumer's own `hint` — the component renders it, the
+ * wiring decides what honesty says.
+ */
+export function SpeechInputErrorRecovery() {
+  const [text, setText] = useState('The draft I typed before all of this');
+  const [dictating, setDictating] = useState(false);
+  const [tentative, setTentative] = useState('');
+  const [failures, setFailures] = useState(0);
+  const [failing, setFailing] = useState(false);
+
+  useFakeProvider({ dictating, setDictating, setText, setTentative, enabled: !failing });
+
+  useEffect(() => {
+    if (!failing) return;
+    // The silence: long enough for the press to feel answered-by-nothing,
+    // short enough that the failure lands while the user still watches.
+    const timer = window.setTimeout(() => {
+      setFailing(false);
+      setFailures((count) => count + 1);
+      setDictating(false);
+    }, 1400);
+    return () => window.clearTimeout(timer);
+  }, [failing]);
+
+  return (
+    <div className='w-full max-w-xl space-y-2.5'>
+      <SpeechInput
+        value={text}
+        onValueChange={setText}
+        dictating={dictating}
+        onDictatingChange={(next) => {
+          if (next && failures === 0) {
+            // The first session of the demo is the doomed one: it starts
+            // honestly, then the provider goes silent on schedule above.
+            setFailing(true);
+          }
+          setDictating(next);
+        }}
+        tentative={tentative}
+        placeholder='Try to dictate — the first attempt fails…'
+        labels={{ input: 'Message' }}
+        hint={
+          failures > 0 && !dictating ? (
+            <span className='text-destructive'>
+              Provider unreachable — nothing lost. Press the mic again to retry.
+            </span>
+          ) : failing ? (
+            'Connecting — the provider is not answering'
+          ) : dictating ? (
+            'Recovered — the retry streams like nothing happened'
+          ) : undefined
+        }
+      />
+      <div className='flex items-baseline justify-between gap-3'>
+        <Caption>first press fails · second connects</Caption>
+        <Caption>draft intact throughout</Caption>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/*  Enter submits — IME-safe                                                  */
+/* ------------------------------------------------------------------------ */
 
 /**
  * The wiring every chat-style consumer needs: Enter sends the draft. Two
@@ -209,9 +524,7 @@ export function SpeechInputEnterSubmit() {
     <div className='w-full max-w-xl space-y-3'>
       <div className='space-y-1.5'>
         {sent.length === 0 ? (
-          <p dir='auto' className='text-muted-foreground text-xs leading-5 italic'>
-            Sent messages land here. Dictate or type, then press Enter.
-          </p>
+          <Caption>sent messages land here · dictate or type, then enter</Caption>
         ) : (
           sent.map((message, index) => (
             // dir=auto per message: sent Derja reads right-to-left even inside
@@ -237,11 +550,10 @@ export function SpeechInputEnterSubmit() {
         placeholder='Message…'
         labels={{ input: 'Message' }}
       />
-      <p dir='auto' className='text-muted-foreground text-xs leading-5'>
-        Enter sends — except while an IME composition is open, where Enter belongs to the candidate
-        window. The guard is one line in the consumer&rsquo;s keydown; the component&rsquo;s own
-        Escape handling is guarded the same way internally.
-      </p>
+      <div className='flex items-baseline justify-between gap-3'>
+        <Caption>enter sends · composition-enter never does</Caption>
+        <Caption>the guard is one line of wiring</Caption>
+      </div>
     </div>
   );
 }

@@ -30,21 +30,44 @@ import { extractCompleteSentences, firstStrongDirection } from '@/lib/voice-core
  *   barge in on the user mid-exploration.
  * - `interruptSignal` is the barge-in channel: when the user interrupts the
  *   agent, change it (a counter, a timestamp — the identity is the signal)
- *   and the queue clears instantly. Pending sentences die unannounced rather
- *   than lying about a reply the user never heard, and the announcer never
- *   steals focus to do it.
- * - A shrinking or restarting text (new reply, regeneration) resets tracking
- *   without clearing what was already announced — those sentences WERE heard;
- *   rewriting history would re-announce them. Continuity is judged on the
- *   CONSUMED prefix of the stream, not its opening characters: a reply that
- *   starts empty, or a regeneration sharing its first words with the last
- *   one, is still detected as a new stream.
+ *   and the current reply DIES as an announcement source: extraction latches
+ *   terminal, so nothing further commits — not the in-flight sentence, not
+ *   the late tokens still arriving on the wire (it does not stop on a dime).
+ *   What already committed stays committed: utterances a screenreader has
+ *   received cannot be recalled by anyone, and pretending otherwise — by
+ *   rewriting what the region announced — would corrupt the retry's
+ *   bookkeeping. Only a text restart (the witness break of a new reply) or
+ *   authorship that diverges from the dead stream revives extraction — and
+ *   a revival re-announces nothing already heard. The announcer never
+ *   steals focus for any of this.
+ * - `error` is the stream-failure channel, edge-triggered: when it arrives
+ *   (or changes to a different message) the error message is announced in
+ *   the same ordered queue the sentences use — after everything already
+ *   committed, never in front of it — and extraction latches terminal,
+ *   exactly like a barge-in: the dead reply's fragment never completes as
+ *   noise. A reply that fails before producing a character still owes the
+ *   user its ending, so the message announces even then. Restart the text
+ *   (the retry) to revive extraction.
+ * - Continuity is judged on the CONSUMED prefix — the exact characters the
+ *   user has already heard. Growth extends it; a restart re-climbing the
+ *   opening waits in silence beneath it (the retry's shared sentences pass
+ *   unannounced, because re-speaking them would contradict the announcer's
+ *   own history, and speech resumes exactly at the first divergent
+ *   character); a rewrite diverging inside it breaks it — tracking resets,
+ *   the rewritten opening earns its re-read, and nothing already announced
+ *   is revoked. Those sentences WERE heard; the witness never lies about
+ *   them in either direction.
  * - `flush` speaks the incomplete remainder once (reply end-of-stream).
  *   Continued growth after a flush keeps extracting sentences normally.
+ *   Return the prop to false before the next reply's flush: the edge is
+ *   consumed per flip, and a flush left held true across replies carries
+ *   no second edge.
  * - The DOM tail is trimmed to a few sentences: screenreaders only read
  *   additions on arrival, so old nodes are dead weight, but trimming must
  *   lag well behind the announcement or a slow screenreader loses text it
- *   has not reached yet.
+ *   has not reached yet — and trimming NEVER touches the batch committing
+ *   right now, so even a burst of sentences larger than the trailing window
+ *   mounts every utterance at least once.
  *
  * Headless by design: nothing visible renders, ever. The visual transcript is
  * a separate concern (transcript-viewer, response) — this component's whole
@@ -56,9 +79,10 @@ export interface StreamAnnouncerProps extends Omit<HTMLAttributes<HTMLDivElement
   text: string;
   /**
    * Barge-in signal: when the user interrupts the agent, change this value
-   * (counter, timestamp, object identity). The pending queue clears and any
-   * in-flight remainder is dropped — the interrupted reply is never spoken
-   * after the user moved on.
+   * (counter, timestamp, object identity). The current reply dies as an
+   * announcement source — everything pending goes unspoken, and late tokens
+   * of the dead stream announce nothing. Only new text (a restart) revives
+   * extraction.
    */
   interruptSignal?: unknown;
   /**
@@ -68,6 +92,16 @@ export interface StreamAnnouncerProps extends Omit<HTMLAttributes<HTMLDivElement
    * reply's flush.
    */
   flush?: boolean;
+  /**
+   * Stream-failure announcement, edge-triggered on the string's identity:
+   * pass the failure message when the stream dies. The pending tail is
+   * consumed silently and the message announces in its place — the user
+   * hears why the reply stopped instead of silence. The failure is terminal
+   * for the stream's continuity: restart the text (the retry) to revive
+   * extraction, and clear the error back to null for the next failure to
+   * be a fresh edge.
+   */
+  error?: string | null;
   /**
    * Live region politeness. Default 'polite' — 'assertive' (rendered as
    * role="alert") is available for single-turn alerting surfaces but is the
@@ -83,37 +117,6 @@ export interface StreamAnnouncerProps extends Omit<HTMLAttributes<HTMLDivElement
     through its queue must never lose a node it has not reached yet. */
 const TRAILING_WINDOW = 8;
 
-/**
- * Streaming guard for the sentence extractor. voice-core's
- * extractCompleteSentences is correct for COMPLETE text, where end-of-input
- * closes the final sentence. A live stream is never complete: a pause after
- * "…at 3." is mid-token ("3.5 minutes"), not a finished sentence, and closing
- * at end-of-input announces garbage — then the correction arrives as a second
- * mangled fragment. Padding the extraction input with one unit-separator
- * character keeps end-of-input from ever counting as a boundary inside the
- * announcer; a real tail is delivered by `flush` or by the whitespace of the
- * sentence that follows it. The sentinel is inert in real text (it is not
- * whitespace, not a terminator, not a closer) and is stripped back out of
- * the one degenerate path that can consume it (the whitespace-less runaway
- * cap).
- */
-const STREAM_SENTINEL = '\u001F';
-
-/**
- * Extract announcement-ready sentences from a growing tail WITHOUT treating
- * the tail's current end as a completed sentence.
- */
-function extractStreamingSentences(tail: string): { sentences: string[]; consumed: number } {
-  const { sentences, consumed } = extractCompleteSentences(tail + STREAM_SENTINEL);
-  if (consumed <= tail.length) return { sentences, consumed };
-  // Only the runaway cap can consume into the sentinel: strip it back out.
-  const last = sentences.at(-1);
-  if (last?.endsWith(STREAM_SENTINEL)) {
-    sentences[sentences.length - 1] = last.slice(0, -1);
-  }
-  return { sentences, consumed: tail.length };
-}
-
 /** Heuristic language tag for one sentence: Arabic-script-dominant text is
     announced as Arabic so the screenreader switches to the right voice
     instead of reading قفصة with an English synthesizer. Latin and undetected
@@ -128,6 +131,7 @@ export function StreamAnnouncer({
   text,
   interruptSignal,
   flush = false,
+  error = null,
   politeness = 'polite',
   label = 'Agent reply',
   className,
@@ -148,48 +152,144 @@ export function StreamAnnouncer({
       may read as a new announcement. */
   const nextIdRef = useRef(0);
   const prevFlushRef = useRef(flush);
-  // Barge-in comparison lives in committed STATE, not a ref: the React
-  // adjust-during-render pattern re-runs render when the state updates, and
-  // a ref mutated in render leaks into discarded concurrent passes — the
-  // retry would no longer see the signal change and the queue would survive
-  // the interrupt. State is rewound with the render pass, so the comparison
-  // is honest under every scheduling outcome.
-  const [lastInterrupt, setLastInterrupt] = useState(interruptSignal);
-
-  if (interruptSignal !== lastInterrupt) {
-    setLastInterrupt(interruptSignal);
-    progressRef.current = 0;
-    consumedPrefixRef.current = '';
-    flushedThroughRef.current = 0;
-    if (sentences.length) setSentences([]);
-  }
+  /** The error string last announced — its identity IS the edge. */
+  const prevErrorRef = useRef<string | null>(error);
+  /** Terminal latch: a barge-in or a stream error kills the current
+      continuity — the dead reply's late growth is zombie content and
+      announces nothing. Released ONLY by new authorship (see the release
+      rule in the effect), never by growth of the stream that was declared
+      dead. `terminalTextRef` is the dead stream's text at the moment it
+      died — the reference zombie growth can never escape. */
+  const terminalRef = useRef(false);
+  const terminalTextRef = useRef('');
+  /** Identity of the interrupt signal as of the last committed pass. Refs
+      compared inside the effect are honest under concurrency: the effect
+      only runs for committed renders, where a render-time mutation could
+      leak out of a discarded concurrent pass. */
+  const lastInterruptRef = useRef(interruptSignal);
+  /** The text as of the previous committed pass — the barge-in oracle. An
+      interrupt must kill only what belongs to the stream that WAS streaming:
+      text that still carries the pre-interrupt text as a prefix is the dead
+      reply lingering on the wire; text that diverges from it is a new reply
+      the parent committed in the same pass, and killing THAT would silence
+      a live stream at birth. */
+  const lastTextRef = useRef('');
 
   useEffect(() => {
     const current = typeof text === 'string' ? text : '';
 
-    // Stream continuity: the text must still carry everything already
-    // consumed. A shrink, a restart, a regeneration or an edit inside the
-    // consumed region breaks the witness — tracking resets, and nothing
-    // already announced is revoked (those sentences were heard). Streams
-    // that begin empty are first-class: continuity is judged at the first
-    // divergence, not by an opening-characters fingerprint.
-    if (!current.startsWith(consumedPrefixRef.current)) {
+    // Stream continuity FIRST, ahead of the terminal channels. The witness
+    // is the exact prefix of the stream already consumed into utterances —
+    // the truth of what the user has been told. Three relationships, three
+    // outcomes:
+    //
+    // - EXTEND: the text still carries the whole witness — normal growth,
+    //   extraction continues from where consumption stopped.
+    // - CLIMB: the text is itself a prefix of the witness — a retry
+    //   re-streaming the opening, or a truncation rewriting its tail. The
+    //   stream is re-climbing ground the user already heard, so extraction
+    //   waits in silence: nothing re-announces, and speech resumes exactly
+    //   where the witness ends. This is what makes shared-opening retries
+    //   honest — the announcer never contradicts its own history.
+    // - BREAK: the texts diverge inside the witness — an edit, a rewrite, a
+    //   regeneration that changed heard content. The witness is now a lie
+    //   about what this text carries, so tracking resets to zero. Nothing
+    //   already announced is revoked: those sentences WERE heard, and the
+    //   rewritten opening deserves its re-read.
+    const witness = consumedPrefixRef.current;
+    const extendsWitness = current.startsWith(witness);
+    const climbsWitness = !extendsWitness && witness.startsWith(current);
+    if (!extendsWitness && !climbsWitness) {
       progressRef.current = 0;
       consumedPrefixRef.current = '';
       flushedThroughRef.current = 0;
+      terminalRef.current = false;
     }
 
-    const tail = current.slice(progressRef.current);
-    const { sentences: complete, consumed } = extractStreamingSentences(tail);
+    // Terminal release: the latch remembers the dead stream's text exactly
+    // as it stood when the stream died. Zombie growth only ever EXTENDS
+    // that text — so any text failing to carry it as a prefix is new
+    // authorship: a restarted retry, a diverging regeneration, the next
+    // reply. Extraction revives here, and the continuity rules above
+    // decide how much of it is new speech.
+    if (
+      terminalRef.current &&
+      terminalTextRef.current.length > 0 &&
+      !current.startsWith(terminalTextRef.current)
+    ) {
+      terminalRef.current = false;
+    }
 
-    const additions: string[] = [...complete];
-    progressRef.current += consumed;
+    // Barge-in: extraction latches terminal and the pass ends. Nothing is
+    // consumed, nothing is rewound — the latch alone is what silences the
+    // dead stream, because rewinding the witness corrupts the one thing a
+    // revival must know: exactly how much of this text the user already
+    // heard. The kill is scoped by the pre-interrupt text: text still
+    // carrying it as a prefix IS the dying stream (its late tokens stay
+    // parked), but text diverging from it — a wholesale replacement
+    // committed in the same pass — is a live reply at birth and latching
+    // it would silence it wholesale. Empty text has nothing to kill either
+    // way. The DOM is never cleared: utterances already committed are the
+    // truth of what the user was given, and a screenreader that already
+    // dequeued them cannot be contradicted by removals it was told to
+    // ignore (aria-relevant="additions").
+    if (interruptSignal !== lastInterruptRef.current) {
+      lastInterruptRef.current = interruptSignal;
+      const sameStream = current.startsWith(lastTextRef.current);
+      const kills = sameStream && current.length > 0;
+      if (kills) {
+        terminalRef.current = true;
+        terminalTextRef.current = current;
+      }
+      lastTextRef.current = current;
+      if (kills) return;
+    } else {
+      lastTextRef.current = current;
+    }
+
+    const additions: string[] = [];
+    const tail = current.slice(progressRef.current);
+
+    // Sentence extraction, parked while the stream is terminal: the dead
+    // reply's continued growth is not speech. `streaming: true` is the
+    // load-bearing mode — end-of-input NEVER closes a sentence in a live
+    // stream (a pause after "…at 3." is mid-token, not a boundary), so
+    // sentences leave only behind real whitespace and the tail waits for
+    // growth or flush.
+    if (!terminalRef.current) {
+      const { sentences: complete, consumed } = extractCompleteSentences(tail, {
+        streaming: true
+      });
+      additions.push(...complete);
+      progressRef.current += consumed;
+    }
+
+    // Error edge: the message speaks inside the same ordered queue, so it
+    // lands after everything already committed, never in front of it — and
+    // the latch makes it the dead stream's final word. Announced even when
+    // the tail is empty: a reply that fails before producing a character
+    // still owes the user its ending. The mid-flight fragment never
+    // completes afterward: parked extraction is silence, not noise.
+    const errorNow = typeof error === 'string' && error.length > 0 ? error : null;
+    if (errorNow && errorNow !== prevErrorRef.current) {
+      additions.push(errorNow);
+      if (current.length > 0) {
+        terminalRef.current = true;
+        terminalTextRef.current = current;
+      }
+    }
+    prevErrorRef.current = errorNow;
 
     // Flush edge: the remainder leaves once, tagged by the stream length it
-    // covered — continued growth reopens sentence extraction past it.
+    // covered — continued growth reopens sentence extraction past it. The
+    // edge bookkeeping runs unconditionally (a flush consumed during a
+    // terminal stretch stays consumed — its edge belonged to the dead
+    // stream's lifecycle), but the announcement itself respects the latch:
+    // a dead reply's remainder is not speech, whichever channel asks for
+    // it.
     const flushNow = flush && !prevFlushRef.current;
     prevFlushRef.current = flush;
-    const remainder = current.slice(progressRef.current).trim();
+    const remainder = terminalRef.current ? '' : current.slice(progressRef.current).trim();
     if (flushNow && remainder && current.length > flushedThroughRef.current) {
       additions.push(remainder);
       flushedThroughRef.current = current.length;
@@ -203,8 +303,17 @@ export function StreamAnnouncer({
       nextIdRef.current += 1;
       return { id: nextIdRef.current, text: sentence };
     });
-    setSentences((existing) => [...existing, ...stamped].slice(-TRAILING_WINDOW));
-  }, [text, flush]);
+    setSentences((existing) => {
+      // The trim window lags the announcement — but it must NEVER swallow
+      // the batch committing right now: a burst larger than the window (ten
+      // sentences delivered in one write) still mounts every utterance at
+      // least once, because a node that never mounted is an announcement
+      // no screenreader can ever make. Excess history trims on the next
+      // commit instead.
+      const kept = Math.max(TRAILING_WINDOW, stamped.length);
+      return [...existing, ...stamped].slice(-kept);
+    });
+  }, [text, flush, error, interruptSignal]);
 
   return (
     <div

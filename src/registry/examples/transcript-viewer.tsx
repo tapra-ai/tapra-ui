@@ -4,23 +4,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw } from 'lucide-react';
 
 import { TranscriptViewer } from '@/components/ui/transcript-viewer';
-import type { TranscriptWord } from '@/lib/voice-core';
+import { formatClockPrecise, type TranscriptWord } from '@/lib/voice-core';
 
 export const demoMeta = [
   { id: 'playback', title: 'Word-timed playback follow', component: 'TranscriptPlayback' },
-  {
-    id: 'streaming',
-    title: 'Live streaming with tentative words',
-    component: 'TranscriptStreaming'
-  },
-  { id: 'long', title: 'Long transcript windowing', component: 'TranscriptLong' },
+  { id: 'speakers', title: 'Multi-speaker turns', component: 'TranscriptSpeakers' },
   {
     id: 'confidence',
     title: 'Confidence tiers and corrections',
     component: 'TranscriptConfidence'
   },
-  { id: 'bidi-stress', title: 'Code-switched bidi stress test', component: 'TranscriptBidiStress' },
-  { id: 'speakers', title: 'Multi-speaker turns', component: 'TranscriptSpeakers' }
+  {
+    id: 'streaming',
+    title: 'Live streaming with tentative words',
+    component: 'TranscriptStreaming'
+  },
+  { id: 'rtl', title: 'RTL transcript', component: 'TranscriptRtl' },
+  { id: 'long', title: 'Long transcript windowing', component: 'TranscriptLong' },
+  { id: 'bidi-stress', title: 'Code-switched bidi stress test', component: 'TranscriptBidiStress' }
 ];
 
 /** The honesty extras this demo suite exercises, layered on voice-core's word. */
@@ -47,56 +48,74 @@ function timedWords(
     }));
 }
 
-/** The play/pause/reset transport every playback demo shares. */
+/* ------------------------------------------------------------------------ */
+/* The shared transport — an instrument row, not a button bar                */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Playback chrome as one instrument: the transport circle (the family demo
+ * slot, flattened by the rectangular preset), a quiet restart glyph, and the
+ * position readout as a mono tabular instrument — position OF duration, the
+ * pairing a bare clock never carries. The readout re-renders at 10fps while
+ * the transcript itself never re-renders: it reads the same ref imperatively
+ * at rAF rate, and this row is the proof that the two clocks agree.
+ */
 function Transport({
   playing,
   onToggle,
   onReset,
   positionRef,
+  durationMs,
   children
 }: {
   playing: boolean;
   onToggle: () => void;
   onReset?: () => void;
   positionRef: React.RefObject<number>;
+  durationMs?: number;
   children?: React.ReactNode;
 }) {
-  // A 10fps React-visible clock for the readout. The transcript itself never
-  // re-renders — it reads the same ref imperatively at rAF rate.
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!playing) return;
     const interval = setInterval(() => setTick((tick) => tick + 1), 100);
     return () => clearInterval(interval);
   }, [playing]);
+  const position = formatClockPrecise((positionRef.current ?? 0) / 1000);
+  const duration = durationMs !== undefined ? formatClockPrecise(durationMs / 1000) : null;
   return (
-    <div className='flex flex-wrap items-center gap-3'>
+    <div className='flex flex-wrap items-center gap-2.5'>
       <button
         type='button'
         onClick={onToggle}
         aria-label={playing ? 'Pause' : 'Play'}
-        className='bg-primary text-primary-foreground inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-semibold transition-transform active:scale-95'
+        data-slot='demo-transport-play'
+        className='bg-primary text-primary-foreground focus-visible:ring-ring/50 inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-[scale,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:duration-100 focus-visible:ring-2 focus-visible:outline-none active:scale-95'
       >
         {playing ? (
           <Pause className='size-3.5' aria-hidden='true' />
         ) : (
           <Play className='size-3.5' aria-hidden='true' />
         )}
-        {playing ? 'Pause' : 'Play'}
       </button>
       {onReset && (
         <button
           type='button'
           onClick={onReset}
           aria-label='Restart'
-          className='border-border text-muted-foreground hover:text-foreground inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors'
+          data-slot='demo-transport-restart'
+          className='text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors duration-150 hover:duration-100 focus-visible:ring-2 focus-visible:outline-none'
         >
           <RotateCcw className='size-3.5' aria-hidden='true' />
-          Reset
         </button>
       )}
-      <span className='text-muted-foreground text-xs tabular-nums' dir='ltr'>
-        {((positionRef.current ?? 0) / 1000).toFixed(1)}s
+      <span
+        className='text-muted-foreground font-mono text-xs tabular-nums'
+        dir='ltr'
+        aria-label={duration ? `${position} of ${duration}` : position}
+      >
+        {position}
+        {duration ? <span className='text-muted-foreground/50'> / {duration}</span> : null}
       </span>
       {children}
     </div>
@@ -126,7 +145,7 @@ function useLoopingClock(
 }
 
 /* ------------------------------------------------------------------------ */
-/* 1. Playback follow — the flagship                                         */
+/* 1. Playback follow — the canonical thing, perfectly framed                */
 /* ------------------------------------------------------------------------ */
 
 /**
@@ -247,8 +266,9 @@ export function TranscriptPlayback() {
           positionRef.current = 0;
         }}
         positionRef={positionRef}
+        durationMs={DURATION}
       >
-        <span className='text-muted-foreground text-xs'>
+        <span className='text-muted-foreground ms-1 text-xs'>
           click any word to seek · scroll to break follow
         </span>
       </Transport>
@@ -274,16 +294,120 @@ export function TranscriptPlayback() {
           }}
         />
       </div>
-      <p className='text-muted-foreground text-xs leading-5'>
-        Two speakers, overlapping turns, confidence tiers, one correction, untimed interlude words,
-        and a 20-letter French word. Playback paint is imperative — the React tree never re-renders.
+      <p dir='auto' className='text-muted-foreground text-start text-xs leading-5'>
+        Press play and read along: the frontier word lights in its own reading direction — Arabic
+        right-to-left, the French inserts left-to-right inside the same line. Ink is what marks the
+        spoken past; the wash belongs only to the present. Two speakers, overlapping turns,
+        confidence tiers, one correction, untimed interlude words.
       </p>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------------ */
-/* 2. Live streaming — tentative vs final                                    */
+/* 2. Speaker turns — anatomy and auto-colors                                */
+/* ------------------------------------------------------------------------ */
+
+export function TranscriptSpeakers() {
+  const words = useMemo(() => {
+    const exchange: Array<[string, string, number]> = [
+      ['host', 'مرحبا بيك في الـ podcast، شنيا رأيك في الـ voice agents؟', 1000],
+      ['guest', 'والله الـ technology وصلت بعيد، especially في الـ Arabic dialects.', 6500],
+      ['host', 'صحيح! والـ code-switching هو التحدي الأكبر.', 12500],
+      ['guest', 'Exactly. الناس ما تحكيش لغة وحدة في جملة وحدة.', 16500],
+      ['producer-7x2', 'نقطعو هنا للـ break، نرجعو بعد دقيقتين.', 20500],
+      ['host', 'تمام، نرجعو بعد شوية.', 24500]
+    ];
+    return exchange.flatMap(([speaker, text, start]) => timedWords(text, start, 520, speaker));
+  }, []);
+
+  return (
+    <div className='w-full max-w-2xl space-y-3'>
+      <div className='border-border bg-card h-64 overflow-hidden rounded-lg border p-4'>
+        <TranscriptViewer
+          words={words}
+          speakers={[
+            { id: 'host', label: 'المقدم', color: 'var(--transcript-speaker-1, var(--chart-1))' },
+            { id: 'guest', label: 'Leïla', color: 'var(--transcript-speaker-4, var(--chart-4))' }
+          ]}
+        />
+      </div>
+      <p dir='auto' className='text-muted-foreground text-start text-xs leading-5'>
+        The lane is a margin rule, the chip a capsule — color, initial, name and a mono clock.
+        Host and guest carry explicit colors; the producer appears mid-show with no entry in the
+        speaker table at all, so lane, chip and initial are hashed deterministically from the bare
+        id. Diarized pipelines that emit only ids still scan correctly.
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* 3. Confidence and corrections — the honesty specimen                      */
+/* ------------------------------------------------------------------------ */
+
+export function TranscriptConfidence() {
+  const words = useMemo<DemoWord[]>(() => {
+    const base = timedWords(
+      'the model heard most of this clearly but hesitated on some words and a human fixed one',
+      0,
+      500,
+      'specimen'
+    );
+    const confidenceByIndex: Record<number, number> = {
+      6: 0.94, // clearly — high, unmarked
+      7: 0.61, // but — medium
+      8: 0.38, // hesitated — low
+      10: 0.72, // words — medium
+      11: 0.44, // and — low
+      12: 0.91 // human — high, unmarked
+    };
+    return base.map((word, index) => {
+      const confidence = confidenceByIndex[index];
+      const next: DemoWord = { ...word };
+      if (confidence !== undefined) next.confidence = confidence;
+      // 'fixed' (index 15) is the corrected word — the human repaired what
+      // the model heard as 'fixed one', so the original is 'fikt'.
+      if (index === 15) next.correctedFrom = 'fikt';
+      return next;
+    });
+  }, []);
+
+  return (
+    <div className='w-full max-w-2xl space-y-3'>
+      <div className='border-border bg-card rounded-lg border p-4'>
+        <TranscriptViewer words={words} showSpeakerHeaders={false} />
+      </div>
+      <dl className='text-muted-foreground grid grid-cols-1 gap-1.5 text-xs leading-5 sm:grid-cols-2'>
+        <div className='flex items-baseline gap-2'>
+          <dt className='text-foreground underline decoration-[color-mix(in_oklab,var(--transcript-confidence-low,var(--warning,var(--destructive)))_80%,transparent)] decoration-dotted decoration-2 underline-offset-[3px]'>
+            low (&lt;0.5)
+          </dt>
+          <dd>the model is guessing — verify before trusting</dd>
+        </div>
+        <div className='flex items-baseline gap-2'>
+          <dt className='text-foreground underline decoration-[color-mix(in_oklab,currentColor_32%,transparent)] decoration-dotted underline-offset-[3px]'>
+            medium (&lt;0.8)
+          </dt>
+          <dd>probably right, worth a glance</dd>
+        </div>
+        <div className='flex items-baseline gap-2'>
+          <dt className='text-foreground'>high (≥0.8)</dt>
+          <dd>unmarked — the absence of a mark IS the confident state</dd>
+        </div>
+        <div className='flex items-baseline gap-2'>
+          <dt className='text-foreground underline decoration-[color-mix(in_oklab,var(--transcript-corrected,var(--transcript-active,var(--primary)))_80%,transparent)] decoration-2 underline-offset-[3px]'>
+            corrected
+          </dt>
+          <dd>a human fixed it — hover for the original</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* 4. Live streaming — tentative vs final                                    */
 /* ------------------------------------------------------------------------ */
 
 const STREAM_SCRIPT =
@@ -293,6 +417,10 @@ const STREAM_SCRIPT =
  * Simulated streaming ASR: committed words accrue in bursts while the tail
  * stays tentative. The tentative tail is realistic — lowercase, unpunctuated,
  * occasionally revising itself — because real partials are exactly that.
+ * Note what the tail does NOT do: Arabic words never italicize. The script
+ * has no italic tradition, and an obliqued Arabic glyph is a forgery — the
+ * tentative register carries itself in tint and dotted underline, italic
+ * only where the script italicizes natively.
  */
 export function TranscriptStreaming() {
   const finalWords = useMemo(() => timedWords(STREAM_SCRIPT, 0, 520, 'caller'), []);
@@ -342,18 +470,86 @@ export function TranscriptStreaming() {
           windowed={false}
         />
       </div>
-      <p className='text-muted-foreground text-xs leading-5'>
-        Committed words are plain text — untimed, no playback claims. The dotted-italic tail is the
+      <p dir='auto' className='text-muted-foreground text-start text-xs leading-5'>
+        Committed words are plain text — untimed, no playback claims. The tinted, dotted tail is the
         in-flight recognition: it revises itself, gains punctuation only when it commits, and the
-        frontier word pulses gently as a state, not a mount — committing never flashes the tail.
-        Watch the frontier word correct itself mid-stream.
+        frontier word breathes as a state, not a mount — committing never flashes the tail. Latin
+        partials italicize; Arabic ones never do.
       </p>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------------ */
-/* 3. Long transcript — windowing, follow, memory                            */
+/* 5. RTL transcript — the first-class mirrored composition                  */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * The RTL-native transcript, embedded in the demo's own dir='rtl' scope (not
+ * just the frame toggle): the lanes sit on the right edge, chips mirror,
+ * playback follow scrolls an Arabic column, the mono clocks stay physical
+ * LTR, and the karaoke sweep inside every Arabic word travels right-to-left
+ * — the direction the voice actually moves. Latin inserts inside the same
+ * line sweep left-to-right: each word is honest about its own script.
+ */
+export function TranscriptRtl() {
+  const words = useMemo(() => {
+    const exchange: Array<[string, string, number]> = [
+      ['agent', 'مرحبا! أنا المساعد الصوتي متاعك. شني نجم نعمللك اليوم؟', 400],
+      ['user', 'نحب نعرف شنوة صار في الـ transcription متاع الاجتماع اللي بعثته البارح.', 6000],
+      [
+        'agent',
+        'الخدمة كملت الليلة في 03:40. النتيجة فيها 4200 كلمة، والـ confidence العام 94%. تحب نلخصهولك؟',
+        13600
+      ],
+      ['user', 'أي نعم، وقلي شكون تكلم أكثر واحد.', 23000],
+      ['agent', 'المدير تكلم 60% من الوقت — تقريبا ضعف أي واحد آخر في الاجتماع.', 27200]
+    ];
+    return exchange.flatMap(([speaker, text, start]) => timedWords(text, start, 540, speaker));
+  }, []);
+  const positionRef = useRef(0);
+  const [playing, setPlaying] = useState(false);
+  const DURATION = 35000;
+  useLoopingClock(positionRef, DURATION, playing);
+
+  return (
+    <div className='w-full max-w-2xl space-y-3' dir='rtl'>
+      <Transport
+        playing={playing}
+        onToggle={() => setPlaying((value) => !value)}
+        onReset={() => {
+          positionRef.current = 0;
+        }}
+        positionRef={positionRef}
+        durationMs={DURATION}
+      />
+      <div className='border-border bg-card h-72 overflow-hidden rounded-lg border p-4'>
+        <TranscriptViewer
+          words={words}
+          speakers={[
+            { id: 'agent', label: 'المساعد', color: 'var(--transcript-speaker-5, var(--chart-5))' },
+            { id: 'user', label: 'كريم بن عيسى', color: 'var(--transcript-speaker-2, var(--chart-2))' }
+          ]}
+          positionRef={positionRef}
+          onSeekWord={(index) => {
+            const word = words[index];
+            if (word?.t0Ms !== undefined) positionRef.current = word.t0Ms;
+          }}
+        />
+      </div>
+      {/* dir='auto' on an English caption inside an RTL demo scope: the prose
+          re-resolves its own direction instead of inheriting the demo's. */}
+      <p dir='auto' className='text-muted-foreground text-start text-xs leading-5'>
+        The whole composition mirrored: lanes on the right, chips mirrored, the karaoke sweep
+        traveling right-to-left inside Arabic words. The mono clock never mirrors — time is
+        physical. Press play and watch the wash move with the voice.
+      </p>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------------ */
+/* 6. Long transcript — windowing, follow, memory                            */
 /* ------------------------------------------------------------------------ */
 
 const LONG_POOL = [
@@ -417,20 +613,16 @@ export function TranscriptLong() {
 
   return (
     <div className='w-full max-w-2xl space-y-3'>
-      <Transport
-        playing={playing}
-        onToggle={() => setPlaying((value) => !value)}
-        positionRef={positionRef}
-      >
+      <Transport playing={playing} onToggle={() => setPlaying((value) => !value)} positionRef={positionRef}>
         <button
           type='button'
           onClick={() => setSpeed((value) => (value === 1 ? 6 : 1))}
-          className='border-border text-muted-foreground hover:text-foreground inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium transition-colors'
+          className='border-border text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 ms-1 inline-flex h-8 items-center rounded-md border px-2.5 font-mono text-xs transition-colors duration-150 hover:duration-100 focus-visible:ring-2 focus-visible:outline-none'
         >
-          {speed}× speed
+          {speed}×
         </button>
         <span className='text-muted-foreground text-xs tabular-nums' dir='ltr'>
-          {words.length} words
+          {words.length.toLocaleString('en-US')} words
         </span>
       </Transport>
       <div className='border-border bg-card h-80 overflow-hidden rounded-lg border p-4'>
@@ -448,79 +640,17 @@ export function TranscriptLong() {
           }}
         />
       </div>
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-start text-xs leading-5'>
         1400 words mount progressively — scroll fast and the sentinel extends the window ahead of
-        you. Speaker colors here are automatic, hashed from bare ids. Scroll up mid-playback and the
-        Follow pill appears; click it to jump back to the frontier.
+        you, never after. Edges fade only while content continues past them. Scroll up mid-playback
+        and the Follow pill arrives as glass; click it to jump back to the frontier.
       </p>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------------ */
-/* 4. Confidence and corrections — the honesty specimen                      */
-/* ------------------------------------------------------------------------ */
-
-export function TranscriptConfidence() {
-  const words = useMemo<DemoWord[]>(() => {
-    const base = timedWords(
-      'the model heard most of this clearly but hesitated on some words and a human fixed one',
-      0,
-      500,
-      'specimen'
-    );
-    const confidenceByIndex: Record<number, number> = {
-      6: 0.94, // clearly — high, unmarked
-      7: 0.61, // but — medium
-      8: 0.38, // hesitated — low
-      10: 0.72, // words — medium
-      11: 0.44, // and — low
-      12: 0.91 // human — high, unmarked
-    };
-    return base.map((word, index) => {
-      const confidence = confidenceByIndex[index];
-      const next: DemoWord = { ...word };
-      if (confidence !== undefined) next.confidence = confidence;
-      if (index === 13) next.correctedFrom = 'fixed one';
-      return next;
-    });
-  }, []);
-
-  return (
-    <div className='w-full max-w-2xl space-y-3'>
-      <div className='border-border bg-card rounded-lg border p-4'>
-        <TranscriptViewer words={words} showSpeakerHeaders={false} />
-      </div>
-      <dl className='text-muted-foreground grid grid-cols-1 gap-1.5 text-xs leading-5 sm:grid-cols-2'>
-        <div className='flex items-baseline gap-2'>
-          <dt className='text-foreground underline decoration-[color-mix(in_oklab,var(--transcript-confidence-low,var(--warning,var(--destructive)))_85%,transparent)] decoration-dotted decoration-2 underline-offset-[3px]'>
-            low (&lt;0.5)
-          </dt>
-          <dd>the model is guessing — verify before trusting</dd>
-        </div>
-        <div className='flex items-baseline gap-2'>
-          <dt className='text-foreground underline decoration-[color-mix(in_oklab,currentColor_35%,transparent)] decoration-dotted underline-offset-[3px]'>
-            medium (&lt;0.8)
-          </dt>
-          <dd>probably right, worth a glance</dd>
-        </div>
-        <div className='flex items-baseline gap-2'>
-          <dt className='text-foreground'>high (≥0.8)</dt>
-          <dd>unmarked — the absence of a mark IS the confident state</dd>
-        </div>
-        <div className='flex items-baseline gap-2'>
-          <dt className='text-foreground underline decoration-[color-mix(in_oklab,var(--transcript-corrected,var(--transcript-active,var(--primary)))_80%,transparent)] decoration-2 underline-offset-[3px]'>
-            corrected
-          </dt>
-          <dd>a human fixed it — hover for the original</dd>
-        </div>
-      </dl>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------------ */
-/* 5. Bidi stress test                                                       */
+/* 7. Bidi stress test                                                       */
 /* ------------------------------------------------------------------------ */
 
 /** Each case: the line, and what naive rendering gets wrong. */
@@ -587,46 +717,9 @@ export function TranscriptBidiStress() {
           </p>
         </div>
       ))}
-      <p className='text-muted-foreground text-xs leading-5'>
+      <p dir='auto' className='text-muted-foreground text-start text-xs leading-5'>
         Static render, no timing. Compare any line against the same text pasted into a transcript UI
         that renders plain strings — the reordering is immediate.
-      </p>
-    </div>
-  );
-}
-
-/* ------------------------------------------------------------------------ */
-/* 6. Speaker turns — anatomy and auto-colors                                */
-/* ------------------------------------------------------------------------ */
-
-export function TranscriptSpeakers() {
-  const words = useMemo(() => {
-    const exchange: Array<[string, string, number]> = [
-      ['host', 'مرحبا بيك في الـ podcast، شنيا رأيك في الـ voice agents؟', 1000],
-      ['guest', 'والله الـ technology وصلت بعيد، especially في الـ Arabic dialects.', 6500],
-      ['host', 'صحيح! والـ code-switching هو التحدي الأكبر.', 12500],
-      ['guest', 'Exactly. الناس ما تحكيش لغة وحدة في جملة وحدة.', 16500],
-      ['producer-7x2', 'نقطعو هنا للـ break، نرجعو بعد دقيقتين.', 20500],
-      ['host', 'تمام، نرجعو بعد شوية.', 24500]
-    ];
-    return exchange.flatMap(([speaker, text, start]) => timedWords(text, start, 520, speaker));
-  }, []);
-
-  return (
-    <div className='w-full max-w-2xl space-y-3'>
-      <div className='border-border bg-card h-64 overflow-hidden rounded-lg border p-4'>
-        <TranscriptViewer
-          words={words}
-          speakers={[
-            { id: 'host', label: 'المقدم', color: 'var(--transcript-speaker-1, var(--chart-1))' },
-            { id: 'guest', label: 'Leïla', color: 'var(--transcript-speaker-4, var(--chart-4))' }
-          ]}
-        />
-      </div>
-      <p className='text-muted-foreground text-xs leading-5'>
-        Host and guest carry explicit colors. The producer appears mid-show with no entry in the
-        speaker table at all — the lane, chip color and initial are hashed deterministically from
-        the bare id, so diarized pipelines that emit only ids still scan correctly.
       </p>
     </div>
   );

@@ -110,11 +110,20 @@
      120ms close for panels, 150ms for micro-interactions (icon swaps,
      color states). The pill slide itself rides the open duration: it is
      always an arrival, never a departure.
+     Hover states are an inverse pair of their own: the arrival answers
+     the hand fast (100ms — the interface must not feel like it is
+     thinking) while the departure settles slower (150ms, the micro
+     duration) so the state never reads as flicker under a passing
+     pointer. Micro-hover elements therefore declare
+     transition-duration: var(--chrome-micro-dur) at rest and override to
+     var(--chrome-micro-in-dur) on :hover/:focus-visible — the override
+     wins because pseudo-class specificity beats the element selector.
      ------------------------------------------------------------------ */
   --ease-chrome: cubic-bezier(0.22, 1, 0.36, 1);
   --chrome-open-dur: 200ms;
   --chrome-close-dur: 120ms;
   --chrome-micro-dur: 150ms;
+  --chrome-micro-in-dur: 100ms;
   --chrome-pill-dur: 200ms;
 
   /* ------------------------------------------------------------------
@@ -400,13 +409,97 @@
   }
 }
 
-/*
-  Playing-word painting: transcript components stamp `data-playing` imperatively
-  (zero React renders per playback tick); the stylesheet owns what it looks like.
-  Override freely — the attribute contract is behavior, the paint is yours.
-*/
-[data-playing] {
-  color: var(--transcript-active);
+/* ==========================================================================
+   PAGE-LEVEL DETAILS — chrome layer. Studio/token layers live elsewhere;
+   these are document mechanics, not brand decisions.
+   ========================================================================== */
+
+/* Selection is ink-inverse, both themes — the limestone page turns inside
+   out exactly where the reader's hand is. Deliberately NOT the brand orange:
+   a selection must read as a mechanical state of the document, not as
+   decoration, and inverse ink is the most confident reading-state a
+   rectangular identity can make. */
+::selection {
+  background: var(--selection);
+  color: var(--selection-foreground);
+}
+
+/* Scrollbars: thin, chromeless, rectangular — never rounded thumbs. The
+   track stays transparent so the page edge is uninterrupted; the thumb is
+   the quietest structure tone and steps up on interaction. Firefox gets the
+   two modern properties; WebKit gets the pseudo-element pair with a width
+   that reads as a hairline ledger edge rather than a control. Components
+   that need an invisible scroll keep their own overrides. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted-foreground);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* The scroll reveal (components/home/reveal.tsx): the pre-state and its
+   resolution are chrome law, so they live here once, not per instance.
+   The hidden state is only ever applied by the imperative observer code —
+   server renders and reduced-motion users never see it. The entrance is
+   the hero's own gesture, quieter: a short rise out of a slight blur,
+   canonical ease, 440ms. */
+.reveal-pre {
+  opacity: 0;
+  transform: translateY(10px);
+  filter: blur(2px);
+  transition-property: opacity, transform, filter;
+  transition-duration: 440ms;
+  transition-timing-function: var(--ease-chrome);
+  transition-delay: var(--reveal-delay, 0ms);
+}
+.reveal-pre.reveal-entered {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .reveal-pre {
+    opacity: 1;
+    transform: none;
+    filter: none;
+    transition: none;
+  }
+}
+
+/* Print: a reference page prints as a document — chrome, navigation and
+   interactive framing dissolve; the article keeps its measure. Disclosure
+   content is force-opened so source code and notes are never swallowed by
+   a closed <details>. Cheap to keep honest, so it exists. */
+@media print {
+  /* Scoped by data-chrome, never by element name — article and section
+     headers ARE the document, only the site chrome is not. */
+  [data-chrome='header'],
+  [data-chrome='sidebar'],
+  [data-chrome='mobile-nav'],
+  [data-slot='preview-frame'] > div:first-child {
+    display: none !important;
+  }
+  body {
+    background: white;
+  }
 }
 
 /* ==========================================================================

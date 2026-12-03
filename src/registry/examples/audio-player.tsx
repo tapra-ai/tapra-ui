@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Download, Pause, Play, Volume2, VolumeX } from 'lucide-react';
+import { Download, Volume, Volume1, Volume2, VolumeX } from 'lucide-react';
 
 import {
   AudioPlayer,
@@ -17,11 +17,13 @@ import {
   useAudioPlayer
 } from '@/components/ui/audio-player';
 import { seededRandom } from '@/lib/voice-core';
+import { cn } from '@/lib/utils';
 
 export const demoMeta = [
-  { id: 'transport', title: 'Full waveform transport', component: 'AudioPlayerTransport' },
-  { id: 'compact', title: 'Compact composition', component: 'AudioPlayerCompact' },
-  { id: 'duel', title: 'Exclusive playback duel', component: 'AudioPlayerDuel' },
+  { id: 'transport', title: 'The full transport', component: 'AudioPlayerTransport' },
+  { id: 'compact', title: 'Compact pill', component: 'AudioPlayerCompact' },
+  { id: 'minimal', title: 'Minimal pair', component: 'AudioPlayerMinimal' },
+  { id: 'duel', title: 'Exclusive playback', component: 'AudioPlayerDuel' },
   { id: 'error', title: 'Error and retry', component: 'AudioPlayerErrorState' }
 ];
 
@@ -108,74 +110,142 @@ function useDemoAudio(seed = 42) {
   return audio;
 }
 
-/** The full composition: waveform scrubber, transport, speed, volume, download. */
+/**
+ * The pre-audio placeholder mirrors the mounted composition's geometry —
+ * same shapes, same positions, same rhythm — so the swap is a fade-in of
+ * content, never a layout jump. Rectangles that pulse are a screenshot of
+ * loading; these are the player's bones.
+ */
+function TransportSkeleton() {
+  return (
+    <div
+      data-slot='demo-transport-skeleton'
+      aria-hidden='true'
+      className='border-border bg-card w-full max-w-xl rounded-xl border p-4'
+    >
+      <div className='flex items-center gap-3'>
+        <div className='bg-muted size-9 shrink-0 rounded-full' />
+        <div className='flex h-[52px] flex-1 items-center gap-[3px]'>
+          {Array.from({ length: 48 }, (_, i) => (
+            <div
+              key={i}
+              className='bg-muted w-[3px] flex-none rounded-full'
+              style={{ height: `${14 + Math.round(30 * Math.abs(Math.sin(i * 1.7)))}%` }}
+            />
+          ))}
+        </div>
+      </div>
+      <div className='mt-3 flex items-center gap-1.5'>
+        <div className='bg-muted h-3 w-8 rounded-sm' />
+        <div className='bg-muted h-3 w-2 rounded-sm' />
+        <div className='bg-muted h-3 w-8 rounded-sm' />
+        <div className='ms-auto flex items-center gap-2'>
+          <div className='bg-muted h-6 w-11 rounded-md' />
+          <div className='bg-muted size-7 rounded-md' />
+          <div className='bg-muted h-1 w-20 rounded-full' />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Volume icon tier: the glyph tells the truth about loudness, not just
+ * mute — silent, low, medium, full. The transitions between tiers are
+ * instant because loudness itself is instant.
+ */
+function volumeIcon(muted: boolean, volume: number) {
+  if (muted) return <VolumeX className='size-4' />;
+  if (volume < 0.34) return <Volume className='size-4' />;
+  if (volume < 0.67) return <Volume1 className='size-4' />;
+  return <Volume2 className='size-4' />;
+}
+
+const ICON_BUTTON_DEMO =
+  // The download affordance shares the transport's press sentence: fast in,
+  // slow settle out, scale 0.96 on the canonical ease (the CSS is colocated
+  // in audio-player; these classes pick up the visual half).
+  'relative inline-flex size-8 items-center justify-center rounded-md hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none before:absolute before:-inset-1 before:rounded-lg before:content-[""] transition-[background-color,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.96] active:duration-[110ms] motion-reduce:transition-none motion-reduce:active:scale-100';
+
+/** The canonical composition: waveform scrubber, transport, speed, volume, download. */
 export function AudioPlayerTransport() {
   const audio = useDemoAudio();
-  if (!audio) return <div className='bg-muted h-24 w-full max-w-xl animate-pulse rounded-lg' />;
+  if (!audio) return <TransportSkeleton />;
   return (
     <div className='w-full max-w-xl space-y-2'>
       <AudioPlayer src={audio.url} className='border-border bg-card rounded-xl border p-4'>
         <div className='flex items-center gap-3'>
-          <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90'>
-            {({ playing }) =>
-              playing ? (
-                <Pause className='size-4' fill='currentColor' />
-              ) : (
-                <Play className='size-4' fill='currentColor' />
-              )
-            }
-          </AudioPlayerButton>
-          <div className='flex-1'>
-            <AudioPlayerWaveformProgress peaks={audio.peaks} height={56} />
+          {/* The default morph face is the canonical look — the play/pause
+              glyphs hand off through the mid-scale crossfade the component
+              ships, not a custom render prop. */}
+          <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90' />
+          {/* min-w-0: the waveform owns every leftover pixel and none of the
+              fixed chrome's — a canvas's min-content would otherwise crowd
+              the row's controls off their own width on narrow surfaces. */}
+          <div className='flex h-full min-w-0 flex-1 items-center self-stretch'>
+            <AudioPlayerWaveformProgress peaks={audio.peaks} height={52} />
           </div>
         </div>
         <div className='mt-3 flex flex-wrap items-center gap-x-3 gap-y-2'>
-          {/* Two semantic groups, so a narrow row breaks cleanly instead of
-              crushing the volume rail: readouts stay with readouts, transport
-              controls stay with transport controls. One line where it fits,
-              two honest lines where it does not. */}
+          {/* The wrap sentence: instruments with instruments, controls with
+              controls. Where the row fits it is one line — readouts at the
+              start, download closing it at the end. Where it does not, the
+              control strip wraps whole to its own line, end-aligned, with
+              the rail compressing to its floor instead of being crushed. */}
           <div className='flex items-center gap-1.5'>
             <AudioPlayerTime />
-            <span className='text-muted-foreground text-xs'>/</span>
+            <span className='text-muted-foreground/60 text-xs'>/</span>
             <AudioPlayerDuration />
-            <AudioPlayerTime showRemaining className='text-muted-foreground/70 ms-1' />
+            <AudioPlayerTime showRemaining className='text-muted-foreground/60 ms-1.5' />
           </div>
           <div className='ms-auto flex items-center gap-2'>
             <AudioPlayerSpeed />
-            <AudioPlayerVolume>
+            <AudioPlayerVolume className='min-w-0'>
               <AudioPlayerMuteButton>
-                {({ muted }) =>
-                  muted ? <VolumeX className='size-4' /> : <Volume2 className='size-4' />
-                }
+                {({ muted, volume }) => volumeIcon(muted, volume)}
               </AudioPlayerMuteButton>
-              <AudioPlayerVolumeSlider />
+              {/* The rail compresses under pressure rather than forcing the
+                  strip onto its own line — 80px preferred, 48px floor, the
+                  meter never crushed to a tick. */}
+              <AudioPlayerVolumeSlider className='w-20 min-w-12' />
             </AudioPlayerVolume>
             <a
               href={audio.url}
               download='tapra-demo.wav'
               aria-label='Download'
-              className='hover:bg-muted focus-visible:ring-ring/50 relative inline-flex size-8 items-center justify-center rounded-md transition-colors before:absolute before:-inset-1 before:rounded-lg before:content-[""] focus-visible:ring-3 focus-visible:outline-none'
+              className={cn(ICON_BUTTON_DEMO, 'shrink-0')}
             >
               <Download className='size-4' />
             </a>
           </div>
         </div>
       </AudioPlayer>
-      <p className='text-muted-foreground px-1 text-xs'>
-        Focus the waveform and scrub with arrow keys (shift for bigger steps), Home/End for the
-        edges, space to play and pause. Screen readers hear the position in time — "0:42 of 2:15" —
-        tracking playback live, never a raw slider number.
+      <p dir='auto' className='text-muted-foreground px-1 text-xs leading-5'>
+        Play it. Scrub the waveform, change the speed, drag the volume. Arrow keys move ±1s (shift
+        ±5s), Home/End jump the edges, space toggles playback — screen readers hear the position as
+        time, live.
       </p>
     </div>
   );
 }
 
-/** Minimal composition: button, bar, time. */
+/** Compact composition: button, bar, time — the pill messaging surfaces use. */
 export function AudioPlayerCompact() {
   const audio = useDemoAudio(7);
-  if (!audio) return <div className='bg-muted h-12 w-full max-w-md animate-pulse rounded-lg' />;
+  if (!audio) {
+    return (
+      <div
+        aria-hidden='true'
+        className='border-border bg-card flex w-full max-w-md items-center gap-2 rounded-full border py-1.5 ps-1 pe-2.5'
+      >
+        <div className='bg-muted size-8 shrink-0 rounded-full' />
+        <div className='bg-muted h-1 flex-1 rounded-full' />
+        <div className='bg-muted h-3 w-8 rounded-sm' />
+      </div>
+    );
+  }
   return (
-    <div className='w-full max-w-md'>
+    <div className='w-full max-w-md space-y-2'>
       <AudioPlayer src={audio.url}>
         <div
           data-slot='demo-player-pill'
@@ -186,6 +256,42 @@ export function AudioPlayerCompact() {
           <AudioPlayerTime />
         </div>
       </AudioPlayer>
+      <p dir='auto' className='text-muted-foreground px-1 text-xs leading-5'>
+        Three parts, no chrome: the rail blooms under the hand, the readout counts in mono.
+      </p>
+    </div>
+  );
+}
+
+/** The smallest honest player: one button, two readouts, nothing else. */
+export function AudioPlayerMinimal() {
+  const audio = useDemoAudio(23);
+  if (!audio) {
+    return (
+      <div
+        aria-hidden='true'
+        className='flex w-full max-w-md items-center gap-2.5 px-1 py-1'
+      >
+        <div className='bg-muted size-9 shrink-0 rounded-full' />
+        <div className='bg-muted h-3 w-8 rounded-sm' />
+        <div className='bg-muted h-3 w-2 rounded-sm' />
+        <div className='bg-muted h-3 w-8 rounded-sm' />
+      </div>
+    );
+  }
+  return (
+    <div className='w-full max-w-md space-y-2'>
+      <AudioPlayer src={audio.url}>
+        <div className='flex items-center gap-2.5 px-1 py-1'>
+          <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90' />
+          <AudioPlayerTime />
+          <span className='text-muted-foreground/60 text-xs'>/</span>
+          <AudioPlayerDuration />
+        </div>
+      </AudioPlayer>
+      <p dir='auto' className='text-muted-foreground px-1 text-xs leading-5'>
+        No scrubber at all: for clips so short seeking is noise, the transport is the button.
+      </p>
     </div>
   );
 }
@@ -199,7 +305,25 @@ export function AudioPlayerDuel() {
   const first = useDemoAudio(13);
   const second = useDemoAudio(97);
   if (!first || !second) {
-    return <div className='bg-muted h-32 w-full max-w-xl animate-pulse rounded-lg' />;
+    return (
+      <div aria-hidden='true' className='grid w-full max-w-xl gap-3 sm:grid-cols-2'>
+        {[0, 1].map((n) => (
+          <div key={n} className='border-border bg-card rounded-xl border p-3'>
+            <div className='mb-2 flex items-center gap-2'>
+              <div className='bg-muted size-8 rounded-full' />
+              <div className='bg-muted h-3.5 w-14 rounded-sm' />
+              <div className='flex-1' />
+              <div className='bg-muted h-6 w-11 rounded-md' />
+            </div>
+            <div className='bg-muted h-1 w-full rounded-full' />
+            <div className='mt-1.5 flex items-center gap-1.5 px-0.5'>
+              <div className='bg-muted h-3 w-8 rounded-sm' />
+              <div className='bg-muted h-3 w-8 rounded-sm' />
+            </div>
+          </div>
+        ))}
+      </div>
+    );
   }
   return (
     <div className='w-full max-w-xl space-y-2'>
@@ -223,14 +347,14 @@ export function AudioPlayerDuel() {
             <AudioPlayerProgress />
             <div className='mt-1.5 flex items-center gap-1.5 px-0.5'>
               <AudioPlayerTime />
-              <span className='text-muted-foreground text-xs'>/</span>
+              <span className='text-muted-foreground/60 text-xs'>/</span>
               <AudioPlayerDuration />
             </div>
           </AudioPlayer>
         ))}
       </div>
-      <p className='text-muted-foreground px-1 text-xs'>
-        Press play on either card: the other pauses. One sound at a time, like the phone in your
+      <p dir='auto' className='text-muted-foreground px-1 text-xs leading-5'>
+        Press play on either card — the other pauses. One sound at a time, like the phone in your
         pocket.
       </p>
     </div>
@@ -254,7 +378,18 @@ export function AudioPlayerErrorState() {
     return () => URL.revokeObjectURL(url);
   }, []);
   if (!brokenUrl || !good) {
-    return <div className='bg-muted h-16 w-full max-w-md animate-pulse rounded-lg' />;
+    return (
+      <div
+        aria-hidden='true'
+        className='border-border bg-card w-full max-w-md rounded-xl border p-3'
+      >
+        <div className='flex items-center gap-2'>
+          <div className='bg-muted size-8 rounded-full' />
+          <div className='bg-muted h-1 flex-1 rounded-full' />
+          <div className='bg-muted h-3 w-8 rounded-sm' />
+        </div>
+      </div>
+    );
   }
   return (
     <div className='w-full max-w-md space-y-2'>
@@ -268,7 +403,7 @@ export function AudioPlayerErrorState() {
         <button
           type='button'
           onClick={() => setFixed((value) => !value)}
-          className='border-border hover:bg-muted rounded-md border px-2 py-1 text-xs transition-colors'
+          className='border-border hover:bg-muted rounded-md border px-2 py-1 text-xs transition-colors active:scale-[0.97]'
         >
           {fixed ? 'Break the source again' : 'Swap in a working clip'}
         </button>
@@ -285,16 +420,27 @@ function AudioPlayerErrorBody() {
   return (
     <div className='space-y-2'>
       <div className='flex items-center gap-2'>
-        <AudioPlayerButton className='bg-primary text-primary-foreground hover:bg-primary/90 size-8' />
+        {/* The error halo: the button itself carries the failure state —
+            a tight destructive ring hugging the transport, so the retry
+            invitation is visible before the explanation below is read.
+            Press it — the retry reloads the resource, and a working clip
+            clears the ring in place. No offset: a floating frame reads as
+            decoration, a hugging ring reads as state. */}
+        <AudioPlayerButton
+          className={cn(
+            'bg-primary text-primary-foreground hover:bg-primary/90 size-8',
+            error && 'ring-destructive/70 ring-2'
+          )}
+        />
         <AudioPlayerProgress />
         <AudioPlayerTime />
       </div>
       {error ? (
-        <p className='text-destructive px-1 text-xs' role='alert'>
+        <p dir='auto' className='text-destructive px-1 text-xs leading-5' role='alert'>
           This clip could not be loaded. Press play to retry, or swap in a working clip below.
         </p>
       ) : (
-        <p className='text-muted-foreground px-1 text-xs'>
+        <p dir='auto' className='text-muted-foreground px-1 text-xs leading-5'>
           {playing ? 'Playing — the error state cleared itself.' : 'Press play.'}
         </p>
       )}

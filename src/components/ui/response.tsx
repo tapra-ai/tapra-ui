@@ -1,13 +1,16 @@
 'use client';
 
 import {
+  createContext,
   createElement,
   isValidElement,
   memo,
+  useContext,
   useMemo,
   type ComponentType,
   type ElementType,
-  type ReactNode
+  type ReactNode,
+  type SVGProps
 } from 'react';
 import { code as streamdownCodePlugin } from '@streamdown/code';
 import {
@@ -32,7 +35,12 @@ import { cn } from '@/lib/utils';
  *   node_modules and only reaches the browser if the user adds an `@source`
  *   scan directive to their CSS; depending on it renders agent answers as
  *   unstyled plaintext. Typography here is em-relative so one `text-sm` or
- *   `text-base` on the root rescales the whole answer.
+ *   `text-base` on the root rescales the whole answer. Measure is capped at
+ *   68ch on prose blocks — paragraphs, list items, quotes — so long answers
+ *   stay readable inside wide surfaces, while tables and code blocks (which
+ *   scroll rather than wrap) keep the surface's full width. Leading is 1.65:
+ *   answers are read, not scanned, and Arabic ascenders and below-baseline
+ *   marks crowd and clip under ~1.5. Latin loses nothing in the margin.
  * - Direction without display:contents. Streamdown's own dir='auto' wraps
  *   every block in a display:contents div, which silently breaks its own
  *   architecture: space-y margins don't apply to those wrappers, the
@@ -54,12 +62,24 @@ import { cn } from '@/lib/utils';
  *   and can reorder the very mixed-script line it was meant to fix. Inline
  *   code is physical content: pinned dir='ltr', never split into
  *   per-character spans.
+ *   Nested lists are directionally COHERENT, not per-item zigzagged: a
+ *   sub-list inherits the direction of the item it hangs from (propagated
+ *   through a React context, not DOM inference), because depth is hierarchy —
+ *   a flipped grandchild item drifting toward the opposite margin destroys
+ *   the nesting the indentation exists to communicate. Per-item flipping is
+ *   preserved where it carries meaning: at the list's first level.
  *   Blockquotes scan their content for the first strong character
  *   (descending past dir-carrying children, which the HTML algorithm skips)
  *   so the rail lands on the side the quote actually reads from; they are
  *   deliberately NOT italic: synthesized oblique Arabic is a
  *   legibility regression, so the quote reads as a quote through border,
  *   tone and indent instead.
+ * - Ordered-list markers read left-to-right in every item. In an RTL item
+ *   the browser renders the marker's trailing period in RTL order — "1."
+ *   becomes ".1", which reads as a defect in every script. The scoped sheet
+ *   pins the marker box to direction:ltr with bidi embedding, so the number
+ *   and its period stay in universal order while the marker itself still
+ *   sits on the item's own side.
  * - Real syntax highlighting. Streamdown 2.x ships no highlighter — it is
  *   a plugin architecture, and a bare <Streamdown> renders every code block
  *   as monochrome text. The @streamdown/code shiki plugin is wired in by
@@ -75,13 +95,31 @@ import { cn } from '@/lib/utils';
  *   itself documents (`data-streamdown`), no `!important`, no layering games:
  *   unlayered author CSS simply wins over Tailwind's layered utilities, so
  *   the chrome looks identical whether or not streamdown's dist is scanned.
+ *   The table's control row is pulled out of flow into the same
+ *   progressive-disclosure overlay the code block uses — one chrome language
+ *   for both shells, no dead stripe of icons parked above the data.
+ * - The copy confirmation. Streamdown swaps its copy glyph for a check on
+ *   success and back — a hard cut in stock rendering. The icons prop is a
+ *   documented extension point, so the check is re-supplied here as the same
+ *   glyph in a shell that arrives: scale 0.25→1, blur clearing, opacity, on
+ *   the canonical ease — a morph, never a swap — and instant under reduced
+ *   motion. Because the swap is a REMOUNT (streamdown renders either the
+ *   copy icon or the check, never both), a mount animation is exactly the
+ *   right mechanism: it plays on every confirmation and never at rest.
+ * - No word cascade. Streamdown's `animated` prop fades each word in as it
+ *   streams; the animation is shipped in this sheet but deliberately not
+ *   wired into any demo or default — on a continuously growing surface the
+ *   cascade is noise layered over information that already arrives visibly:
+ *   the text itself growing, plus the caret. Motion that implies nothing is
+ *   the cheap version of streaming.
  * - Honest memoization. The memo comparator shallow-compares ALL props —
  *   children, className, components and every rest prop. ElevenLabs' response
  *   primitive memoized on children alone, so a changed className or callback
  *   silently rendered stale; that is a documented bug, not a pattern.
  * - Reduced motion. Streamdown ships no `prefers-reduced-motion` handling at
- *   all; the injected sheet stops its word-cascade animation and the caret
- *   blink while keeping color/opacity feedback.
+ *   all; the injected sheet stops its word-cascade animation, the caret
+ *   blink, the check-arrival and every chrome transition while keeping
+ *   color/opacity feedback — the static rendering carries the same states.
  *
  * Streamdown still owns everything behavioral: incomplete-markdown repair
  * mid-stream, sanitization, copy/download/fullscreen controls, table
@@ -106,7 +144,10 @@ const RESPONSE_STYLES = `
      streamdown keeps its behavior: target=_blank rel=noreferrer, the
      link-safety confirmation modal (which renders the link as a <button>),
      and the provisional dashed state while the closing paren is still
-     streaming in. — */
+     streaming in. Hover timing is the asymmetric inverse pair: the
+     underline deepens fast on arrival (100ms) and relaxes slower on
+     departure (180ms) — base carries the OUT timing, hover overrides
+     with the IN timing, the only way CSS expresses the pair. — */
 [data-slot='response'] a,
 [data-slot='response'] [data-streamdown='link'] {
   color: var(--primary);
@@ -117,11 +158,15 @@ const RESPONSE_STYLES = `
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
   border-radius: 2px;
-  transition: text-decoration-color 150ms ease;
+  transition:
+    text-decoration-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    text-decoration-thickness 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-slot='response'] a:hover,
 [data-slot='response'] [data-streamdown='link']:hover {
   text-decoration-color: var(--primary);
+  text-decoration-thickness: 1.5px;
+  transition-duration: 100ms;
 }
 [data-slot='response'] a:focus-visible,
 [data-slot='response'] [data-streamdown='link']:focus-visible {
@@ -145,20 +190,47 @@ const RESPONSE_STYLES = `
   text-decoration-color: var(--muted-foreground);
 }
 
+/* — Heading ladders: a heading whose previous sibling is also a heading is
+     one unit, not two sections — its top margin tightens to the section-gap
+     value so the ladder reads as a single composed block. Base margins stay
+     on the components themselves; this sheet rule only collapses the
+     heading-follows-heading case. — */
+[data-slot='response'] :is(h1, h2, h3, h4, h5, h6) + :is(h2, h3, h4, h5, h6) {
+  margin-top: 0.7em;
+}
+
+/* — Ordered-list markers are physical content: digits and their trailing
+     period stay in LTR order even when the ITEM resolves RTL. Without the
+     embed, Chromium composes the marker in the item's direction and the
+     period lands before the number — ".1 اختار", a defect in every script.
+     unicode-bidi:embed alone is insufficient (it inherits the RTL base
+     direction); the pair is required, verified in Chromium. Marker color is
+     muted ink — wayfinding, not content. — */
+[data-slot='response'] ol li::marker {
+  direction: ltr;
+  unicode-bidi: embed;
+}
+[data-slot='response'] li::marker {
+  color: var(--muted-foreground);
+}
+
 /* — Streaming caret: tinted, gently blinking. Streamdown decides WHAT the
      caret is (a ::after on the container's last block) and suppresses it on
      incomplete code/table blocks; how it looks is ours. Because direction is
      resolved without display:contents wrappers (see the header comment), the
      caret actually renders — upstream, it can't. Shells are flex columns, so
      a caret inside them would become a stray flex item: it is suppressed
-     there entirely. The CONTENT must be set here too: streamdown paints it
-     with an after:content-[var(--streamdown-caret)] Tailwind arbitrary-value
-     class living in its dist, which a copy-paste install never scans — so
-     without this rule the caret is styled but invisible, everywhere. The
+     there entirely. The CONTENT and display geometry must be set here too:
+     streamdown paints them with after:content-[var(--streamdown-caret)] /
+     after:inline Tailwind arbitrary-value classes living in its dist, which
+     a copy-paste install never scans — so without these rules the caret is
+     styled but invisible (or a stray block-level box), everywhere. The
      fallback is normal (no caret) so a finished stream leaves no residue:
      the variable only exists while isAnimating is true. — */
 [data-slot='response'] > *:last-child:not([data-sd-caret-hidden])::after {
   content: var(--streamdown-caret, normal);
+  display: inline;
+  vertical-align: baseline;
   color: var(--primary);
   animation: tapra-response-caret 1.1s ease-in-out infinite;
 }
@@ -172,17 +244,31 @@ const RESPONSE_STYLES = `
   50% { opacity: 0; }
 }
 
+/* — The copy confirmation arrival. Streamdown swaps its copy glyph for this
+     check on success — a remount, so the animation plays exactly once per
+     confirmation and never at rest. Scale 0.25→1, opacity, blur clearing,
+     the same morph recipe as the registry's own copy buttons; 160ms on the
+     canonical ease because a confirmation is an arrival. — */
+@keyframes tapra-response-check-in {
+  from { opacity: 0; transform: scale(0.25); filter: blur(2px); }
+  to { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+[data-streamdown-check] {
+  animation: tapra-response-check-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center;
+}
+
 /* — Code-block shell: concentric radii (outer = inner + padding), a muted
      shell around a background-colored body. — */
 [data-streamdown='code-block'] {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-block: 1em;
-  padding: 6px;
+  gap: 5px;
+  margin-block: 1.1em;
+  padding: 5px;
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius, 0.5rem) + 4px);
+  border-radius: calc(var(--radius, 0.5rem) + 3px);
   background: var(--muted);
 }
 [data-slot='response'] > [data-streamdown='code-block']:first-child { margin-block-start: 0; }
@@ -190,19 +276,28 @@ const RESPONSE_STYLES = `
 [data-streamdown='code-block-header'] {
   display: flex;
   align-items: center;
-  height: 1.5rem;
-  padding-inline-start: 4px;
+  height: 1.375rem;
+  padding-inline-start: 5px;
   color: var(--muted-foreground);
-  font-size: 0.75rem;
+}
+/* The language label is instrument metadata, not prose: mono, uppercase,
+   tracked — the same voice the docs' own labels speak. Streamdown renders
+   it lowercase font-mono through unscanned dist classes; both the family
+   and the case land here. */
+[data-streamdown='code-block-header'] span {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 [data-streamdown='code-block-body'] {
   overflow-x: auto;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius, 0.5rem) - 2px);
   background: var(--background);
   font-size: 0.8125em;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 [data-streamdown='code-block-body'] pre {
   margin: 0;
@@ -263,14 +358,39 @@ const RESPONSE_STYLES = `
   background-color: var(--shiki-dark-bg, var(--sdm-tbg));
 }
 
-/* — Action clusters (copy/download): progressive disclosure — hidden until
-     hover or keyboard focus reaches the block, always visible on touch.
-     Opacity only: no layout shift, no positional motion. — */
-[data-streamdown='code-block-actions'] {
+/* — Action overlays (copy/download on code, copy/download/fullscreen on
+     tables): progressive disclosure — hidden until hover or keyboard focus
+     reaches the shell, always visible on touch. Opacity only: no layout
+     shift, no positional motion. The SAME chrome language for both shells;
+     the table's controls row is pulled out of flow into the overlay so no
+     dead stripe of icons parks above the data. The table selector is
+     structural: the controls row is the only in-flow wrapper child that
+     HAS button descendants (the scroll container holds only the table),
+     and it is scoped under [data-slot='response'] so the portaled
+     fullscreen overlay — whose wrapper legitimately keeps its controls in
+     flow — is untouched.
+
+     Geometry note, verified in Chromium: streamdown wraps the code actions
+     in an absolutely-positioned, zero-size anchor div WITHOUT insets of its
+     own (its top-2/right-2 live in the unscanned dist). A zero-size
+     positioned element with no insets resolves its static position where it
+     would have sat in the flex column — which is NOT the shell's corner:
+     the overlay parks mid-shell, upstream bug visible on any install. The
+     anchor itself is positioned here: insets in logical properties (the
+     fence is always LTR, so logical and physical coincide), the opposing
+     inline-start explicitly zeroed so nothing of the static position
+     survives. — */
+[data-streamdown='code-block'] > div:has(> [data-streamdown='code-block-actions']) {
+  inset-inline-start: auto;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+}
+[data-streamdown='code-block-actions'],
+[data-slot='response'] [data-streamdown='table-wrapper'] > div:has(button) {
   position: absolute;
-  inset-block-start: 8px;
-  inset-inline-end: 8px;
-  z-index: 10;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -280,19 +400,33 @@ const RESPONSE_STYLES = `
   background: color-mix(in oklab, var(--muted) 82%, transparent);
   backdrop-filter: blur(8px);
   opacity: 0;
-  transition: opacity 150ms ease;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: auto;
 }
+/* The table controls row carries no anchor of its own — it is the wrapper's
+   in-flow first child pulled out of flow, so its offsets must reference the
+   shell padding edge directly. */
+[data-slot='response'] [data-streamdown='table-wrapper'] > div:has(button) {
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+}
 [data-streamdown='code-block']:hover [data-streamdown='code-block-actions'],
-[data-streamdown='code-block']:focus-within [data-streamdown='code-block-actions'] {
+[data-streamdown='code-block']:focus-within [data-streamdown='code-block-actions'],
+[data-slot='response'] [data-streamdown='table-wrapper']:hover > div:has(button),
+[data-slot='response'] [data-streamdown='table-wrapper']:focus-within > div:has(button) {
   opacity: 1;
+  transition-duration: 90ms;
 }
 @media (hover: none) {
-  [data-streamdown='code-block-actions'] { opacity: 1; }
+  [data-streamdown='code-block-actions'],
+  [data-slot='response'] [data-streamdown='table-wrapper'] > div:has(button) {
+    opacity: 1;
+  }
 }
 
 /* — Chrome buttons (code + table controls): exact-property transitions,
-     visible focus rings, tactile press. Streamdown's own classes use
+     visible focus rings, tactile press — scale 0.96 on the canonical ease,
+     fast in (100ms), slower out (base 160ms). Streamdown's own classes use
      transition-all and ship no focus style; both are corrected here. — */
 [data-streamdown='code-block-actions'] button,
 [data-streamdown='table-wrapper'] button {
@@ -306,13 +440,14 @@ const RESPONSE_STYLES = `
   color: var(--muted-foreground);
   cursor: pointer;
   transition-property: color, background-color, transform;
-  transition-duration: 120ms;
-  transition-timing-function: ease;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-streamdown='code-block-actions'] button:hover:not(:disabled),
 [data-streamdown='table-wrapper'] button:hover:not(:disabled) {
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 7%, transparent);
+  transition-duration: 100ms;
 }
 [data-streamdown='code-block-actions'] button:active:not(:disabled),
 [data-streamdown='table-wrapper'] button:active:not(:disabled) {
@@ -331,15 +466,17 @@ const RESPONSE_STYLES = `
 
 /* — Table shell: same concentric-surface language as code blocks. The scroll
      container is always the wrapper's LAST child (the optional controls row
-     is first), which keeps the selector structural rather than class-based. — */
+     is first), which keeps the selector structural rather than class-based.
+     The wrapper is positioning context for the controls overlay. — */
 [data-streamdown='table-wrapper'] {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-block: 1em;
-  padding: 6px;
+  gap: 5px;
+  margin-block: 1.1em;
+  padding: 5px;
   border: 1px solid var(--border);
-  border-radius: calc(var(--radius, 0.5rem) + 4px);
+  border-radius: calc(var(--radius, 0.5rem) + 3px);
   background: var(--muted);
 }
 [data-slot='response'] > [data-streamdown='table-wrapper']:first-child { margin-block-start: 0; }
@@ -364,7 +501,7 @@ const RESPONSE_STYLES = `
   position: absolute;
   inset-inline-end: 0;
   inset-block-start: 100%;
-  z-index: 20;
+  z-index: 30;
   min-width: 8.5rem;
   margin-block-start: 4px;
   overflow: hidden;
@@ -387,7 +524,9 @@ const RESPONSE_STYLES = `
 }
 
 /* — The fullscreen table overlay is portaled outside the response root; it
-     still carries streamdown's attribute, so it is safe to paint globally. — */
+     still carries streamdown's attribute, so it is safe to paint globally.
+     Its wrapper keeps controls in flow (see the overlay note above): the
+     scroll area is offset by exactly the control row it actually has. — */
 [data-streamdown='table-fullscreen'] {
   position: fixed;
   inset: 0;
@@ -417,10 +556,20 @@ const RESPONSE_STYLES = `
   transition-duration: 150ms;
 }
 
-/* — Task-list checkboxes pick up the theme's primary. — */
+/* — Task-list checkboxes: sized deliberately (browsers default them a step
+     too large for prose), aligned to the first text line, tinted by the
+     theme's primary, and muted in their disabled-in-markdown rest state.
+     The accent is state carried by color — comprehension, not decoration. — */
 [data-slot='response'] input[type='checkbox'] {
+  width: 0.85em;
+  height: 0.85em;
+  margin: 0;
+  margin-inline-end: 0.45em;
+  vertical-align: -0.08em;
   accent-color: var(--primary);
-  margin-inline-end: 0.35em;
+}
+[data-slot='response'] input[type='checkbox']:disabled {
+  opacity: 0.85;
 }
 
 /* — Portaled surfaces: the link-safety modal and the fullscreen table are
@@ -474,12 +623,13 @@ const RESPONSE_STYLES = `
   color: var(--muted-foreground);
   cursor: pointer;
   transition-property: color, background-color, transform;
-  transition-duration: 120ms;
-  transition-timing-function: ease;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-streamdown='link-safety-modal'] > div > button:first-child:hover {
   color: var(--foreground);
   background: var(--muted);
+  transition-duration: 100ms;
 }
 [data-streamdown='link-safety-modal'] > div > button:first-child:active {
   transform: scale(0.96);
@@ -517,8 +667,8 @@ const RESPONSE_STYLES = `
   white-space: nowrap;
   cursor: pointer;
   transition-property: color, background-color, transform;
-  transition-duration: 120ms;
-  transition-timing-function: ease;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:active {
   transform: scale(0.97);
@@ -534,6 +684,7 @@ const RESPONSE_STYLES = `
 }
 [data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:first-child:hover {
   background: var(--muted);
+  transition-duration: 100ms;
 }
 [data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:last-child {
   background: var(--primary);
@@ -541,6 +692,7 @@ const RESPONSE_STYLES = `
 }
 [data-streamdown='link-safety-modal'] div[class*='break-all'] + div > button:last-child:hover {
   background: color-mix(in oklab, var(--primary) 88%, transparent);
+  transition-duration: 100ms;
 }
 
 /* — Scrollbars on the scrollable shells (code bodies, table scroll
@@ -586,14 +738,14 @@ const RESPONSE_STYLES = `
      never scan, so paint them in the same shell language as highlighted
      bodies — a consumer should never see the difference. — */
 [data-streamdown='raw-code-block'] {
-  margin-block: 1em;
+  margin-block: 1.1em;
   overflow-x: auto;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius, 0.5rem) - 2px);
   background: var(--background);
   font-size: 0.8125em;
-  line-height: 1.6;
+  line-height: 1.65;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
 }
@@ -629,9 +781,9 @@ const RESPONSE_STYLES = `
 }
 
 /* — Reduced motion: streamdown has no reduced-motion handling of its own.
-     The word cascade and marker fades stop entirely; the caret goes solid.
-     Color and opacity feedback elsewhere stays — that is comprehension, not
-     motion. — */
+     The word cascade and marker fades stop entirely; the caret goes solid;
+     the check confirmation appears instantly. Color and opacity feedback
+     elsewhere stays — that is comprehension, not motion. — */
 @media (prefers-reduced-motion: reduce) {
   [data-slot='response'] [data-sd-animate],
   [data-slot='response'] [data-sd-animate-marker]::marker {
@@ -640,7 +792,11 @@ const RESPONSE_STYLES = `
   [data-slot='response'] > *:last-child:not([data-sd-caret-hidden])::after {
     animation: none;
   }
+  [data-streamdown-check] {
+    animation: none;
+  }
   [data-streamdown='code-block-actions'],
+  [data-slot='response'] [data-streamdown='table-wrapper'] > div:has(button),
   [data-streamdown='code-block-actions'] button,
   [data-streamdown='table-wrapper'] button {
     transition-duration: 0ms;
@@ -668,6 +824,16 @@ type AnyComponentProps = Record<string, unknown> & ExtraProps;
 type AnyComponent = ComponentType<AnyComponentProps>;
 
 type ResolvedDir = 'auto' | 'ltr' | 'rtl';
+
+/**
+ * Direction inheritance for nested lists. A sub-list's items resolve against
+ * the direction of the item they hang from — depth is hierarchy, and a
+ * mixed-direction tree that flipped per grandchild would zigzag its
+ * indentation into noise. The provider lives inside the list item renderer;
+ * the context carries null at a list's first level, where per-item
+ * resolution is the differentiator.
+ */
+const ListItemDirContext = createContext<'ltr' | 'rtl' | null>(null);
 
 /**
  * Build a block-level prose renderer: bare semantic tag, base classes merged
@@ -770,30 +936,70 @@ function firstStrongInNode(node: ReactNode): 'ltr' | 'rtl' | null {
  * no indent of its own: nested lists inherit the item's direction (correct)
  * and never fall back to LTR the way dir='auto' does when every child li
  * carries its own dir attribute.
+ *
+ * NESTED DIRECTION: a sub-list is one directional unit. The item scans its
+ * own first strong character (the same scan blockquotes use) and provides
+ * the resolution through context; a nested item consumes it instead of
+ * re-resolving. This matters because indentation is hierarchy: per-item
+ * flipping is preserved at the first level (where a French list with one
+ * Arabic item is a real thing voice agents produce), but deeper than that,
+ * a flipped grandchild would swing toward the opposite margin and read as
+ * a sibling of its own parent. The scan is neutral-aware: a first strong
+ * hit inside the nested list itself is skipped by treating the container
+ * scan as paragraph-level — the item's own lead text decides.
  */
 function makeListItem(dir: ResolvedDir): AnyComponent {
   const ResponseListItem = ({ node: _node, className, children, ...props }: AnyComponentProps) => {
+    const inherited = useContext(ListItemDirContext);
     const items = (Array.isArray(children) ? children : [children]).filter(
       (child) => child !== null && child !== undefined && child !== '' && child !== '\n'
     );
     const single = items.length === 1 ? items[0] : null;
-    const content =
+    const singleIsParagraph =
       single !== null &&
       isValidElement(single) &&
-      (single.props as { node?: { tagName?: string } }).node?.tagName === 'p'
-        ? (single.props as { children?: ReactNode }).children
-        : children;
-    return createElement(
+      (single.props as { node?: { tagName?: string } }).node?.tagName === 'p';
+    const content = singleIsParagraph
+      ? (single.props as { children?: ReactNode }).children
+      : children;
+
+    /* The direction this item settles on:
+       - forced mode: the caller's dir, at every depth;
+       - nested: the inheriting item's resolution;
+       - first level, auto: dir='auto' — the browser resolves first-strong
+         natively, correctly, because outside markers need the resolution
+         to be the item's OWN text; the scan here exists only to PROPAGATE
+         the answer downward. An item with no strong text of its own (a
+         bare nested list, a lone inline-code item) provides 'auto' so the
+         browser keeps resolving per item at depth one. */
+    const forced = dir !== 'auto';
+    const settledDir = forced ? dir : (inherited ?? 'auto');
+    const providedDir = forced
+      ? dir
+      : inherited !== null
+        ? inherited
+        : (firstStrongInNode(content as ReactNode) ?? 'auto');
+
+    const li = createElement(
       'li',
       {
         ...props,
-        dir,
+        dir: settledDir,
         className: cn(
-          'my-[0.3em] ms-[1.4em] first:mt-0 last:mb-0 marker:text-muted-foreground [&:has(>input[type=checkbox])]:list-none [&>ul]:my-[0.3em] [&>ol]:my-[0.3em]',
+          'my-[0.3em] ms-[1.4em] max-w-[68ch] first:mt-0 last:mb-0 marker:text-muted-foreground [&:has(>input[type=checkbox])]:list-none [&>ul]:my-[0.3em] [&>ol]:my-[0.3em]',
           className as string | undefined
         )
       },
       content as ReactNode
+    );
+    /* The provider wraps ONLY the nested-list subtree; wrapping the whole
+       li is equivalent in practice because the li itself never consumes the
+       context (it reads the context of the item ABOVE it, resolved before
+       this render). */
+    return createElement(
+      ListItemDirContext.Provider,
+      { value: providedDir === 'auto' ? null : providedDir },
+      li
     );
   };
   ResponseListItem.displayName = 'ResponseProse(li)';
@@ -821,7 +1027,7 @@ function makeBlockquote(dir: ResolvedDir): AnyComponent {
         ...props,
         dir: resolved,
         className: cn(
-          'my-[1em] border-s-2 border-border ps-[1em] text-muted-foreground first:mt-0 last:mb-0',
+          'my-[1em] max-w-[68ch] border-s-2 border-border ps-[1em] text-muted-foreground first:mt-0 last:mb-0',
           className as string | undefined
         )
       },
@@ -848,7 +1054,7 @@ function ResponseCode({ node, className, children, ...props }: AnyComponentProps
       ...props,
       dir: 'ltr',
       className: cn(
-        'wrap-break-word box-decoration-clone rounded-[4px] border border-border/70 bg-muted px-[0.3em] py-[0.1em] font-mono text-[0.875em]',
+        'wrap-break-word box-decoration-clone rounded-sm border border-border/70 bg-muted px-[0.3em] py-[0.1em] font-mono text-[0.875em]',
         className as string | undefined
       )
     },
@@ -856,6 +1062,42 @@ function ResponseCode({ node, className, children, ...props }: AnyComponentProps
   );
 }
 ResponseCode.displayName = 'ResponseProse(code)';
+
+/**
+ * The copy confirmation as a remount-arrival. Streamdown renders EITHER its
+ * copy icon or this check — never both — so animating on mount is precisely
+ * correct: the morph plays once per confirmation, never at rest, and never
+ * on first paint (the resting glyph is the copy icon). Same path as
+ * streamdown's own check, same sizing contract (the `size` prop wins over
+ * the width/height defaults); the class hooks the keyframes in the sheet.
+ */
+function ResponseCheckIcon({ size, ...props }: SVGProps<SVGSVGElement> & { size?: number }) {
+  return (
+    <svg
+      aria-hidden='true'
+      data-streamdown-check=''
+      color='currentColor'
+      height={size ?? 16}
+      width={size ?? 16}
+      viewBox='0 0 16 16'
+      strokeLinejoin='round'
+      {...props}
+    >
+      <path
+        clipRule='evenodd'
+        fillRule='evenodd'
+        fill='currentColor'
+        d='M15.5607 3.99999L15.0303 4.53032L6.23744 13.3232C5.55403 14.0066 4.44599 14.0066 3.76257 13.3232L4.2929 12.7929L3.76257 13.3232L0.969676 10.5303L0.439346 9.99999L1.50001 8.93933L2.03034 9.46966L4.82323 12.2626C4.92086 12.3602 5.07915 12.3602 5.17678 12.2626L13.9697 3.46966L14.5 2.93933L15.5607 3.99999Z'
+      />
+    </svg>
+  );
+}
+
+/** One module-level icon set: identity-stable so memoized blocks never
+    re-render over it. User-supplied icons merge after — theirs win. */
+const DEFAULT_ICONS: NonNullable<StreamdownProps['icons']> = {
+  CheckIcon: ResponseCheckIcon
+};
 
 /**
  * The prose overrides, computed once per direction mode at module load —
@@ -867,10 +1109,15 @@ ResponseCode.displayName = 'ResponseProse(code)';
  * surfaces, not articles: h1 in a response is a section title, not a page
  * title. No tracking-tight anywhere: letter-spacing on Arabic is
  * typographically wrong even where joining survives.
+ *
+ * Measure: paragraphs, list items and quotes cap at 68ch — the reading
+ * measure — while headings, tables, code blocks and rules use the surface's
+ * full width. An answer is mostly prose; the cap is what keeps a wide
+ * dashboard surface from stretching sentences past comprehension.
  */
 function buildComponentMap(dir: ResolvedDir): Record<string, AnyComponent> {
   return {
-    p: proseBlock('p', 'my-[0.85em] first:mt-0 last:mb-0', dir),
+    p: proseBlock('p', 'my-[0.85em] max-w-[68ch] first:mt-0 last:mb-0', dir),
     h1: proseBlock(
       'h1',
       'mt-[1.4em] mb-[0.5em] text-[1.45em] leading-[1.25] font-semibold first:mt-0',
@@ -913,11 +1160,11 @@ function buildComponentMap(dir: ResolvedDir): Record<string, AnyComponent> {
     ),
     li: makeListItem(dir),
     blockquote: makeBlockquote(dir),
-    hr: proseBlock('hr', 'my-[1.75em] border-border first:mt-0 last:mb-0', dir),
+    hr: proseBlock('hr', 'my-[1.75em] border-t border-border first:mt-0 last:mb-0', dir),
     strong: proseInline('strong', 'font-semibold'),
     th: proseBlock(
       'th',
-      'sticky top-0 z-10 whitespace-nowrap border-b border-border bg-muted px-[0.75em] py-[0.5em] text-start font-semibold tabular-nums',
+      'sticky top-0 z-10 whitespace-nowrap border-b border-border bg-muted px-[0.75em] py-[0.5em] text-start font-semibold text-muted-foreground tabular-nums',
       dir
     ),
     td: proseBlock('td', 'px-[0.75em] py-[0.5em] align-top tabular-nums', dir),
@@ -967,6 +1214,7 @@ function ResponseComponent({
   components,
   dir = 'auto',
   lineNumbers = true,
+  icons,
   plugins,
   ...props
 }: ResponseProps) {
@@ -977,6 +1225,7 @@ function ResponseComponent({
     [dir, components]
   );
   const mergedPlugins = useMemo(() => ({ ...DEFAULT_PLUGINS, ...plugins }), [plugins]);
+  const mergedIcons = useMemo(() => ({ ...DEFAULT_ICONS, ...icons }), [icons]);
 
   return (
     <>
@@ -1007,8 +1256,9 @@ function ResponseComponent({
         lineNumbers={lineNumbers}
         components={merged}
         plugins={mergedPlugins}
+        icons={mergedIcons}
         data-slot='response'
-        className={cn('wrap-break-word space-y-0 leading-[1.7]', className)}
+        className={cn('wrap-break-word space-y-0 leading-[1.65]', className)}
         {...props}
       />
     </>

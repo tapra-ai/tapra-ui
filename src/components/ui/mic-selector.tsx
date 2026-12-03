@@ -1,7 +1,16 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react';
-import { Mic, MicOff } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type HTMLAttributes,
+  type RefObject
+} from 'react';
+import { Lock, Mic, MicOff } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { clamp01, clampValue } from '@/lib/voice-core';
@@ -16,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/components/ui/select';
+import { DirectionProvider } from '@base-ui/react/direction-provider';
 
 /**
  * Microphone picker with live metering — the control every voice surface
@@ -34,10 +44,17 @@ import {
  * - The meter is a decision tool, not decoration: it lives in the dropdown
  *   header so users can SPEAK while switching devices and pick the mic that
  *   actually moves. It is dB-scaled like a real meter (linear RMS wastes the
- *   bottom half of the bar), meters the selected device RAW (processing
- *   constraints off — echo cancellation would level the very differences the
- *   user is comparing), and writes widths imperatively: zero React renders
- *   per frame.
+ *   bottom half of the bar) with fast-attack/slow-release ballistics,
+ *   meters the selected device RAW (processing constraints off — echo
+ *   cancellation would level the very differences the user is comparing),
+ *   and writes widths imperatively: zero React renders per frame. Until the
+ *   capture stream exists the meter is INERT, dimmed — never pretending a
+ *   dark reading means silence when it means "not powered yet".
+ * - The popup is an instrument popover, not a mac menu: it HANGS below the
+ *   trigger (alignItemWithTrigger off) so the meter header and the trigger
+ *   stay visible mid-gesture, opens 200ms / closes 120ms on the canonical
+ *   ease, and grows from the positioner's computed transform-origin —
+ *   correct under collision flips and RTL with zero selector gymnastics.
  * - The 'default' alias is real: Chromium exposes a synthetic deviceId
  *   'default' that follows the OS default input; Firefox/Safari do not.
  *   The canonical empty string is normalized to 'default' so controlled
@@ -49,6 +66,52 @@ import {
  *   microphones exist, so it must not guess (the mount-gate pattern that
  *   fixed a React #418 mismatch here).
  */
+
+/* ------------------------------------------------------------------------ */
+/* Arrival choreography                                                      */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * The popup's interior speaks once, quietly: state panels and device rows
+ * arrive with a 4px lift and a short fade — content composing, not material
+ * teleporting. Rows stagger by --row-index (capped at 7 so long lists never
+ * amortize the welcome into a queue). Everything decorative is one-shot and
+ * reduced-motion-clean: the information (which devices, which state) is
+ * present from frame one either way — motion carries arrival order, never
+ * existence. Because rows remount with the popup, the stagger IS the
+ * open-composition and replays exactly once per open; a state resolution
+ * mid-open (the Firefox unlock) replays it as an intentional refresh of the
+ * list, which is precisely what happened.
+ */
+const MIC_SELECTOR_CSS = `
+@keyframes tapra-mic-row-in {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+}
+[data-slot='mic-selector-item'] {
+  animation: tapra-mic-row-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(min(var(--row-index, 0), 7) * 26ms);
+}
+[data-slot='mic-selector-permission'],
+[data-slot='mic-selector-empty'],
+[data-slot='mic-selector-unsupported'],
+[data-slot='mic-selector-enumerating'],
+[data-slot='mic-selector-locked'] {
+  animation: tapra-mic-row-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-slot='mic-selector-item'],
+  [data-slot='mic-selector-permission'],
+  [data-slot='mic-selector-empty'],
+  [data-slot='mic-selector-unsupported'],
+  [data-slot='mic-selector-enumerating'],
+  [data-slot='mic-selector-locked'] {
+    animation: none;
+  }
+}
+`;
 
 /* ------------------------------------------------------------------------ */
 /* Label hygiene                                                             */
@@ -82,6 +145,45 @@ export function cleanDeviceLabel(label: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
   return cleaned || label.trim();
+}
+
+/* ------------------------------------------------------------------------ */
+/* Writing-direction truth                                                   */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Track the direction the component is actually rendered in, reactively.
+ * Base UI's positioner reads writing direction exclusively through its
+ * DirectionContext — which defaults to 'ltr' when no DirectionProvider sits
+ * above the tree, so in an unprovidered RTL document every logical alignment
+ * silently computes backwards. A component cannot require provider plumbing:
+ * the honest default is reading the element's own computed direction and
+ * handing THAT down. Re-reading happens on any `dir` attribute mutation in
+ * the document (cheap: attribute-only observer, no layout cost beyond the
+ * flip itself, which relayouts the page anyway) — an RTL locale toggle must
+ * never strand the popup aligned the wrong way. SSR renders 'ltr' like
+ * everything else directional in this library: hydration corrects within a
+ * frame, and the popup — the only consumer of the direction — cannot be
+ * open pre-interaction regardless.
+ */
+function useWritingDirection(ref: RefObject<HTMLElement | null>): 'ltr' | 'rtl' {
+  const [direction, setDirection] = useState<'ltr' | 'rtl'>('ltr');
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const read = () => {
+      setDirection(getComputedStyle(element).direction === 'rtl' ? 'rtl' : 'ltr');
+    };
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['dir'],
+      subtree: true
+    });
+    return () => observer.disconnect();
+  }, [ref]);
+  return direction;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -266,8 +368,10 @@ export function useAudioInputDevices(): {
  * - dB scaling: perception is logarithmic, so a linear RMS bar parks at 25%
  *   for normal speech and never communicates headroom. The floor/ceiling here
  *   (-50 dB … -8 dB) is the speech-useful window.
- * - Instant attack, exponential decay — time-based, so the feel is identical
- *   at 30 Hz and 144 Hz refresh (a fixed per-frame subtraction is not).
+ * - Fast exponential attack (~20 ms), slow exponential release (~halves
+ *   every 315 ms) — time-based, so the feel is identical at 30 Hz and
+ *   144 Hz refresh (a fixed per-frame subtraction is not). Inert (capture
+ *   off or stream not up yet) is zero and dimmed, never a frozen reading.
  * - A peak-hold tick marks the recent maximum for ~900 ms: the glanceable
  *   answer to "did that mic even move".
  * - Clipping (RMS over threshold, hysteresis-gated) surfaces as data-clipping,
@@ -284,12 +388,18 @@ export function useAudioInputDevices(): {
 function MicLevelMeter({
   binding,
   sensitivity,
+  live,
   stateOn,
   stateOff,
   className
 }: {
   binding: ReturnType<typeof useStreamAnalyser>['binding'];
   sensitivity: number;
+  /** True once the capture stream exists and is being analyzed. Until then
+      the meter is INERT, not silent: a dark meter reading 0% claims "this
+      mic hears nothing" when the truth is "this meter is not on yet" — two
+      different facts, so the instrument dims instead of lying. */
+  live: boolean;
   stateOn: string;
   stateOff: string;
   className?: string;
@@ -302,6 +412,8 @@ function MicLevelMeter({
   bindingRef.current = binding;
   const sensitivityRef = useRef(sensitivity);
   sensitivityRef.current = sensitivity;
+  const liveRef = useRef(live);
+  liveRef.current = live;
   const scratchRef = useRef<Float32Array<ArrayBuffer> | null>(null);
 
   useEffect(() => {
@@ -329,9 +441,9 @@ function MicLevelMeter({
     let announced: string | null = stateOff;
 
     const readLevel = (): number => {
-      const live = bindingRef.current;
-      if (!live?.node || !scratchRef.current) return 0;
-      const length = live.readTimeDomain(scratchRef.current);
+      const binding = bindingRef.current;
+      if (!binding?.node || !scratchRef.current) return 0;
+      const length = binding.readTimeDomain(scratchRef.current);
       if (!length) return 0;
       let power = 0;
       const samples = scratchRef.current;
@@ -345,16 +457,35 @@ function MicLevelMeter({
     const tick = (now: number) => {
       const dt = Math.min(0.2, Math.max(0.005, (now - lastTick) / 1000 || 0.016));
       lastTick = now;
-      const rms = readLevel();
+      const rms = liveRef.current ? readLevel() : 0;
       // dB window for speech: -50 dB floor (quiet room) to -8 dB ceiling
       // (hot signal). Sensitivity shifts the window linearly and is clamped
       // by the caller.
       const db = 20 * Math.log10(Math.max(rms, 1e-5));
       const normalized = clamp01(((db + 50) / 42) * sensitivityRef.current);
 
-      // Instant attack, exponential decay (~halves every 300 ms).
-      smoothed =
-        normalized >= smoothed ? normalized : Math.max(normalized, smoothed * Math.exp(-dt * 2.2));
+      if (!liveRef.current) {
+        // Inert is zero, not frozen. The popup keeps this meter MOUNTED
+        // across closes (Base UI keeps the positioner subtree alive), and
+        // the loop parks while hidden — without the hard reset, reopening
+        // the picker flashes the last session's frozen fill for the hundred
+        // milliseconds the new stream takes to spin up: the single most
+        // dishonest frame a meter can show. Decay physics belong to signal,
+        // never to power state — a dead channel reads zero.
+        smoothed = 0;
+        peak = 0;
+      } else if (normalized >= smoothed) {
+        // Ballistics of a real meter, not a screensaver: a fast exponential
+        // attack (~20 ms — three frames, so a hard transient is visibly
+        // instant but the bar never strobes on one hot sample), the peak tick
+        // snapping to the RAW level so transients are never missed, and a
+        // slow exponential release (~halves every 315 ms) — the ear remembers
+        // loudness longer than the sample does, and a meter that sags with
+        // every phoneme gap reads as jitter, not measurement.
+        smoothed = normalized + (smoothed - normalized) * Math.exp(-dt / 0.02);
+      } else {
+        smoothed = Math.max(normalized, smoothed * Math.exp(-dt * 2.2));
+      }
 
       // Peak hold: snap up, hold 900 ms, then fall faster than the bar.
       if (normalized >= peak) {
@@ -402,6 +533,10 @@ function MicLevelMeter({
       else delete root.dataset.clipping;
       if (signal) root.dataset.state = 'signal';
       else root.dataset.state = 'silent';
+      // Inert truth as data: CSS dims the track while capture is off or the
+      // stream is not up yet. Written per frame like everything else — the
+      // transition smooths the flip, so the write is idempotent noise.
+      root.dataset.live = liveRef.current ? 'true' : 'false';
 
       // Announce only transitions, and only the FIRST time each state
       // establishes — a live region that repeats itself is noise.
@@ -472,9 +607,16 @@ function MicLevelMeter({
     <div
       data-slot='mic-selector-meter'
       data-state='silent'
+      data-live='false'
       ref={rootRef}
       className={cn(
-        'group/meter relative h-1.5 flex-1 overflow-visible rounded-full bg-muted',
+        // The track is the instrument's chassis: an inert meter dims to half
+        // contrast — powered-down, unambiguous, and honest the moment the
+        // popover opens before capture spins up. The flip travels on the
+        // micro duration so power-on reads as the instrument waking, not a
+        // state error. The dimming is opacity on the whole track assembly,
+        // so fill and tick dim together — half-on is a lie.
+        'group/meter relative h-1.5 flex-1 overflow-visible rounded-full bg-muted transition-opacity duration-150 data-[live=false]:opacity-45 motion-reduce:transition-none',
         className
       )}
     >
@@ -499,11 +641,15 @@ function MicLevelMeter({
           style={{ width: '0%' }}
         />
       </div>
+      {/* The peak tick: a hairline of ink marking the recent maximum. Its
+          arrival is instant (peaks are facts) but its departure softens —
+          a tick that vanishes hard reads as flicker, so the opacity rides
+          the micro duration on the canonical ease. */}
       <div
         data-slot='mic-selector-meter-peak'
         ref={peakRef}
         aria-hidden='true'
-        className='bg-foreground/70 group-data-[clipping]/meter:bg-destructive absolute top-0 h-full w-px -translate-x-1/2 rounded-full opacity-0'
+        className='bg-foreground/70 group-data-[clipping]/meter:bg-destructive absolute top-0 h-full w-px -translate-x-1/2 rounded-full opacity-0 transition-opacity duration-150 motion-reduce:transition-none'
         style={{ insetInlineStart: '0%' }}
       />
       <span ref={announcerRef} role='status' aria-live='polite' className='sr-only' />
@@ -633,6 +779,8 @@ export function MicSelector({
   const [unlockAttempted, setUnlockAttempted] = useState(false);
   const [captureSucceeded, setCaptureSucceeded] = useState(false);
   const [internal, setInternal] = useState(() => canonicalDeviceId(defaultValue));
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const direction = useWritingDirection(rootRef);
 
   useEffect(() => setMounted(true), []);
 
@@ -859,12 +1007,17 @@ export function MicSelector({
 
   const meterSensitivity = clampValue(sensitivity, 0.25, 4);
 
-  const renderItem = (device: AudioInputDevice, position: number) => (
+  const renderItem = (device: AudioInputDevice, position: number, rowIndex?: number) => (
     <SelectItem
       key={device.deviceId}
       value={device.deviceId}
       data-slot='mic-selector-item'
       label={labelFor(device, position)}
+      // The stagger index follows DISPLAY order down the popup, while
+      // `position` numbers the hardware for its fallback name — the two
+      // disagree exactly when a default row leads the list, so they are
+      // separate inputs.
+      style={{ '--row-index': rowIndex ?? position } as CSSProperties}
       // [&>*]:min-w-0 is load-bearing and deliberately not a fix in the
       // select primitive: `select` is a BARE registry dependency — at install
       // time it resolves to the CONSUMER'S own shadcn select, whose ItemText
@@ -873,7 +1026,14 @@ export function MicSelector({
       // blows the row out to its max-content width and truncation never
       // engages, whatever the popup cap says. Zeroing every direct child is
       // safe: the absolutely-positioned check indicator is out of flow.
-      className='pointer-coarse:py-2.5 [&>*]:min-w-0'
+      //
+      // The highlight ride: rows answer the hand fast (70ms when the
+      // highlight ARRIVES — scanning a list must never feel viscous) and
+      // settle slower (120ms when it leaves — the inverse pair, encoded by
+      // transition-duration state-chronology: the outgoing transition runs
+      // at the state's own duration). Selection itself stays instant — the
+      // check appearing is a fact, not a position.
+      className='pointer-coarse:py-2.5 [&>*]:min-w-0 transition-colors duration-[120ms] data-highlighted:duration-[70ms] motion-reduce:transition-none'
     >
       <span
         dir='auto'
@@ -889,9 +1049,23 @@ export function MicSelector({
     <div
       data-slot='mic-selector'
       data-permission={accessDenied ? 'denied' : permission}
+      ref={rootRef}
       className={cn('inline-block max-w-full', className)}
       {...props}
     >
+      {/* Arrival keyframes — see MIC_SELECTOR_CSS. href+precedence is the
+          React 19 hoist-and-dedupe contract: multiple pickers on one page
+          cost one stylesheet. */}
+      <style href='tapra-mic-selector' precedence='tapra-registry'>
+        {MIC_SELECTOR_CSS}
+      </style>
+      {/* Direction truth travels through the popup: Base UI's positioner
+          reads its own DirectionContext, which defaults to LTR when no
+          provider wraps the app — without this bridge every logical edge
+          (align='start', inline positioning) computes backwards in an
+          unprovidered RTL document. React portals propagate context, so
+          the body-mounted popup reads it too. */}
+      <DirectionProvider direction={direction}>
       <Select
         value={selected}
         onValueChange={(next) => commit(typeof next === 'string' ? next : 'default')}
@@ -903,7 +1077,30 @@ export function MicSelector({
           data-slot='mic-selector-trigger'
           aria-label={labels?.trigger ?? 'Select microphone'}
           title={triggerText}
-          className='w-full max-w-full min-w-48 pointer-coarse:h-10'
+          className={cn(
+            'w-full max-w-full min-w-48 pointer-coarse:h-10',
+            // The interaction triad as one sentence: hover anticipates fast
+            // (100ms — the accent tint arrives under the hand), the press
+            // commits with the browser-native data-pressed state, and the
+            // departure settles slower (150ms at rest) — the inverse pair
+            // is pure transition-duration choreography, since the outgoing
+            // transition always runs at the OLD state's duration. The
+            // primitive carries colors-only transition; this layer is the
+            // hover tint itself, which the bare primitive deliberately
+            // omits.
+            'transition-colors duration-150 hover:bg-accent/50 hover:duration-100 motion-reduce:transition-none',
+            // The disclosure chevron: rotates open on the canonical ease,
+            // the 200ms travel matching the popup's own open duration —
+            // trigger and popup move as one mechanism. Rotation is
+            // direction-neutral for a symmetric glyph, so no RTL mirror
+            // rule is needed (unlike horizontal chevrons, which are).
+            // Targeting: the Icon part is the trigger's LAST direct span
+            // (the value wrapper leads it) — the transition must live on
+            // it in BOTH states or the close would snap, and the open
+            // rotation keys off data-popup-open landing on that same span.
+            '[&>span:last-of-type]:transition-[rotate] [&>span:last-of-type]:duration-200 [&>span:last-of-type]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:[&>span:last-of-type]:transition-none',
+            '[&>span[data-popup-open]]:rotate-180'
+          )}
         >
           <span className='flex min-w-0 flex-1 items-center gap-1.5'>
             {accessDenied ? (
@@ -934,18 +1131,57 @@ export function MicSelector({
           constrains the row. The cap chain: available space first, a
           comfortable 24rem ceiling second, so ordinary labels size
           naturally and monster labels truncate with their full text one
-          hover-tooltip away.
+          hover-tooltip away. The FLOOR is the anchor's own width — a
+          picker that shrinks narrower than its trigger reads as a
+          different control, and --anchor-width is snapped to device pixels
+          by the positioner, so the two edges align exactly.
         */}
         <SelectContent
           data-slot='mic-selector-content'
-          className='max-w-[min(24rem,var(--available-width,calc(100vw-1rem)))] min-w-64'
+          // The popup PORTALS to body: it escapes the subtree whose dir the
+          // user flipped, so Floating UI's platform (which reads computed
+          // direction) would compute every logical alignment backwards in
+          // RTL. Carrying the resolved direction onto the popup itself is
+          // the honest fix — the positioned surface declares the writing
+          // direction it was computed for, and rows, padding and the meter
+          // inside it resolve the same way without any help.
+          dir={direction}
+          // This control is an instrument popover, not a mac-style menu:
+          // the popup HANGS from the trigger edge instead of overlaying it.
+          // alignItemWithTrigger would park the selected row over the
+          // trigger — hiding the meter header behind the opening rows,
+          // undermining the meter's reason to exist, and covering the very
+          // control the user is mid-gesture with. Hanging also keeps the
+          // trigger visible as the popup's context: you never lose the
+          // control you opened.
+          alignItemWithTrigger={false}
+          align='start'
+          className={cn(
+            'max-w-[min(24rem,var(--available-width,calc(100vw-1rem)))] min-w-[max(14rem,var(--anchor-width,12rem))]',
+            // The disclosure sentence, canonical: open 200ms, close 120ms,
+            // one cubic-bezier voice. Scale radiates from the anchor edge —
+            // the positioner's --transform-origin var resolves side, align,
+            // collision flips AND rtl for us (it is computed from the
+            // rendered placement, so a bottom popup growing upward on a
+            // flip keeps its origin honest with no selector gymnastics).
+            // transition-[scale,opacity], NOT transform: Tailwind v4's
+            // scale-* utilities write the standalone `scale` property, and
+            // a transform-property list silently drops the scale half of
+            // the choreography — the exact half the eye reads.
+            'origin-(--transform-origin) transition-[scale,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] data-ending-style:duration-120 motion-reduce:transition-none motion-reduce:duration-0'
+          )}
         >
           {mounted && !supported ? (
-            <div data-slot='mic-selector-unsupported' className='flex items-start gap-2 px-2 py-2'>
-              <MicOff
+            <div
+              data-slot='mic-selector-unsupported'
+              className='flex flex-col items-center gap-1.5 px-4 pt-3 pb-4 text-center'
+            >
+              <span
                 aria-hidden='true'
-                className='text-muted-foreground mt-0.5 size-3.5 shrink-0'
-              />
+                className='bg-muted text-muted-foreground mb-0.5 flex size-8 items-center justify-center rounded-lg'
+              >
+                <MicOff className='size-4' />
+              </span>
               {/* dir='auto' on every hint: the copy is a user-supplied prop
                   and the popup inherits the page direction. Without it, an
                   English sentence inside an RTL page resolves its terminal
@@ -954,61 +1190,98 @@ export function MicSelector({
                   registry exists to prevent. */}
               <p
                 dir='auto'
-                className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+                className='text-muted-foreground m-0 max-w-56 text-xs leading-5 text-balance [unicode-bidi:isolate]'
               >
                 {labels?.unsupportedHint ??
                   'Microphone access needs a secure (HTTPS) context and browser media support.'}
               </p>
             </div>
           ) : !enumerated ? (
-            // Pre-first-answer the popup mirrors the trigger's patience: an
-            // empty flash of the wrong panel is worse than one honest word.
-            <div data-slot='mic-selector-enumerating' className='px-2 py-2'>
-              <p
-                dir='auto'
-                className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
-              >
-                {labels?.loading ?? 'Microphone…'}
-              </p>
+            // Pre-first-answer the popup shows its own bones: a skeleton
+            // meter row and skeleton device rows SHAPE-MATCHED to the real
+            // content — same rail positions, same row heights — so the swap
+            // to the enumerated truth is content arriving inside a frame,
+            // never a layout jump. A single honest word would be calmer
+            // copy but worse design: the popover would pop a second time
+            // as rows materialize. aria-hidden: the trigger's pending label
+            // already carries the state to screen readers, and a skeleton
+            // must never announce itself as content.
+            <div data-slot='mic-selector-enumerating' aria-hidden='true'>
+              <div className='border-border mb-1 flex items-center gap-2 border-b px-2 pt-2 pb-2.5'>
+                <div className='bg-muted h-2 w-14 shrink-0 animate-pulse rounded-full motion-reduce:animate-none' />
+                <div className='bg-muted h-1.5 flex-1 animate-pulse rounded-full motion-reduce:animate-none' />
+              </div>
+              {[68, 88, 76].map((width, index) => (
+                <div key={index} className='flex items-center gap-1.5 px-2 py-[7px]'>
+                  <div
+                    className='bg-muted h-3 animate-pulse rounded-full motion-reduce:animate-none'
+                    style={{ width: `${width}px` }}
+                  />
+                </div>
+              ))}
             </div>
           ) : accessDenied ? (
-            <div data-slot='mic-selector-permission' className='flex flex-col gap-2 px-2 py-2'>
-              <div className='flex items-start gap-2'>
-                <MicOff
-                  aria-hidden='true'
-                  className='text-muted-foreground mt-0.5 size-3.5 shrink-0'
-                />
-                <div className='min-w-0 flex-1'>
-                  <p dir='auto' className='m-0 text-xs font-medium [unicode-bidi:isolate]'>
-                    {labels?.permissionDenied ?? 'Microphone access blocked'}
-                  </p>
-                  <p
-                    dir='auto'
-                    className='text-muted-foreground m-0 mt-0.5 text-xs leading-5 [unicode-bidi:isolate]'
-                  >
-                    {stickyDenied
-                      ? (labels?.permissionDeniedHint ??
-                        'Re-enable microphone access in your browser’s site settings, then try again.')
-                      : (labels?.permissionRetryHint ??
-                        'The prompt was dismissed — use Try again to allow microphone access.')}
-                  </p>
-                </div>
-              </div>
+            // The recovery panel is a composed sentence, not scattered
+            // parts: glyph tile → what happened → what to do → the action.
+            // Centered because this panel IS the popup's content, and
+            // left-anchored fragments read as a broken list rather than a
+            // state. dir='auto' per text block: user-supplied copy re-
+            // resolves against its own language inside an RTL page.
+            <div
+              data-slot='mic-selector-permission'
+              className='flex flex-col items-center gap-1.5 px-4 pt-3 pb-4 text-center'
+            >
+              <span
+                aria-hidden='true'
+                // The destructive wash is an alpha of the CORE destructive
+                // token, not a tint token: --destructive-tint is a docs-app
+                // brand extension, and registry components may only read
+                // core shadcn tokens with fallbacks. 10% ink on any theme's
+                // destructive reads as the same quiet warning.
+                className='bg-destructive/10 text-destructive mb-0.5 flex size-8 items-center justify-center rounded-lg'
+              >
+                <MicOff className='size-4' />
+              </span>
+              <p dir='auto' className='m-0 text-sm font-medium [unicode-bidi:isolate]'>
+                {labels?.permissionDenied ?? 'Microphone access blocked'}
+              </p>
+              <p
+                dir='auto'
+                className='text-muted-foreground m-0 max-w-56 text-xs leading-5 text-balance [unicode-bidi:isolate]'
+              >
+                {stickyDenied
+                  ? (labels?.permissionDeniedHint ??
+                    'Re-enable microphone access in your browser’s site settings, then try again.')
+                  : (labels?.permissionRetryHint ??
+                    'The prompt was dismissed — use Try again to allow microphone access.')}
+              </p>
               <button
                 type='button'
                 data-slot='mic-selector-retry'
                 onClick={retryUnlock}
-                className='border-border hover:bg-accent focus-visible:ring-ring/50 inline-flex h-8 items-center self-start rounded-md border bg-transparent px-2.5 text-xs font-medium transition-colors focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97] pointer-coarse:h-10 pointer-coarse:px-3 pointer-coarse:text-sm'
+                // The full triad sentence on the one action this panel
+                // offers: hover tint in fast (100ms), press scale on the
+                // 110ms commitment, everything releasing on the micro
+                // duration — one continuous gesture, canonical ease.
+                className='border-border hover:bg-accent focus-visible:ring-ring/50 mt-1 inline-flex h-8 items-center rounded-md border bg-transparent px-3 text-xs font-medium transition-[background-color,border-color,scale] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:duration-100 focus-visible:ring-3 focus-visible:outline-none active:scale-[0.97] active:duration-[110ms] motion-reduce:transition-none motion-reduce:active:scale-100 pointer-coarse:h-10 pointer-coarse:px-3.5 pointer-coarse:text-sm'
               >
                 {labels?.tryAgain ?? 'Try again'}
               </button>
             </div>
           ) : devices.length === 0 ? (
-            <div data-slot='mic-selector-empty' className='flex items-start gap-2 px-2 py-2'>
-              <Mic aria-hidden='true' className='text-muted-foreground mt-0.5 size-3.5 shrink-0' />
+            <div
+              data-slot='mic-selector-empty'
+              className='flex flex-col items-center gap-1.5 px-4 pt-3 pb-4 text-center'
+            >
+              <span
+                aria-hidden='true'
+                className='bg-muted text-muted-foreground mb-0.5 flex size-8 items-center justify-center rounded-lg'
+              >
+                <Mic className='size-4' />
+              </span>
               <p
                 dir='auto'
-                className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+                className='text-muted-foreground m-0 max-w-56 text-xs leading-5 text-balance [unicode-bidi:isolate]'
               >
                 {labels?.emptyHint ??
                   'No microphone detected — connect one and it appears here automatically.'}
@@ -1018,41 +1291,69 @@ export function MicSelector({
             <>
               {/* The meter lives in the dropdown header on purpose: it is a
                   decision tool — speak while switching and pick the mic that
-                  moves — not decoration for the closed control. */}
+                  moves — not decoration for the closed control. The caption
+                  is instrument microtype: mono, uppercase, tracked — the
+                  register real measuring equipment uses for its legends,
+                  small enough to never compete with the device names that
+                  are the popup's actual reading content. */}
               <div
                 data-slot='mic-selector-meter-row'
-                className='border-border mb-1 flex items-center gap-2 border-b px-2 pt-1.5 pb-2'
+                className='border-border mb-1 flex items-center gap-2.5 border-b px-2 pt-2 pb-2.5'
               >
-                <span className='text-muted-foreground shrink-0 text-xs'>
+                <span className='text-muted-foreground shrink-0 font-mono text-[10px] font-medium tracking-[0.08em] uppercase select-none'>
                   {labels?.meter ?? 'Input level'}
                 </span>
                 <MicLevelMeter
                   binding={binding}
                   sensitivity={meterSensitivity}
+                  live={stream != null}
                   stateOn={labels?.meterSignal ?? 'Receiving audio'}
                   stateOff={labels?.meterSilent ?? 'No signal'}
                 />
               </div>
               {defaultDevice && (
                 <SelectGroup>
-                  {showGroupLabels && <SelectLabel>{labels?.systemGroup ?? 'System'}</SelectLabel>}
+                  {showGroupLabels && (
+                    // Instrument microtype, matched to the meter caption —
+                    // group labels are equipment legends, not menu text.
+                    <SelectLabel className='font-mono text-[10px] font-medium tracking-[0.08em] uppercase'>
+                      {labels?.systemGroup ?? 'System'}
+                    </SelectLabel>
+                  )}
                   {renderItem(defaultDevice, 1)}
                 </SelectGroup>
               )}
               {hardware.length > 0 && (
                 <SelectGroup>
-                  {showGroupLabels && <SelectLabel>{labels?.inputsGroup ?? 'Inputs'}</SelectLabel>}
-                  {hardware.map((device, index) => renderItem(device, index + 1))}
+                  {showGroupLabels && (
+                    <SelectLabel className='font-mono text-[10px] font-medium tracking-[0.08em] uppercase'>
+                      {labels?.inputsGroup ?? 'Inputs'}
+                    </SelectLabel>
+                  )}
+                  {/* The hardware cascade continues after the default row:
+                      stagger indices must be monotonic down the list or two
+                      rows arrive in the same frame. The fallback-name
+                      position stays index + 1 — hardware numbering does not
+                      count the system alias, only physical inputs. */}
+                  {hardware.map((device, index) =>
+                    renderItem(device, index + 1, index + (defaultDevice ? 2 : 1))
+                  )}
                 </SelectGroup>
               )}
               {labelsLocked && !captureSucceeded && permission !== 'granted' && (
                 <div
                   data-slot='mic-selector-locked'
-                  className='border-border mt-1 border-t px-2 pt-1.5 pb-1'
+                  className='border-border mt-1 flex items-center gap-2 border-t px-2 pt-2 pb-1.5'
                 >
+                  {/* The lock glyph is the state in miniature: the footer is
+                      one glanceable sentence — locked names, pending grant. */}
+                  <Lock
+                    aria-hidden='true'
+                    className='text-muted-foreground size-3 shrink-0'
+                  />
                   <p
                     dir='auto'
-                    className='text-muted-foreground m-0 text-xs leading-5 [unicode-bidi:isolate]'
+                    className='text-muted-foreground m-0 text-[11px] leading-4 [unicode-bidi:isolate]'
                   >
                     {labels?.labelsLockedHint ??
                       'Device names appear once microphone access is allowed.'}
@@ -1063,6 +1364,7 @@ export function MicSelector({
           )}
         </SelectContent>
       </Select>
+      </DirectionProvider>
     </div>
   );
 }

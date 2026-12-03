@@ -35,11 +35,32 @@ import type { AudioAnalyserBinding } from '@/hooks/use-audio-analyser';
  *   agent speaks. Because both clocks are INTEGRATED, the speed prop and the
  *   energy coupling modulate motion without a single positional jump, and
  *   speed 0 freezes cleanly.
- * - Every state is a motion SIGNATURE, not a level: idle is a calm symmetric
- *   breath, listening a slow smooth lean-in, connecting a fast symmetrical
- *   pulse, thinking asymmetric two-lobed prodding, speaking energetic fine
- *   detail, error a deadened faint one. Signatures crossfade over ~600ms —
- *   rapid state switching smears into continuous motion, never jumps.
+ * - Light is the material, not paint. The halo is EMISSION: composited
+ *   additively in its own accent color, in two shells — a wide faint bloom
+ *   and a concentrated inner core — so dark themes read as light sources and
+ *   light themes read as chromatic atmosphere instead of the muddy shadow a
+ *   plain alpha fade produces. The body is lit as a sphere: a diagonal key
+ *   wash, a chromatic rim light in the SECOND color rising against the key,
+ *   an occlusion rim inside the silhouette edge, a tightened specular with a
+ *   hard glint core, and an accent emission at the center that ignites with
+ *   the agent's voice. Every layer is luminance-independent — no theme
+ *   branching anywhere, only physics that reads in both.
+ * - Every state is a motion SIGNATURE, not a level. Idle is a slow pure
+ *   breath on an almost-circle. Connecting is a sharp rectified thump —
+ *   machine-regular, impatient. Listening sways wide and low, leaning in.
+ *   Thinking prods itself with two incommensurate oscillators into a deep
+ *   two-lobed asymmetry — visible deformation even at rest. Speaking runs a
+ *   fast shallow churn with fine surface detail. Error is the one wrongness:
+ *   the deformation collapses to a tight shiver (high-frequency tremor, not
+ *   wobble) over a deadened body. Signatures crossfade over ~600ms numerically
+ *   — the pulse waveform itself is parameterized continuously (sharpness and
+ *   chaos are numbers, not modes), so even the heart's rhythm morphs instead
+ *   of cutting.
+ * - The deformation field PRECESSES: harmonics rotate rigidly through the
+ *   silhouette while their phases drift at incommensurate rates, so the
+ *   surface never repeats yet never breaks continuity. Error adds a
+ *   deterministic high-frequency tremor — spatial noise, not silhouette
+ *   noise — which freezes into a legible still pose under reduced motion.
  * - `seed` makes the organic deformation deterministic: the same state looks
  *   the same for every viewer, which demos, screenshots and tests rely on.
  * - Colors are parameters, never behavior: --orb-color-a/b CSS variables,
@@ -180,11 +201,32 @@ function parseColorRGBUncached(
  * The motion signature of an agent state. Every field is continuous and
  * crossfaded numerically on transitions — states never jump, they morph:
  * - energy:     baseline activity the live audio rides on (drives size+wobble)
- * - pulseAmt/   rhythmic energy oscillation — connecting's impatient throb,
- *   pulseRate   listening's slow breath
- * - wobbleAmt:  deformation depth of the silhouette
- * - churn:      baseline speed of the surface noise
- * - h2/h3/h5:   harmonic weights of the deformation — the state's SHAPE.
+ * - pulseAmt/   rhythmic size oscillation — the heart. pulseRate is angular
+ *   pulseRate   (rad/s, not Hz), so a 0.9 idle breath cycles in ~7s.
+ * - pulseSharp: waveform sharpening of the pulse — 0 is a pure sine breath,
+ *   toward 1 the peaks rectify into machine thumps (connecting) or the
+ *   arrhythmic flutter of error. Continuous, so the crossfade reshapes the
+ *   beat instead of cutting it.
+ * - pulseChaos: incommensurate interference — how much a second oscillator
+ *   at golden-ratio frequency contaminates the beat. Thinking's uncertain
+ *   prodding lives here; idle keeps none.
+ * - depth:      resting deformation amplitude as a fraction of the radius —
+ *   the SHAPE identity of the state, decoupled from energy so thinking is
+ *   visibly lobed even in silence and idle stays a breathing near-circle.
+ * - wobbleAmt:  how strongly live energy deepens the deformation on top.
+ * - churn:      baseline speed of the surface noise.
+ * - tremor:     high-frequency spatial jitter — nonzero only in error.
+ * - depthMod:   how far the pulse rides the DEFORMATION depth, not just the
+ *   size — connecting's reach-and-release thump, listening's breathing sway.
+ * - squash:     directional pulse — the positive half of the heartbeat
+ *   compresses the whole organism vertically while it bulges horizontally,
+ *   volume roughly conserved: the thump you can SEE in silhouette at any
+ *   size, which a radial swell never gives. Continuous, so crossfades morph
+ *   it in and out like everything else.
+ * - prod:       aperiodic prodding — a golden-ratio-gated second rhythm that
+ *   pushes the surface out in uneven bursts. Thinking's restlessness.
+ * - sizeBase:   resting size multiplier — error shrinks, presence withdraws.
+ * - h2/h3/h5:   harmonic weights of the deformation — the state's geometry.
  *   Two harmonics read as asymmetric lobes (thinking), three as smooth
  *   organic (listening), five as fine energetic detail (speaking).
  */
@@ -192,8 +234,16 @@ interface OrbSignature {
   energy: number;
   pulseAmt: number;
   pulseRate: number;
+  pulseSharp: number;
+  pulseChaos: number;
+  depth: number;
   wobbleAmt: number;
   churn: number;
+  tremor: number;
+  depthMod: number;
+  squash: number;
+  prod: number;
+  sizeBase: number;
   h2: number;
   h3: number;
   h5: number;
@@ -201,61 +251,109 @@ interface OrbSignature {
 
 const SIGNATURES: Record<OrbAgentState, OrbSignature> = {
   idle: {
-    energy: 0.2,
+    energy: 0.16,
     pulseAmt: 0.04,
-    pulseRate: 1.1,
-    wobbleAmt: 0.55,
-    churn: 0.75,
-    h2: 0.42,
-    h3: 0.4,
+    pulseRate: 0.9,
+    pulseSharp: 0,
+    pulseChaos: 0,
+    depth: 0.011,
+    wobbleAmt: 0.45,
+    churn: 0.45,
+    tremor: 0,
+    depthMod: 0.12,
+    squash: 0,
+    prod: 0,
+    sizeBase: 1,
+    h2: 0.36,
+    h3: 0.46,
     h5: 0.18
   },
   connecting: {
-    energy: 0.22,
-    pulseAmt: 0.14,
-    pulseRate: 5.4,
-    wobbleAmt: 0.4,
-    churn: 1.5,
+    energy: 0.24,
+    pulseAmt: 0.075,
+    pulseRate: 5.0,
+    pulseSharp: 0.62,
+    pulseChaos: 0.22,
+    depth: 0.034,
+    wobbleAmt: 0.45,
+    churn: 2.1,
+    tremor: 0,
+    depthMod: 1.0,
+    squash: 0.068,
+    prod: 0,
+    sizeBase: 1.02,
     h2: 0.3,
     h3: 0.52,
     h5: 0.18
   },
   listening: {
-    energy: 0.32,
-    pulseAmt: 0.1,
-    pulseRate: 2.9,
-    wobbleAmt: 0.5,
-    churn: 0.85,
+    energy: 0.3,
+    pulseAmt: 0.06,
+    pulseRate: 2.2,
+    pulseSharp: 0.1,
+    pulseChaos: 0.15,
+    depth: 0.042,
+    wobbleAmt: 0.55,
+    churn: 0.75,
+    tremor: 0,
+    depthMod: 0.55,
+    squash: 0.02,
+    prod: 0,
+    sizeBase: 1.04,
     h2: 0.2,
     h3: 0.66,
     h5: 0.14
   },
   thinking: {
-    energy: 0.3,
-    pulseAmt: 0.05,
-    pulseRate: 0.9,
-    wobbleAmt: 1.3,
-    churn: 0.55,
-    h2: 0.74,
-    h3: 0.2,
-    h5: 0.06
+    energy: 0.28,
+    pulseAmt: 0.042,
+    pulseRate: 1.15,
+    pulseSharp: 0.15,
+    pulseChaos: 0.7,
+    depth: 0.07,
+    wobbleAmt: 0.66,
+    churn: 0.8,
+    tremor: 0,
+    depthMod: 0.3,
+    squash: 0,
+    prod: 0.8,
+    sizeBase: 0.99,
+    h2: 0.62,
+    h3: 0.28,
+    h5: 0.1
   },
   speaking: {
-    energy: 0.52,
-    pulseAmt: 0.09,
-    pulseRate: 3.6,
-    wobbleAmt: 0.68,
-    churn: 1.3,
+    energy: 0.5,
+    pulseAmt: 0.038,
+    pulseRate: 4.4,
+    pulseSharp: 0.3,
+    pulseChaos: 0.3,
+    depth: 0.04,
+    wobbleAmt: 0.48,
+    churn: 1.5,
+    tremor: 0,
+    depthMod: 0.35,
+    squash: 0.025,
+    prod: 0.15,
+    sizeBase: 1.03,
     h2: 0.2,
     h3: 0.44,
     h5: 0.36
   },
   error: {
-    energy: 0.07,
-    pulseAmt: 0,
-    pulseRate: 1,
-    wobbleAmt: 0.22,
+    energy: 0.06,
+    pulseAmt: 0.018,
+    pulseRate: 2.6,
+    pulseSharp: 0.8,
+    pulseChaos: 0.9,
+    depth: 0.012,
+    wobbleAmt: 0.25,
     churn: 0.35,
+    tremor: 0.017,
+    depthMod: 0.2,
+    squash: 0.04,
+    prod: 0.3,
+    sizeBase: 0.92,
     h2: 0.36,
     h3: 0.42,
     h5: 0.22
@@ -266,8 +364,16 @@ const SIGNATURE_KEYS = [
   'energy',
   'pulseAmt',
   'pulseRate',
+  'pulseSharp',
+  'pulseChaos',
+  'depth',
   'wobbleAmt',
   'churn',
+  'tremor',
+  'depthMod',
+  'squash',
+  'prod',
+  'sizeBase',
   'h2',
   'h3',
   'h5'
@@ -278,18 +384,31 @@ const POSTER_DRIFT = 2.3;
 const POSTER_DISPLAY = 4.1;
 
 /**
- * Paint layers, outermost first. The accent halo rings the silhouette in the
- * second color; the opaque base body covers its center so the two never mix
- * into mud. Geometry rules that keep the glow soft instead of a hard ring:
- * gradients fade to the transparent version of their OWN color (fading to
- * rgba(0,0,0,0) passes through black at the midpoint and dims every edge
- * toward gray), and the gradient's outer radius is clamped inside the canvas
- * — a fade that outruns the visible surface clips at partial opacity, which
- * is the hard-edged sticker look this construction exists to avoid.
+ * Paint layers, outermost first. The two halo shells are pure emission:
+ * composited additively ('lighter') in the accent color — light, not shadow.
+ * The wide bloom reaches furthest at a whisper of intensity; the core shell
+ * concentrates brightness near the body so the rim reads as a lit edge.
+ * Their fade radii are clamped inside the canvas in every case: a fade that
+ * outruns the visible surface clips at partial opacity, the hard-edged
+ * sticker look this construction exists to avoid.
  */
-const LAYERS = [
-  { scale: 1.22, orbit: 0.09, alpha: 0.55, mirror: -1, wobble: 0.55, solid: 0.3 },
-  { scale: 1, orbit: 0, alpha: 0.97, mirror: 1, wobble: 1, solid: 0.8 }
+/**
+ * The halo's two emission shells, each in one constant physics model.
+ * `hot` is whitened accent composited ADDITIVELY: over a dark page it
+ * accumulates toward emission — the orb as a light source. `shade` is
+ * darkened accent composited with plain alpha: over a light page it reads
+ * as chromatic atmosphere — the glow's answer to a contact shadow. Neither
+ * branches on the theme: both layers always render, and the composite math
+ * itself decides which one carries — additive fades to nothing against a
+ * bright substrate exactly the way emission dies in daylight, and the alpha
+ * shell is too faint to register against dark. No color DECISION happens in
+ * JS: the transforms are fixed rendering constants of the emission model,
+ * like the key light's fixed azimuth.
+ */
+const HALO_SHELLS = [
+  { reach: 1.56, intensity: 0.16, solid: 0.08, model: 'hot' },
+  { reach: 1.24, intensity: 0.42, solid: 0.3, model: 'hot' },
+  { reach: 1.4, intensity: 0.26, solid: 0.14, model: 'shade' }
 ] as const;
 
 /** Ripple ring phases — module-level so the paint loop allocates nothing. */
@@ -344,6 +463,27 @@ const COLOR_RESOLVE_SECONDS = 4;
  */
 const FALLBACK_A: [number, number, number] = [63, 63, 70];
 const FALLBACK_B: [number, number, number] = [161, 161, 170];
+
+/**
+ * The heartbeat waveform, continuously parameterized so crossfades reshape
+ * the beat instead of cutting it. `sharp` exponent-shapes the peaks (an odd
+ * power keeps the sign: 0 is a pure sine, high values rectify toward thumps);
+ * `chaos` mixes in a golden-ratio-detuned oscillator, which aperiodicizes the
+ * rhythm — two incommensurate sines never repeat, which is exactly what
+ * "uncertain prodding" and "arrhythmic flutter" are made of. The amplitude
+ * normalization keeps mixed waveforms inside the same envelope so amt means
+ * the same thing for every state.
+ */
+function pulseWave(time: number, rate: number, sharp: number, chaos: number): number {
+  const primary = Math.sin(time * rate);
+  const mixed = primary + chaos * 0.65 * Math.sin(time * rate * 2.618 + 1.3);
+  const norm = 1 + chaos * 0.65;
+  const unit = mixed / norm;
+  const exponent = 1 + sharp * 2.4;
+  // Peak amplitude is preserved by construction (|unit| peaks at 1), so the
+  // exponent reshapes the waveform without rescaling the envelope.
+  return Math.sign(unit) * Math.pow(Math.abs(unit), exponent);
+}
 
 export function Orb({
   agentState = 'idle',
@@ -441,6 +581,9 @@ export function Orb({
     rgbB: '',
     transparentA: '',
     transparentB: '',
+    glowB: [255, 255, 255] as [number, number, number],
+    emberB: [255, 255, 255] as [number, number, number],
+    shadeB: [100, 100, 100] as [number, number, number],
     rgbKey: ''
   });
   const lastFrameRef = useRef(0);
@@ -480,7 +623,10 @@ export function Orb({
     }
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     context.clearRect(0, 0, width, height);
-
+    // The squash pass: composited below as geometry, applied here as canvas
+    // transform so the ENTIRE organism — halo, body, light, ripples — thumps
+    // as one. See the geometry section for the factor computation; the
+    // transform is patched in there because it needs the live signature.
     const inputs = inputsRef.current;
     const anim = animRef.current;
     const speedFactor = clampValue(inputs.speed, 0, 3);
@@ -547,8 +693,9 @@ export function Orb({
     // state motion, output weighing more than input (the agent's own voice
     // is the dominant speaker of the orb).
     const time = reduced ? POSTER_DISPLAY : anim.displayTime;
+    const driftClock = reduced ? POSTER_DRIFT : anim.driftTime;
     const pulse =
-      1 + sig.pulseAmt * Math.sin((reduced ? POSTER_DRIFT : anim.driftTime) * sig.pulseRate);
+      1 + sig.pulseAmt * pulseWave(driftClock, sig.pulseRate, sig.pulseSharp, sig.pulseChaos);
     const baseEnergy = sig.energy * pulse;
     const energy = clamp01(baseEnergy + anim.liveIn * 0.4 + anim.liveOut * 0.5);
     const totalOutput = clamp01(baseEnergy + anim.liveOut * 0.9);
@@ -558,6 +705,29 @@ export function Orb({
     const rateTarget = sig.churn * (0.7 + totalOutput * 1.1);
     anim.animRate = smoothToward(anim.animRate, rateTarget, reduced ? 0 : Math.exp(-dt / 0.5));
     if (!reduced) anim.displayTime += dt * speedFactor * anim.animRate;
+
+    /* ---- the squash: directional pulse as organism transform -------------
+       Bipolar, the way a bouncing mass moves: the positive half of the
+       heartbeat compresses vertically while the horizontal bulges, and the
+       negative half elongates vertically while the horizontal narrows —
+       impact and recoil, volume roughly conserved by the inverse square
+       root either way. Applied as a canvas transform around the center, so
+       every layer below — halo, body, interior light, ripples — thumps as
+       ONE organism instead of each smearing independently. The recoil half
+       is what keeps the signature legible in a frozen poster: a connecting
+       poster caught mid-recoil reads as stretched, mid-impact as squashed,
+       and neither is ever the round of idle. Zero-cost when the signature
+       carries none: the check short-circuits to the identity. */
+    const squashWave = clampValue((pulse - 1) / Math.max(sig.pulseAmt, 0.001), -1, 1);
+    const squashSigned =
+      squashWave >= 0 ? squashWave * sig.squash : squashWave * sig.squash * 0.55;
+    if (Math.abs(squashSigned) > 0.0005) {
+      const scaleY = 1 - squashSigned;
+      const scaleX = 1 / Math.sqrt(scaleY);
+      context.translate(width / 2, height / 2);
+      context.scale(scaleX, scaleY);
+      context.translate(-width / 2, -height / 2);
+    }
 
     /* ---- colors: event-driven re-resolution, interpolation always --------
        Re-resolution happens when a theme input can have changed (mutation /
@@ -627,17 +797,36 @@ export function Orb({
       anim.rgbB = `rgb(${qB0}, ${qB1}, ${qB2})`;
       anim.transparentA = `rgba(${qA0}, ${qA1}, ${qA2}, 0)`;
       anim.transparentB = `rgba(${qB0}, ${qB1}, ${qB2}, 0)`;
+      // The emission model's constant transforms of the accent. `glow`
+      // SPREADS the channels away from their mean — saturation without hue
+      // shift, which is what light through air does to a color — because
+      // raw accent at additive alpha reads as gray fog; `shade` sinks
+      // toward black, the atmosphere tint; `ember` is the accent at low
+      // luminous intensity, for interior heat. All are fixed channel
+      // arithmetic, part of the light model — never a theme decision.
+      const meanB = (qB0 + qB1 + qB2) / 3;
+      anim.glowB = [
+        Math.round(clampValue(meanB + (qB0 - meanB) * 1.9, 0, 255)),
+        Math.round(clampValue(meanB + (qB1 - meanB) * 1.9, 0, 255)),
+        Math.round(clampValue(meanB + (qB2 - meanB) * 1.9, 0, 255))
+      ];
+      anim.shadeB = [Math.round(qB0 * 0.55), Math.round(qB1 * 0.55), Math.round(qB2 * 0.55)];
+      // Ember: the accent at 30% luminous intensity for interior additive
+      // work — saturated heat that tints toward fire instead of bleaching
+      // the base color's channels toward cream. The core insight of the
+      // exposure model: additive light carries color only while it is DIM
+      // enough not to saturate the channels it lands on.
+      anim.emberB = [Math.round(qB0 * 0.55), Math.round(qB1 * 0.55), Math.round(qB2 * 0.55)];
     }
     const rgbA = anim.rgbA;
-    const rgbB = anim.rgbB;
-    const transparentA = anim.transparentA;
     const transparentB = anim.transparentB;
+    const shadeB = anim.shadeB;
 
     /* ---- geometry -------------------------------------------------------- */
     const centerX = width / 2;
     const centerY = height / 2;
     const halfMin = Math.min(width, height) / 2;
-    const baseRadius = Math.min(width, height) * 0.34;
+    const baseRadius = Math.min(width, height) * 0.305;
 
     /**
      * Radius modulation as a sum of INTEGER harmonics of the angle. This is
@@ -647,224 +836,437 @@ export function Orb({
      * level. Per-point random phases (the tempting shortcut) are independent
      * noise: point N and point N+1 disagree arbitrarily, and the edge reads
      * as jagged fur rather than liquid. Time enters the harmonics' phases,
-     * so the shape breathes without ever breaking continuity. The harmonic
-     * WEIGHTS are the state's signature: normalized so amplitude means the
-     * same thing for every shape.
+     * so the shape breathes without ever breaking continuity. On top the
+     * whole field PRECESSES — sampled at a slowly rotating angle, the shape
+     * turns rigidly through the silhouette while the per-harmonic phase
+     * drift keeps it non-repeating. The harmonic WEIGHTS are the state's
+     * signature: normalized so amplitude means the same thing for every
+     * shape.
      */
     const harmonicSum = sig.h2 + sig.h3 + sig.h5 || 1;
     const w2 = sig.h2 / harmonicSum;
     const w3 = sig.h3 / harmonicSum;
     const w5 = sig.h5 / harmonicSum;
+    // The precession: the deformation field rotates rigidly at a fraction of
+    // the churn, opposite directions per layer (the halo counter-rotates).
+    const precession = time * 0.11;
     const deform = (angle: number, amplitude: number, rate: number, mirror: number) => {
+      const a = angle + precession * mirror;
       return (
         amplitude *
-        (Math.sin(2 * angle + time * rate * mirror + phases[0]) * w2 +
-          Math.sin(3 * angle - time * rate * 1.4 * mirror + phases[1]) * w3 +
-          Math.sin(5 * angle + time * rate * 0.8 * mirror + phases[2]) * w5)
+        (Math.sin(2 * a + time * rate * mirror + phases[0]) * w2 +
+          Math.sin(3 * a - time * rate * 1.4 * mirror + phases[1]) * w3 +
+          Math.sin(5 * a + time * rate * 0.8 * mirror + phases[2]) * w5 +
+          // Micro-relief: fine viscous texture, present exactly in proportion
+          // to the state's fine-detail weight — speaking's surface ripples,
+          // idle's stays glassy. 8th order is high enough to read as texture
+          // rather than lobes, low enough to stay smooth per vertex.
+          Math.sin(8 * a - time * rate * 2.1 * mirror + phases[0] * 2) * w5 * 0.4)
+      );
+    };
+    /**
+     * The error tremor: high-frequency spatial jitter — a shiver, not a
+     * wobble. Two prime-order angular modes at incommensurate fast temporal
+     * rates stay smooth around the circle (integer orders close the path)
+     * while reading as surface noise. Deterministic at any fixed clock, so
+     * the reduced-motion poster freezes into the same composed pose.
+     */
+    const tremorAt = (angle: number) => {
+      if (sig.tremor <= 0) return 0;
+      return (
+        sig.tremor *
+        (Math.sin(7 * angle + time * 23.7 + phases[0]) * 0.6 +
+          Math.sin(11 * angle - time * 31.1 + phases[1]) * 0.4)
       );
     };
 
-    let bodyRadius = baseRadius;
-    for (let layerIndex = 0; layerIndex < LAYERS.length; layerIndex += 1) {
-      const layer = LAYERS[layerIndex];
-      const isHalo = layer.mirror < 0;
-      // The halo trails the body: it swells after speech arrives and keeps
-      // glowing after speech stops — bloom, not a sticker. At pip sizes it
-      // pulls in tighter: a halo wider than the orb itself reads as blur.
-      const layerEnergy = isHalo ? anim.energySlow : energy;
-      const sizeTighten = isHalo ? clamp01((baseRadius - 12) / 26) : 1;
-      const haloScale = isHalo ? 1.06 + (layer.scale - 1.06) * sizeTighten : layer.scale;
-      // The pulse modulates the RADIUS directly: at ±0.4·pulseAmt of the
-      // radius even a calm breath is legible, where the same swing routed
-      // through energy was diluted below perception by the coupling chain.
-      const layerRadius =
-        baseRadius * haloScale * (1 + layerEnergy * 0.3) * (1 + (pulse - 1) * 0.4);
-      if (!isHalo) bodyRadius = layerRadius;
-      // Orbit drift runs on driftTime — constant-rate; only the surface
-      // churn is energy-coupled.
-      const orbitClock = reduced ? POSTER_DRIFT : anim.driftTime;
-      const orbitAngle = orbitClock * 0.5 * layer.mirror + seed;
-      const orbitRadius = baseRadius * layer.orbit * (0.7 + layerEnergy * 0.6);
-      const centerOffsetX = Math.cos(orbitAngle) * orbitRadius;
-      const centerOffsetY = Math.sin(orbitAngle) * orbitRadius;
-      const layerCenterX = centerX + centerOffsetX;
-      const layerCenterY = centerY + centerOffsetY;
+    /* ---- the halo: emission, not shadow ----------------------------------
+       Two additive shells in the accent color. Additive compositing is the
+       whole point: over a dark page the shells accumulate toward white-hot
+       at the core (the orb reads as a light source), over a light page they
+       tint toward the accent without ever darkening — the muddy gray-green
+       smudge of a plain alpha fade is physically impossible in additive.
+       Intensity breathes with the lagged energy so the glow swells after
+       speech arrives and decays after it stops — bloom, not a sticker. */
+    const orbitClock = driftClock;
+    const orbitAngle = orbitClock * 0.5 * -1 + seed;
+    const haloOrbitRadius = baseRadius * 0.09 * (0.7 + anim.energySlow * 0.6);
+    const haloCenterX = centerX + Math.cos(orbitAngle) * haloOrbitRadius;
+    const haloCenterY = centerY + Math.sin(orbitAngle) * haloOrbitRadius;
 
-      const color = isHalo ? rgbB : rgbA;
-      const transparent = isHalo ? transparentB : transparentA;
+    // The halo's deformation echoes the body's at reduced depth — the glow
+    // belongs to the organism, not to a circular sticker behind it. Reach is
+    // measured straight in body-radius units: the bloom shell breathes well
+    // past the silhouette, the core shell hugs it.
+    const bodyRadius = baseRadius * sig.sizeBase * (1 + energy * 0.26) * pulse;
+    // The deformation depth itself breathes and prods: `depthMod` ties it
+    // to the heartbeat (connecting's reach-release), `prod` adds a
+    // golden-ratio-gated second rhythm — bursts that arrive unevenly and
+    // decay, the visible restlessness of thought. Both multiply, never add:
+    // silence cannot manufacture deformation the state doesn't own.
+    const prodWave = Math.max(
+      0,
+      Math.sin(driftClock * sig.pulseRate * 1.618 + 0.9) *
+        Math.sin(driftClock * sig.pulseRate * 0.62 + 2.4)
+    );
+    const amplitude = Math.min(
+      0.17,
+      (sig.depth + sig.wobbleAmt * 0.3 * energy + 0.005) *
+        (1 + sig.depthMod * (pulse - 1) * 10 + sig.prod * prodWave * 1.4)
+    );
+    const haloAmplitude = amplitude * 0.55;
+    const haloSteps = Math.max(48, Math.min(160, Math.round(bodyRadius * 1.2)));
 
-      // Silhouette resolution scales with size: a 48px pip needs 48 points,
-      // a 400px hero needs hundreds — one constant reads angular at hero size.
-      const steps = Math.max(48, Math.min(260, Math.round(layerRadius * 1.5)));
-      // Deformation depth rides energy hard enough to be SEEN: the state's
-      // harmonic signature is meaningless if the silhouette never leaves the
-      // circle. Capped so a pegged meter never turns the orb into mush.
-      const amplitude = Math.min(0.22, layer.wobble * sig.wobbleAmt * (0.35 * layerEnergy + 0.015));
+    // Each shell paints in its own composite: hot shells accumulate light,
+    // shade shells lay atmosphere — both always render and the substrate
+    // itself decides which reads (see the HALO_SHELLS contract above).
+    // Error withdraws the ACCENT light first: while the body keeps its
+    // color, everything the accent emits — halo, core, rim, ripples —
+    // desaturates toward cold gray. The weight is continuous (the tremor
+    // amplitude normalized), so the crossfade into error drains the glow
+    // exactly as the shiver arrives — one organism losing its warmth, never
+    // a recolored sprite. This is the organism's own light biology, a
+    // rendering continuous, not a theme decision.
+    const errorness = clamp01(sig.tremor / 0.017);
+    const desatK = errorness * 0.8;
+    // Scalar channels, never arrays: zero allocation per frame — the loop's
+    // steady state allocates nothing but the gradient strings it must.
+    const desat = (channel: number, mean: number) => channel + (mean - channel) * desatK;
+    const meanGlow = (anim.glowB[0] + anim.glowB[1] + anim.glowB[2]) / 3;
+    const meanShade = (shadeB[0] + shadeB[1] + shadeB[2]) / 3;
+    const meanEmber = (anim.emberB[0] + anim.emberB[1] + anim.emberB[2]) / 3;
+
+    for (const shell of HALO_SHELLS) {
+      // Small orbs pull the outer bloom in: a halo wider than the orb
+      // itself reads as blur, not light.
+      const tighten = clamp01((baseRadius - 12) / 26);
+      const reach =
+        bodyRadius * (1 + (shell.reach - 1) * (0.55 + 0.45 * tighten) + anim.energySlow * 0.1);
+      const intensity =
+        shell.intensity * (0.55 + anim.energySlow * 0.75) * (0.8 + (pulse - 1) * 2);
+      if (intensity < 0.015) continue;
+
+      const shellBase = shell.model === 'hot' ? anim.glowB : shadeB;
+      const shellMean = shell.model === 'hot' ? meanGlow : meanShade;
+      const sR = Math.round(desat(shellBase[0], shellMean));
+      const sG = Math.round(desat(shellBase[1], shellMean));
+      const sBc = Math.round(desat(shellBase[2], shellMean));
 
       context.save();
+      context.globalCompositeOperation = shell.model === 'hot' ? 'lighter' : 'source-over';
       context.beginPath();
-      for (let step = 0; step <= steps; step += 1) {
-        const angle = (step / steps) * Math.PI * 2;
-        const radius = layerRadius * (1 + deform(angle, amplitude, 1.6, layer.mirror));
-        const x = layerCenterX + Math.cos(angle) * radius;
-        const y = layerCenterY + Math.sin(angle) * radius;
+      for (let step = 0; step <= haloSteps; step += 1) {
+        const angle = (step / haloSteps) * Math.PI * 2;
+        const radius = reach * (1 + deform(angle, haloAmplitude, 1.6, -1));
+        const x = haloCenterX + Math.cos(angle) * radius;
+        const y = haloCenterY + Math.sin(angle) * radius;
         if (step === 0) context.moveTo(x, y);
         else context.lineTo(x, y);
       }
       context.closePath();
 
-      if (isHalo) {
-        // The halo is pure glow: a radial fade in its own color. The fade
-        // must COMPLETE inside the canvas — unclamped, a high-energy halo
-        // outruns the surface and clips at partial opacity, a hard straight
-        // edge slicing the glow. Bulging rim points beyond the fade simply
-        // dissolve, which is exactly what a glow should do.
-        const distanceToEdge =
-          halfMin - Math.max(Math.abs(centerOffsetX), Math.abs(centerOffsetY)) - baseRadius * 0.04;
-        const naturalEnd = layerRadius * 1.04;
-        const fadeEnd = Math.max(layerRadius * 0.86, Math.min(naturalEnd, distanceToEdge));
-        const gradient = context.createRadialGradient(
-          layerCenterX,
-          layerCenterY,
-          layerRadius * 0.1,
-          layerCenterX,
-          layerCenterY,
-          fadeEnd
-        );
-        gradient.addColorStop(0, color);
-        gradient.addColorStop(layer.solid, color);
-        gradient.addColorStop(1, transparent);
-        context.globalAlpha = layer.alpha;
-        context.fillStyle = gradient;
-        context.fill();
-      } else {
-        // The body is a SOLID silhouette: the deformed path IS the orb, so
-        // the state's shape reads at full strength instead of dissolving
-        // into a radial fade. Depth comes from interior shading painted on
-        // top, clipped to this same silhouette — never from a fuzzy edge.
-        context.globalAlpha = layer.alpha;
-        context.fillStyle = color;
-        context.fill();
-      }
-
-      if (!isHalo) {
-        // Interior shading, clipped to the silhouette. Lighting is physical,
-        // not logical: it does not flip in RTL, like sunlight.
-        context.clip();
-        context.globalAlpha = 1;
-
-        // Accent swirl: a counter-orbiting ellipse of the SECOND color inside
-        // the base body — the interior complexity the reference shader gets
-        // from its noise ovals. It never touches the rim (the falloff dies
-        // inside the silhouette), it churns with the wobble clock, and it
-        // strengthens with output volume: the agent's voice stirring inside
-        // the orb. Kept translucent: saturated, it reads as a smudge.
-        const swirlStrength = 0.09 + totalOutput * 0.13;
-        const swirlAngle = orbitClock * 0.35 + seed * 1.7;
-        const swirlDistance = baseRadius * (0.3 + 0.1 * Math.sin(time * 0.6 + phases[1]));
-        const swirlX = layerCenterX + Math.cos(swirlAngle) * swirlDistance;
-        const swirlY = layerCenterY + Math.sin(swirlAngle) * swirlDistance;
-        context.save();
-        context.translate(swirlX, swirlY);
-        context.rotate(swirlAngle + Math.PI / 3);
-        context.scale(1, 0.6 + 0.2 * Math.sin(time * 0.9 + phases[2]));
-        const swirlRadius = baseRadius * 0.72;
-        const swirl = context.createRadialGradient(0, 0, 0, 0, 0, swirlRadius);
-        const swirlAlpha = Math.round(swirlStrength * 100) / 100;
-        swirl.addColorStop(0, `rgba(${qB0}, ${qB1}, ${qB2}, ${swirlAlpha})`);
-        swirl.addColorStop(
-          0.55,
-          `rgba(${qB0}, ${qB1}, ${qB2}, ${Math.round(swirlAlpha * 0.4 * 100) / 100})`
-        );
-        swirl.addColorStop(1, transparentB);
-        context.fillStyle = swirl;
-        context.fillRect(-swirlRadius, -swirlRadius, swirlRadius * 2, swirlRadius * 2);
+      // The fade must COMPLETE inside the canvas — unclamped, a high-energy
+      // shell outruns the surface and clips at partial opacity, a hard
+      // straight edge slicing the glow.
+      const distanceToEdge =
+        halfMin - Math.max(Math.abs(haloCenterX - centerX), Math.abs(haloCenterY - centerY));
+      const fadeEnd = Math.min(reach * 1.02, distanceToEdge * 0.98);
+      if (fadeEnd <= reach * 0.2) {
         context.restore();
-
-        // Sphere shading: a diagonal light wash (bright top-left, shadowed
-        // bottom-right) plus an offset specular that sharpens with output
-        // volume — the "voice" of the orb. On the solid silhouette these
-        // carry all the dimension, so they run slightly stronger than a
-        // gradient body would need.
-        const wash = context.createLinearGradient(
-          layerCenterX - layerRadius * 0.7,
-          layerCenterY - layerRadius * 0.7,
-          layerCenterX + layerRadius * 0.8,
-          layerCenterY + layerRadius * 0.8
-        );
-        wash.addColorStop(0, `rgba(255, 255, 255, ${0.17 + totalOutput * 0.06})`);
-        wash.addColorStop(0.45, 'rgba(255, 255, 255, 0)');
-        wash.addColorStop(1, 'rgba(0, 0, 0, 0.16)');
-        context.fillStyle = wash;
-        context.fillRect(
-          layerCenterX - layerRadius * 1.3,
-          layerCenterY - layerRadius * 1.3,
-          layerRadius * 2.6,
-          layerRadius * 2.6
-        );
-
-        // Rim depth: a hair of inner shadow at the silhouette edge, heavier
-        // toward the bottom-right — the sphere cue a flat fill cannot give.
-        // Drawn with an even-odd ring: full minus a shrunken inner circle.
-        const rim = context.createRadialGradient(
-          layerCenterX + layerRadius * 0.14,
-          layerCenterY + layerRadius * 0.18,
-          layerRadius * 0.45,
-          layerCenterX + layerRadius * 0.14,
-          layerCenterY + layerRadius * 0.18,
-          layerRadius * 1.05
-        );
-        rim.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        rim.addColorStop(1, 'rgba(0, 0, 0, 0.14)');
-        context.fillStyle = rim;
-        context.fillRect(
-          layerCenterX - layerRadius * 1.3,
-          layerCenterY - layerRadius * 1.3,
-          layerRadius * 2.6,
-          layerRadius * 2.6
-        );
-
-        const specularX = layerCenterX - layerRadius * 0.32;
-        const specularY = layerCenterY - layerRadius * 0.38;
-        const specular = context.createRadialGradient(
-          specularX,
-          specularY,
-          0,
-          specularX,
-          specularY,
-          layerRadius * 0.55
-        );
-        const specularStrength = Math.min(0.5, 0.15 + totalOutput * 0.3);
-        specular.addColorStop(0, `rgba(255, 255, 255, ${specularStrength})`);
-        specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        context.fillStyle = specular;
-        context.fillRect(
-          layerCenterX - layerRadius * 1.3,
-          layerCenterY - layerRadius * 1.3,
-          layerRadius * 2.6,
-          layerRadius * 2.6
-        );
+        continue;
       }
+      const gradient = context.createRadialGradient(
+        haloCenterX,
+        haloCenterY,
+        reach * 0.06,
+        haloCenterX,
+        haloCenterY,
+        Math.max(fadeEnd, reach * 0.3)
+      );
+      const peak = Math.min(1, intensity);
+      gradient.addColorStop(0, `rgba(${sR}, ${sG}, ${sBc}, ${Math.round(peak * 100) / 100})`);
+      gradient.addColorStop(
+        shell.solid,
+        `rgba(${sR}, ${sG}, ${sBc}, ${Math.round(peak * 0.55 * 100) / 100})`
+      );
+      gradient.addColorStop(1, `rgba(${sR}, ${sG}, ${sBc}, 0)`);
+      context.globalAlpha = 1;
+      context.fillStyle = gradient;
+      context.fill();
       context.restore();
     }
+
+    /* ---- the body: a lit sphere ------------------------------------------
+       Resting depth carries the state's SHAPE even in silence; live energy
+       deepens it on top. Capped so a pegged meter never turns the orb to
+       mush. Body radius and amplitude are computed above, before the halo:
+       the glow needs the body's scale to know how far to breathe. */
+
+    context.save();
+    context.beginPath();
+    const steps = Math.max(56, Math.min(280, Math.round(bodyRadius * 1.6)));
+    for (let step = 0; step <= steps; step += 1) {
+      const angle = (step / steps) * Math.PI * 2;
+      const radius = bodyRadius * (1 + deform(angle, amplitude, 1.6, 1) + tremorAt(angle));
+      const x = centerX + Math.cos(angle) * radius;
+      const y = centerY + Math.sin(angle) * radius;
+      if (step === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    }
+    context.closePath();
+
+    // The silhouette is a SOLID fill: the deformed path IS the orb, so the
+    // state's shape reads at full strength. Everything dimensional is light
+    // painted inside the clip — never a fuzzy edge.
+    context.globalAlpha = 0.98;
+    context.fillStyle = rgbA;
+    context.fill();
+    context.clip();
+    context.globalAlpha = 1;
+
+    // Interior paint bounds: generous margins cover the deformation.
+    const paintX = centerX - bodyRadius * 1.4;
+    const paintY = centerY - bodyRadius * 1.4;
+    const paintSize = bodyRadius * 2.8;
+
+    /* Accent emission at the core — the agent's voice as light inside the
+       body. Ignites with output volume, additive so it accumulates toward
+       heat instead of tinting toward mud. Kept off-center and slowly
+       drifting: a centered glow reads as a vignette, a drifting one as
+       something alive within. */
+    // The gutter: in error the core light stops breathing and starts
+    // flickering — the same chaotic waveform the heartbeat uses, half-wave
+    // rectified into a sharp gate. Composed urgency: not a dead orb, an
+    // unstable one. The flicker rides the drift clock so it never couples
+    // to the agent's voice the way healthy light does.
+    const flickerRaw = pulseWave(driftClock * 1.9, sig.pulseRate, sig.pulseSharp, sig.pulseChaos);
+    const flicker =
+      errorness > 0.01 ? 0.08 + Math.pow(Math.max(0, flickerRaw), 1.6) * 0.92 : 1;
+    const coreStrength = (0.09 + totalOutput * 0.42) * (1 - errorness * (1 - flicker) * 0.85);
+    const coreAngle = orbitClock * 0.33 + seed * 1.7;
+    const coreDistance = bodyRadius * (0.16 + 0.06 * Math.sin(time * 0.6 + phases[1]));
+    const coreX = centerX + Math.cos(coreAngle) * coreDistance;
+    const coreY = centerY + Math.sin(coreAngle) * coreDistance + bodyRadius * 0.18;
+    const coreRadius = bodyRadius * (0.62 + totalOutput * 0.18);
+    const coreGlow = context.createRadialGradient(coreX, coreY, 0, coreX, coreY, coreRadius);
+    const coreAlpha = Math.round(Math.min(0.55, coreStrength) * 100) / 100;
+    coreGlow.addColorStop(
+      0,
+      `rgba(${Math.round(desat(anim.emberB[0], meanEmber))}, ${Math.round(desat(anim.emberB[1], meanEmber))}, ${Math.round(desat(anim.emberB[2], meanEmber))}, ${coreAlpha})`
+    );
+    coreGlow.addColorStop(
+      0.5,
+      `rgba(${Math.round(desat(anim.emberB[0], meanEmber))}, ${Math.round(desat(anim.emberB[1], meanEmber))}, ${Math.round(desat(anim.emberB[2], meanEmber))}, ${Math.round(coreAlpha * 0.35 * 100) / 100})`
+    );
+    coreGlow.addColorStop(1, transparentB);
+    context.save();
+    context.globalCompositeOperation = 'lighter';
+    context.fillStyle = coreGlow;
+    context.fillRect(paintX, paintY, paintSize, paintSize);
+    context.restore();
+
+    /* Interior chroma veils: the organism's weather. Two accent-lit veils
+       drift through the body on slow incommensurate orbits, advected by the
+       wobble clock — additive, so they read as light moving INSIDE the
+       material, and a counter-cloud of deepened base color gives the depth
+       they push against. Without them the interior is flat plasticine;
+       with them the surface churns even when the silhouette is calm. They
+       never touch the rim: every falloff dies inside the silhouette. */
+    context.save();
+    context.globalCompositeOperation = 'lighter';
+    for (let veil = 0; veil < 2; veil += 1) {
+      const veilPhase = veil * 2.4 + seed * (1.3 + veil * 0.7);
+      const veilOrbit = orbitClock * (0.21 + veil * 0.13) * (veil === 0 ? 1 : -1) + veilPhase;
+      const veilDistance = bodyRadius * (0.34 + 0.14 * Math.sin(time * (0.5 + veil * 0.23) + phases[veil]));
+      const veilX = centerX + Math.cos(veilOrbit) * veilDistance;
+      const veilY = centerY + Math.sin(veilOrbit) * veilDistance * 0.8;
+      const veilRadius = bodyRadius * (0.55 + 0.15 * Math.sin(time * 0.4 + phases[2 - veil]));
+      const veilAlpha =
+        (0.018 + totalOutput * 0.07 + anim.liveIn * 0.03) * (veil === 0 ? 1 : 0.7) * (1 - errorness * 0.6);
+      if (veilAlpha < 0.015) continue;
+      const veilGlow = context.createRadialGradient(veilX, veilY, 0, veilX, veilY, veilRadius);
+      veilGlow.addColorStop(
+        0,
+        `rgba(${Math.round(desat(anim.emberB[0], meanEmber))}, ${Math.round(desat(anim.emberB[1], meanEmber))}, ${Math.round(desat(anim.emberB[2], meanEmber))}, ${Math.round(veilAlpha * 100) / 100})`
+      );
+      veilGlow.addColorStop(1, transparentB);
+      context.fillStyle = veilGlow;
+      context.fillRect(paintX, paintY, paintSize, paintSize);
+    }
+    context.restore();
+
+    // The counter-cloud: deepened base color, plain alpha — the dark matter
+    // the veils displace. Offset against the key light, drifting slower.
+    const cloudOrbit = orbitClock * -0.17 + seed * 2.1;
+    const cloudDistance = bodyRadius * 0.3;
+    const cloudX = centerX + Math.cos(cloudOrbit) * cloudDistance + bodyRadius * 0.1;
+    const cloudY = centerY + Math.sin(cloudOrbit) * cloudDistance * 0.75 + bodyRadius * 0.12;
+    const cloudRadius = bodyRadius * 0.66;
+    const cloud = context.createRadialGradient(cloudX, cloudY, 0, cloudX, cloudY, cloudRadius);
+    cloud.addColorStop(0, 'rgba(0, 0, 0, 0.085)');
+    cloud.addColorStop(0.6, 'rgba(0, 0, 0, 0.04)');
+    cloud.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    context.fillStyle = cloud;
+    context.fillRect(paintX, paintY, paintSize, paintSize);
+
+    /* The key wash: a diagonal light falloff, bright top-left, shadowed
+       bottom-right. The highlight end runs slightly stronger than a gradient
+       body would need because the flat silhouette relies on it for form. */
+    const wash = context.createLinearGradient(
+      centerX - bodyRadius * 0.72,
+      centerY - bodyRadius * 0.72,
+      centerX + bodyRadius * 0.82,
+      centerY + bodyRadius * 0.82
+    );
+    wash.addColorStop(0, `rgba(255, 255, 255, ${(0.1 + totalOutput * 0.07) * (1 - errorness * 0.5)})`);
+    wash.addColorStop(0.5, 'rgba(255, 255, 255, 0)');
+    wash.addColorStop(0.72, 'rgba(0, 0, 0, 0.05)');
+    wash.addColorStop(1, 'rgba(0, 0, 0, 0.2)');
+    context.fillStyle = wash;
+    context.fillRect(paintX, paintY, paintSize, paintSize);
+
+    /* The chromatic rim: accent light rising along the bottom-right edge,
+       AGAINST the key light — the warm/cool tension that separates a lit
+       object from a painted disc. Because the gradient is centered on the
+       body while the silhouette deforms around it, the rim widens exactly
+       where the surface bulges toward the light, which is what a real rim
+       does. Additive: it lightens into color, never darkens into grime. */
+    context.save();
+    context.globalCompositeOperation = 'lighter';
+    const rim = context.createRadialGradient(
+      centerX + bodyRadius * 0.1,
+      centerY + bodyRadius * 0.14,
+      bodyRadius * 0.58,
+      centerX + bodyRadius * 0.1,
+      centerY + bodyRadius * 0.14,
+      bodyRadius * 1.02
+    );
+    const rimAlpha = 0.36 + totalOutput * 0.16;
+    rim.addColorStop(0, transparentB);
+    rim.addColorStop(
+      0.72,
+      `rgba(${Math.round(desat(anim.emberB[0], meanEmber))}, ${Math.round(desat(anim.emberB[1], meanEmber))}, ${Math.round(desat(anim.emberB[2], meanEmber))}, ${Math.round(rimAlpha * 0.4 * 100) / 100})`
+    );
+    rim.addColorStop(
+      1,
+      `rgba(${Math.round(desat(anim.emberB[0], meanEmber))}, ${Math.round(desat(anim.emberB[1], meanEmber))}, ${Math.round(desat(anim.emberB[2], meanEmber))}, ${Math.round(rimAlpha * 100) / 100})`
+    );
+    context.fillStyle = rim;
+    context.fillRect(paintX, paintY, paintSize, paintSize);
+    context.restore();
+
+    /* The occlusion rim: contact shadow inside the silhouette edge — the
+       sphere cue a flat fill cannot give. Offset slightly down-right, away
+       from the key, so the darkening pools where the surface turns away. */
+    const occlusion = context.createRadialGradient(
+      centerX + bodyRadius * 0.16,
+      centerY + bodyRadius * 0.2,
+      bodyRadius * 0.5,
+      centerX + bodyRadius * 0.16,
+      centerY + bodyRadius * 0.2,
+      bodyRadius * 1.08
+    );
+    occlusion.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    occlusion.addColorStop(0.78, 'rgba(0, 0, 0, 0.04)');
+    occlusion.addColorStop(1, 'rgba(0, 0, 0, 0.13)');
+    context.fillStyle = occlusion;
+    context.fillRect(paintX, paintY, paintSize, paintSize);
+
+    /* The specular: tight, bright, and sharpened by the agent's voice — a
+       small hot core inside a soft falloff. At rest it sits as a quiet
+       sheen; under output it ignites toward a glint. The tiny hard center
+       dot is the lens character: below pip sizes it fades out rather than
+       smearing sub-pixel noise across the surface. */
+    const specularX = centerX - bodyRadius * 0.3;
+    const specularY = centerY - bodyRadius * 0.36;
+    const specularReach = bodyRadius * 0.52;
+    const specular = context.createRadialGradient(
+      specularX,
+      specularY,
+      0,
+      specularX,
+      specularY,
+      specularReach
+    );
+    const specularStrength = Math.min(0.55, (0.18 + totalOutput * 0.3) * (1 - errorness * 0.85));
+    specular.addColorStop(0, `rgba(255, 255, 255, ${specularStrength})`);
+    specular.addColorStop(0.42, `rgba(255, 255, 255, ${specularStrength * 0.45})`);
+    specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    context.save();
+    context.globalCompositeOperation = 'lighter';
+    context.fillStyle = specular;
+    context.fillRect(paintX, paintY, paintSize, paintSize);
+    // The glint core: a hard dot, scaled with size, faded in only past pip
+    // scale — at 32px the orb is read by silhouette, not by lens detail.
+    const glintScale = clamp01((bodyRadius - 14) / 30);
+    if (glintScale > 0) {
+      const glintRadius = Math.max(1.2, bodyRadius * 0.075);
+      const glintAlpha = (0.18 + totalOutput * 0.32) * glintScale * (1 - errorness * 0.9);
+      const glint = context.createRadialGradient(
+        specularX - bodyRadius * 0.04,
+        specularY - bodyRadius * 0.05,
+        0,
+        specularX - bodyRadius * 0.04,
+        specularY - bodyRadius * 0.05,
+        glintRadius
+      );
+      glint.addColorStop(0, `rgba(255, 255, 255, ${Math.min(0.85, glintAlpha)})`);
+      glint.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      context.fillStyle = glint;
+      context.fillRect(
+        specularX - bodyRadius * 0.04 - glintRadius,
+        specularY - bodyRadius * 0.05 - glintRadius,
+        glintRadius * 2,
+        glintRadius * 2
+      );
+    }
+    context.restore();
+    /* The gutter scrim: in error the darkness wells up erratically and
+       relights — urgency written in light, not in color. The same flicker
+       gate as the core: deep enough to read at pip size, shallow enough to
+       stay a living surface. Painted last inside the clip — after the
+       specular's additive save closes, because additive black is a no-op —
+       over every light layer, so the whole interior gutters as one organism. */
+    if (errorness > 0.01) {
+      // The constant floor is the power-down: the body sinks toward cold
+      // mass. The erratic wells on top are the gutter — the surface never
+      // settles, which is exactly what makes it read as wrong rather than
+      // merely off.
+      const floorDim = errorness * 0.22;
+      const well = floorDim + errorness * (1 - flicker) * 0.34;
+      context.fillStyle = `rgba(0, 0, 0, ${Math.round(Math.min(0.56, well) * 100) / 100})`;
+      context.fillRect(paintX, paintY, paintSize, paintSize);
+    }
+    context.restore();
 
     /* ---- input ripples: the user voice reaching the orb ------------------
        Outward-expanding rings in the accent color, driven by the LIVE input
        channel only (never the baseline — a resting orb in listening state
-       stays ringless). The cycle rides the drift clock, not the energy-scaled
-       wobble clock: ripple rate is the user's speech, never the agent's. */
+       stays ringless). Each ring inherits the body's deformation at half
+       depth: emitted by the organism, not stamped over it. The cycle rides
+       the drift clock, not the energy-scaled wobble clock: ripple rate is
+       the user's speech, never the agent's. */
     if (!reduced && anim.liveIn > 0.02) {
       const cycleTime = anim.driftTime * 0.9;
+      const rippleSteps = 96;
       for (const phase of RIPPLE_PHASES) {
         const cycle = (cycleTime + phase) % 1;
-        const rippleRadius = Math.min(bodyRadius * (1.04 + cycle * 0.34), halfMin * 0.96);
-        const alpha = (1 - cycle) * (1 - cycle) * anim.liveIn * 0.4;
+        const rippleBase = Math.min(bodyRadius * (1.06 + cycle * 0.36), halfMin * 0.96);
+        const alpha = (1 - cycle) * (1 - cycle) * anim.liveIn * 0.5;
         if (alpha < 0.01) continue;
         context.globalAlpha = 1;
-        context.strokeStyle = `rgba(${qB0}, ${qB1}, ${qB2}, ${alpha})`;
-        context.lineWidth = Math.max(1, baseRadius * 0.025);
+        context.strokeStyle = `rgba(${Math.round(desat(qB0, meanGlow))}, ${Math.round(desat(qB1, meanGlow))}, ${Math.round(desat(qB2, meanGlow))}, ${Math.round(alpha * 100) / 100})`;
+        context.lineWidth = Math.max(1, baseRadius * 0.03 * (1 - cycle * 0.5));
         context.beginPath();
-        context.arc(centerX, centerY, rippleRadius, 0, Math.PI * 2);
+        for (let step = 0; step <= rippleSteps; step += 1) {
+          const angle = (step / rippleSteps) * Math.PI * 2;
+          const radius = rippleBase * (1 + deform(angle, amplitude * 0.45, 1.6, 1));
+          const x = centerX + Math.cos(angle) * radius;
+          const y = centerY + Math.sin(angle) * radius;
+          if (step === 0) context.moveTo(x, y);
+          else context.lineTo(x, y);
+        }
+        context.closePath();
         context.stroke();
       }
     }
@@ -1005,7 +1407,7 @@ export function Orb({
         // motion alone cannot carry "something is wrong", so the surface
         // itself mutates. The styling hook rides data-state — a consumer can
         // restyle it in pure CSS, or strip this line and keep motion only.
-        'data-[state=error]:opacity-60 data-[state=error]:saturate-50 data-[state=error]:transition-none transition-[opacity,filter] duration-500',
+        'data-[state=error]:opacity-80 data-[state=error]:saturate-75 data-[state=error]:transition-none transition-[opacity,filter] duration-500',
         className
       )}
       style={style}

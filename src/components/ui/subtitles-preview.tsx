@@ -48,10 +48,23 @@ import { useStableCallback } from '@/hooks/use-stable-callback';
  *
  * Karaoke is a three-state machine per word, recomputed from the clock every
  * frame (so seeking backward un-lights correctly): `data-current` on the word
- * being spoken (the accent emphasis — karaoke belongs to the present),
- * `data-lit` on words already spoken (full strength), and unspoken words at
- * 85% opacity so the frontier is legible without dimming the line away.
+ * being spoken, `data-lit` on words already spoken, and unspoken words at
+ * 75% opacity so the frontier is legible without dimming the line away.
  * Words without timing stay unlit: guessing is lying.
+ *
+ * The current word's emphasis is reflow-free by construction — never weight.
+ * A font-weight change alters glyph widths, so each word advance re-jigs the
+ * whole caption line (measured: ±1–2px per word, worst exactly where captions
+ * hurt most, centered mixed-script lines). Broadcast karaoke never shifts
+ * geometry mid-line: the sweep is a FILL. Here the fill is a small bloom
+ * behind the spoken word — negative margins exactly balancing positive
+ * padding, so net advance width is zero whether the bloom is on or off and
+ * the line never moves a pixel as it sweeps. The accent ink rides on top
+ * through --subtitle-active-word; unset, the bloom alone carries the
+ * emphasis, which is visible in every theme and every caption color.
+ * State transitions are an inverse pair: arriving current snaps fast (100ms
+ * — karaoke is locked to the voice and lag reads as drift) while the settle
+ * to lit is a slower 150ms, both on the canonical ease.
  *
  * Styling is tokens all the way down: --subtitle-color / --subtitle-bg /
  * --subtitle-active-word, each with use-site fallbacks. The backing is inked
@@ -140,25 +153,40 @@ const CueBody = memo(function CueBody({ view, karaoke }: { view: CueView; karaok
                 dir={run.dir}
                 data-word-index={index}
                 className={cn(
-                  '[unicode-bidi:isolate] transition-[color,opacity] duration-100 motion-reduce:transition-none',
+                  '[unicode-bidi:isolate] transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                   // Karaoke states apply ONLY to words with timing. A plain-text
                   // cue (or an untimed word inside a timed one) never dims: it
                   // renders as plain committed text, because playback knows
                   // nothing about it and the UI must claim nothing either.
                   karaoke &&
                     word.t0Ms !== undefined && [
-                      // Unspoken words sit at 85% opacity: the eye keeps the whole
+                      // The bloom geometry lives on every timed word: negative
+                      // margins exactly balance positive padding, so net advance
+                      // width is ZERO with or without the fill — the caption line
+                      // never re-jigs as the frontier sweeps. 0.18em tracks the
+                      // cqw-scaled caption size; the bloom reaches slightly into
+                      // the spaces around the word, the way karaoke fills do.
+                      '-mx-[0.18em] rounded-sm px-[0.18em]',
+                      // Unspoken words sit at 75% opacity: the eye keeps the whole
                       // line readable while the frontier is legible at a glance.
-                      'opacity-85',
+                      'opacity-75',
                       // Spoken words return to full strength in the base color.
                       'data-[lit]:opacity-100',
-                      // The word being spoken right now carries the accent: karaoke
-                      // emphasis belongs to the present, not the past. The
-                      // fallback is the caption color itself, never a theme
-                      // foreground token: primary-foreground is dark-on-dark over
-                      // the black backing in dark themes — emphasis must never
-                      // cost legibility, so weight carries it by default.
-                      'data-[current]:text-[var(--subtitle-active-word,var(--subtitle-color,#ffffff))] data-[current]:opacity-100 data-[current]:font-semibold'
+                      // The word being spoken right now: the bloom IS the
+                      // emphasis — karaoke sweeps are fills, never weight
+                      // changes (weight alters glyph widths and re-jigs the
+                      // line). The bloom darkens the accent over the plate,
+                      // and the ink is the accent LIFTED toward white, never
+                      // the raw token: ink and bloom in the same hue sandwich
+                      // the glyph between same-color layers (measured muddy
+                      // on saturated accents), so the mix keeps hue character
+                      // while white carries the contrast — pure white when
+                      // the token is itself white, a readable pastel otherwise.
+                      // Never a theme foreground token: primary-foreground is
+                      // dark-on-dark over the black backing in dark themes.
+                      // Arrival snaps fast (100ms — karaoke lag reads as drift);
+                      // the settle back to lit keeps the slower 150ms base.
+                      'data-[current]:bg-[color-mix(in_oklab,var(--subtitle-active-word,#ffffff)_32%,transparent)] data-[current]:text-[color-mix(in_oklab,var(--subtitle-active-word,var(--subtitle-color,#ffffff))_45%,white)] data-[current]:opacity-100 data-[current]:duration-100'
                     ]
                 )}
               >
@@ -389,13 +417,19 @@ export const SubtitlesPreview = memo(function SubtitlesPreview({
       role='group'
       aria-label={label}
       className={cn(
-        'pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-1.5 px-[8%]',
+        'pointer-events-none absolute inset-0 z-10 flex flex-col items-center gap-1.5 px-[8%]',
         // The track itself never intercepts clicks: captions sit over media controls.
         className
       )}
       style={
         {
-          [position === 'bottom' ? 'bottom' : 'top']: `${edge}%`,
+          // Full-height column justified toward the hugged edge: a tall cue
+          // (narrow player, wrapped lines, overlapping cues) grows away from
+          // the edge, never clipping past the player. An edge-anchored box
+          // does the opposite — measured overflow on short players.
+          justifyContent: position === 'bottom' ? 'flex-end' : 'flex-start',
+          paddingBottom: position === 'bottom' ? `${edge}%` : undefined,
+          paddingTop: position === 'top' ? `${edge}%` : undefined,
           containerType: 'inline-size',
           ...style
         } as CSSProperties
@@ -409,7 +443,7 @@ export const SubtitlesPreview = memo(function SubtitlesPreview({
           className={cn('hidden max-w-full text-center', 'data-[active]:block')}
         >
           <span
-            className='inline rounded-md bg-[var(--subtitle-bg,rgba(0,0,0,0.72))] [box-decoration-break:clone] px-3 py-1 leading-snug font-medium text-[var(--subtitle-color,#ffffff)] [-webkit-box-decoration-break:clone] [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]'
+            className='inline rounded-md bg-[var(--subtitle-bg,rgba(0,0,0,0.72))] [box-decoration-break:clone] px-[0.75em] py-[0.24em] leading-snug font-medium text-[var(--subtitle-color,#ffffff)] [-webkit-box-decoration-break:clone] [text-shadow:0_1px_2px_rgba(0,0,0,0.6)]'
             style={{ fontSize: 'clamp(0.875rem, 2.6cqw, 3rem)' }}
           >
             <CueBody view={view} karaoke={karaoke} />

@@ -1,85 +1,92 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Plug, Unplug } from 'lucide-react';
 
 import { MicSelector } from '@/components/ui/mic-selector';
 
 export const demoMeta = [
-  { id: 'live', title: 'Live enumeration with metering', component: 'MicSelectorLive' },
-  { id: 'localized', title: 'Localized labels', component: 'MicSelectorLocalized' },
-  {
-    id: 'simulation',
-    title: 'Simulated devices and permission states',
-    component: 'MicSelectorSimulation'
-  }
+  { id: 'live', title: 'The instrument, live', component: 'MicSelectorLive' },
+  { id: 'simulation', title: 'Every machine state, simulated', component: 'MicSelectorSimulation' },
+  { id: 'context', title: 'Where it ships', component: 'MicSelectorContext' },
+  { id: 'localized', title: 'Localized labels', component: 'MicSelectorLocalized' }
 ];
 
-/**
- * Real devices, real metering. The interesting behavior is in the permission
- * lifecycle: before access is granted, browsers enumerate devices with EMPTY
- * labels — so the first time the dropdown opens, the picker performs the
- * unlock dance (one getUserMedia, tracks stopped immediately, re-enumeration)
- * and real names appear. Speak with the dropdown open: the header meter shows
- * the selected mic's level — that is how you tell three identical
- * "Microphone 1" entries apart. The meter is raw on purpose: processing is
- * off, so a quiet webcam mic and a hot headset read differently.
- */
-export function MicSelectorLive() {
-  const [deviceId, setDeviceId] = useState('default');
-
+/* Instrument-grade micro label: the docs' own caption voice — mono,
+   uppercase, tracked — the same register the voice-button demos speak in.
+   dir auto because a consumer's Arabic copy must still shape correctly in
+   the same slot. */
+function MicroLabel({ children }: { children: ReactNode }) {
   return (
-    <div className='w-full max-w-md space-y-3'>
-      <MicSelector value={deviceId} onValueChange={setDeviceId} />
-      <p className='text-muted-foreground text-xs leading-5'>
-        Selected deviceId:{' '}
-        <code dir='ltr' className='text-[11px]'>
-          {deviceId}
-        </code>
-      </p>
-      <p className='text-muted-foreground text-xs leading-5'>
-        Deny permission and the control degrades into recovery instructions instead of throwing; run
-        in an insecure context and it says so. The value normalizes across browsers: the empty
-        string and Chromium&apos;s synthetic &quot;default&quot; alias are the same canonical entry.
-        Vendor noise — hex ids like (046d:0a45), ® marks, &quot;Default -&quot; role prefixes — is
-        stripped from labels; meaningful parentheticals like (Built-in) survive.
-      </p>
+    <span
+      dir='auto'
+      className='text-muted-foreground font-mono text-[10px] font-medium tracking-[0.14em] uppercase select-none'
+    >
+      {children}
+    </span>
+  );
+}
+
+/**
+ * The telemetry row: the picker's own state read back as instrument
+ * telemetry — the canonical deviceId (mono, dir=ltr because ids are
+ * machine strings, not prose) and the permission lifecycle position. The
+ * permission reads live off the picker's data attribute: it is the same
+ * truth the styling consumes, never a React mirror that could drift.
+ */
+function MicTelemetry({ deviceId, rootRef }: { deviceId: string; rootRef: RefObject<HTMLDivElement | null> }) {
+  const [permission, setPermission] = useState('…');
+  useEffect(() => {
+    const read = () => {
+      const root = rootRef.current?.querySelector('[data-slot="mic-selector"]');
+      setPermission(root?.getAttribute('data-permission') ?? 'unknown');
+    };
+    read();
+    const observer = new MutationObserver(read);
+    if (rootRef.current) {
+      observer.observe(rootRef.current, { attributes: true, subtree: true, attributeFilter: ['data-permission'] });
+    }
+    return () => observer.disconnect();
+  }, [rootRef]);
+  return (
+    <div dir='ltr' className='flex flex-wrap items-center justify-center gap-x-2 gap-y-1 font-mono text-[10px] tracking-[0.1em]'>
+      <span className='text-muted-foreground uppercase'>device</span>
+      <span className='text-foreground max-w-56 truncate tabular-nums'>{deviceId}</span>
+      <span className='text-muted-foreground uppercase'>permission</span>
+      <span className='text-foreground tabular-nums'>{permission}</span>
     </div>
   );
 }
 
 /**
- * Every user-facing string is a prop: here the picker speaks French, including
- * the denied-state recovery flow and the numbered fallback for devices whose
- * labels are still locked.
+ * The canonical demo, first in the story order: your real hardware, real
+ * metering, at the width the control ships at. Open the picker and speak:
+ * the header meter measures the selected input RAW — processing off, so a
+ * quiet webcam mic and a hot headset read differently, which is the entire
+ * point of metering while you choose. First open on a fresh browser runs
+ * the unlock dance: labels arrive mid-popup as permission lands, and the
+ * rows cascade once. Deny permission and the control degrades into its
+ * recovery panel instead of throwing. No mic at all (or a headless
+ * capture rig)? The states demo below simulates every machine for you.
  */
-export function MicSelectorLocalized() {
+export function MicSelectorLive() {
+  const [deviceId, setDeviceId] = useState('default');
+  const scopeRef = useRef<HTMLDivElement | null>(null);
+
   return (
-    <div className='w-full max-w-md'>
-      <MicSelector
-        defaultValue='default'
-        labels={{
-          trigger: 'Choisir le microphone',
-          loading: 'Microphone…',
-          systemDefault: 'Microphone par défaut',
-          noMicrophone: 'Aucun microphone',
-          unsupported: 'Microphone indisponible',
-          emptyHint:
-            'Aucun microphone détecté — connectez-en un et il apparaît ici automatiquement.',
-          unsupportedHint:
-            'Le microphone nécessite un contexte sécurisé (HTTPS) et un navigateur compatible.',
-          systemGroup: 'Système',
-          inputsGroup: 'Entrées',
-          meter: 'Niveau d’entrée',
-          permissionDenied: 'Accès au microphone bloqué',
-          permissionDeniedHint:
-            'Réactivez l’accès au microphone dans les paramètres du site, puis réessayez.',
-          tryAgain: 'Réessayer',
-          labelsLockedHint: 'Les noms des appareils apparaissent une fois l’accès autorisé.',
-          meterSignal: 'Audio reçu',
-          meterSilent: 'Aucun signal',
-          unnamedDevice: (index) => `Microphone ${index}`
-        }}
-      />
+    <div ref={scopeRef} className='flex w-full max-w-md flex-col items-center gap-4 py-2'>
+      <MicSelector value={deviceId} onValueChange={setDeviceId} />
+      <div className='flex flex-col items-center gap-1.5'>
+        <MicTelemetry deviceId={deviceId} rootRef={scopeRef} />
+        <MicroLabel>open and speak — pick the mic that moves</MicroLabel>
+      </div>
+      <p dir='auto' className='text-muted-foreground m-0 max-w-md px-1 text-center text-xs leading-5'>
+        Labels are a permission artifact, not data: before access, browsers enumerate devices with
+        empty names, so the first open performs the unlock dance and real names arrive mid-popup.
+        The meter reads raw hardware — echo cancellation and gain leveling are off, because those
+        level exactly the differences you are comparing. Vendor noise (hex ids, ® marks, “Default
+        -” prefixes) is stripped; meaningful parentheticals like (Built-in) survive.
+      </p>
     </div>
   );
 }
@@ -278,7 +285,7 @@ const SCENARIOS: Array<{ id: SimScenario; label: string; hint: string }> = [
   {
     id: 'unlock',
     label: 'Locked labels',
-    hint: 'Pre-permission enumeration: labels are empty, fallbacks are numbered. Open the picker — the unlock dance runs and names appear.'
+    hint: 'Pre-permission enumeration: labels are empty, fallbacks are numbered. Open the picker — the unlock dance runs and names arrive mid-popup, the footer hint retiring in place.'
   },
   {
     id: 'firefox',
@@ -510,6 +517,14 @@ function notifyDeviceChangeGlobal() {
   for (const listener of patchState.permissionListeners ?? []) listener();
 }
 
+/**
+ * The states matrix: one deterministic lab for every machine the picker can
+ * live on. The scenario chips speak the demo chrome voice — mono microtype,
+ * selection instant (a machine state is a fact, not a position) — and the
+ * picker below is remounted per scenario, because each scenario IS a
+ * different machine: enumeration, permission query and latches all start
+ * clean, exactly as a first-time visitor on that machine would see them.
+ */
 export function MicSelectorSimulation() {
   // Default 'real': passthrough is zero-impact — the live demo above keeps
   // its own hardware until the viewer opts into a scenario.
@@ -517,6 +532,7 @@ export function MicSelectorSimulation() {
   const [deviceId, setDeviceId] = useState('default');
   const [earbudsPlugged, setEarbudsPlugged] = useState(false);
   const simRef = useRef<SimState>(initialSimState('real'));
+  const scopeRef = useRef<HTMLDivElement | null>(null);
 
   // Wire this instance into the module-scope patch and install it NOW —
   // during render, synchronously, before any child's mount effect can query
@@ -568,19 +584,21 @@ export function MicSelectorSimulation() {
   const active = SCENARIOS.find((entry) => entry.id === scenario);
 
   return (
-    <div className='w-full max-w-md space-y-3'>
-      <div className='flex flex-wrap gap-1.5' role='group' aria-label='Simulation scenario'>
+    <div ref={scopeRef} className='flex w-full max-w-md flex-col items-center gap-4 py-2'>
+      {/* The scenario chips: instant selection, mono microtype, the demo
+          chrome voice. Machine states are facts — no travel, no stagger. */}
+      <div className='flex flex-wrap justify-center gap-1.5' role='group' aria-label='Simulation scenario'>
         {SCENARIOS.map((entry) => (
           <button
             key={entry.id}
             type='button'
             aria-pressed={scenario === entry.id}
             onClick={() => applyScenario(entry.id)}
-            className={
+            className={`h-6 rounded-md border px-2 font-mono text-[10px] tracking-[0.08em] uppercase transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:duration-100 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none motion-reduce:transition-none ${
               scenario === entry.id
-                ? 'bg-primary text-primary-foreground rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
-                : 'bg-muted text-muted-foreground hover:text-foreground rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
-            }
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border text-muted-foreground hover:text-foreground'
+            }`}
           >
             {entry.label}
           </button>
@@ -590,9 +608,14 @@ export function MicSelectorSimulation() {
         <button
           type='button'
           onClick={toggleEarbuds}
-          className='bg-muted text-muted-foreground hover:text-foreground rounded-md px-2.5 py-1 text-xs font-medium transition-colors'
+          className='border-border text-muted-foreground hover:text-foreground hover:bg-accent/50 inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 font-mono text-[10px] tracking-[0.08em] uppercase transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:duration-100 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none active:scale-[0.97] active:duration-[110ms] motion-reduce:transition-none motion-reduce:active:scale-100'
         >
-          {earbudsPlugged ? '🔌 Unplug the earbuds' : '🎧 Plug in the earbuds'}
+          {earbudsPlugged ? (
+            <Unplug aria-hidden='true' className='size-3' />
+          ) : (
+            <Plug aria-hidden='true' className='size-3' />
+          )}
+          {earbudsPlugged ? 'Unplug the earbuds' : 'Plug in the earbuds'}
         </button>
       )}
       {/*
@@ -606,21 +629,139 @@ export function MicSelectorSimulation() {
         starts clean, exactly as a first-time visitor on that machine would.
       */}
       <MicSelector key={scenario} value={deviceId} onValueChange={setDeviceId} />
-      <p className='text-muted-foreground text-xs leading-5'>
-        Selected deviceId:{' '}
-        <code dir='ltr' className='text-[11px]'>
-          {deviceId}
-        </code>
-      </p>
+      <div className='flex flex-col items-center gap-1.5'>
+        <MicTelemetry deviceId={deviceId} rootRef={scopeRef} />
+        <MicroLabel>seven machines, one picker — every state reachable</MicroLabel>
+      </div>
       {scenario !== 'real' && (
-        <p className='border-border bg-muted/50 text-muted-foreground m-0 rounded-md border px-2 py-1.5 text-xs leading-5'>
+        <p className='border-border bg-muted/50 text-muted-foreground m-0 max-w-md rounded-md border px-2.5 py-1.5 text-center text-xs leading-5'>
           Simulation active — mediaDevices is patched page-wide; the live demo above is affected
           until you switch back to Real devices. Streams are silent oscillators: the meter moves
-          with no prompt and no hot mic. Each device has its own loudness, so switching mics while
-          the meter runs visibly changes the level.
+          with no prompt and no hot mic.
         </p>
       )}
-      <p className='text-muted-foreground text-xs leading-5'>{active?.hint}</p>
+      <p dir='auto' className='text-muted-foreground m-0 max-w-md px-1 text-center text-xs leading-5'>
+        {active?.hint}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Where the control actually ships: inside a settings surface, beside the
+ * prose it answers. The row is the composition consumers paste into a
+ * preferences page — label and description on the start edge, the picker
+ * compressed to its own width on the end edge. Narrow the frame to 320:
+ * the picker truncates its selected label instead of blowing the row out,
+ * and the popup still hangs flush with its anchor's edge. Everything live:
+ * the device choice round-trips through the same controlled state as the
+ * demos above.
+ */
+export function MicSelectorContext() {
+  const [deviceId, setDeviceId] = useState('default');
+  const [sensitivity, setSensitivity] = useState(1);
+  return (
+    <div className='flex w-full max-w-md flex-col gap-6 py-2'>
+      <div className='flex flex-col gap-2'>
+        <MicroLabel>voice settings</MicroLabel>
+        <div className='border-border bg-card rounded-xl border'>
+          <div className='flex items-center justify-between gap-3 px-3.5 py-3'>
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <span className='text-sm font-medium'>Microphone</span>
+              <span className='text-muted-foreground text-xs leading-4'>
+                Open the list and speak — pick the input that moves.
+              </span>
+            </div>
+            <MicSelector
+              value={deviceId}
+              onValueChange={setDeviceId}
+              sensitivity={sensitivity}
+              className='w-48 shrink-0'
+            />
+          </div>
+          <div className='border-border flex items-center justify-between gap-3 border-t px-3.5 py-3'>
+            <div className='flex min-w-0 flex-col gap-0.5'>
+              <span className='text-sm font-medium'>Meter sensitivity</span>
+              <span className='text-muted-foreground text-xs leading-4'>
+                Rescales the meter — hardware level never lies.
+              </span>
+            </div>
+            <div className='flex shrink-0 items-center gap-1.5' role='group' aria-label='Meter sensitivity'>
+              {[0.5, 1, 2].map((factor) => (
+                <button
+                  key={factor}
+                  type='button'
+                  aria-pressed={sensitivity === factor}
+                  onClick={() => setSensitivity(factor)}
+                  className={`h-6 rounded-md border px-2 font-mono text-[10px] tracking-[0.08em] tabular-nums transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:duration-100 focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 ${
+                    sensitivity === factor
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {factor}×
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <p dir='auto' className='text-muted-foreground m-0 px-1 text-xs leading-5'>
+        The picker is width-honest: give it a fixed width in a row and the selected label truncates
+        with the full name a hover-tooltip away — the same discipline the open list keeps. The
+        second row is live: switch sensitivity, reopen the list, and the same speech reads higher
+        or lower on the meter — the rescaling the prop exists for.
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Every user-facing string is a prop: here the picker speaks French inside
+ * the same settings-row composition — labels localize as one object,
+ * including the denied-state recovery flow and the numbered fallback for
+ * devices whose labels are still locked.
+ */
+export function MicSelectorLocalized() {
+  const [deviceId, setDeviceId] = useState('default');
+  return (
+    <div className='flex w-full max-w-md flex-col gap-2 py-2'>
+      <MicroLabel>réglages audio</MicroLabel>
+      <div className='border-border bg-card flex items-center justify-between gap-3 rounded-xl border px-3.5 py-3'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <span className='text-sm font-medium'>Microphone</span>
+          <span className='text-muted-foreground text-xs leading-4'>
+            Parlez en choisissant — le niveau ne ment pas.
+          </span>
+        </div>
+        <MicSelector
+          value={deviceId}
+          onValueChange={setDeviceId}
+          className='w-44 shrink-0'
+          labels={{
+            trigger: 'Choisir le microphone',
+            loading: 'Microphone…',
+            systemDefault: 'Microphone par défaut',
+            noMicrophone: 'Aucun microphone',
+            unsupported: 'Microphone indisponible',
+            emptyHint:
+              'Aucun microphone détecté — connectez-en un et il apparaît ici automatiquement.',
+            unsupportedHint:
+              'Le microphone nécessite un contexte sécurisé (HTTPS) et un navigateur compatible.',
+            systemGroup: 'Système',
+            inputsGroup: 'Entrées',
+            meter: 'Niveau d’entrée',
+            permissionDenied: 'Accès au microphone bloqué',
+            permissionDeniedHint:
+              'Réactivez l’accès au microphone dans les paramètres du site, puis réessayez.',
+            tryAgain: 'Réessayer',
+            labelsLockedHint: 'Les noms des appareils apparaissent une fois l’accès autorisé.',
+            meterSignal: 'Audio reçu',
+            meterSilent: 'Aucun signal',
+            unnamedDevice: (index) => `Microphone ${index}`
+          }}
+        />
+      </div>
     </div>
   );
 }

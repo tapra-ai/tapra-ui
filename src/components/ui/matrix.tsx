@@ -146,11 +146,13 @@ const BODY_GAMMA = 0.55;
 const HALO_GAMMA = 1.7;
 /**
  * Halo strength at full intensity, and the dim-cell body alpha floor. The
- * strength is deliberately modest: halos of neighboring lit cells stack
- * additively (correct physics), so anything stronger fogs clustered glyphs
- * — a digit must read as dots, never as a bright cloud.
+ * strength is deliberately modest: bloom is phosphor light, not fog — it
+ * clings to its emitter. Halos of neighboring lit cells stack additively
+ * (correct physics), so the falloff must die within the cell pitch or
+ * clustered glyphs dissolve into one bright cloud and the unlit rings —
+ * the texture that keeps a dense glyph legible — wash out entirely.
  */
-const HALO_STRENGTH = 0.38;
+const HALO_STRENGTH = 0.3;
 const BODY_ALPHA_FLOOR = 0.14;
 /** Glint strength at full intensity, baked at this alpha in the glint sprite. */
 const GLINT_STRENGTH = 0.55;
@@ -170,8 +172,13 @@ const PEAK_SEGMENT_ALPHA = 0.85;
 const SETTLE_EPSILON = 0.004;
 /** Playback catch-up cap: a re-woken tab rejoins within two frames, never fast-forwards. */
 const MAX_CATCHUP_STEPS = 2;
-/** Sprite padding beyond the cell box: room for the bloom halo. */
-const HALO_PAD_RATIO = 1.0;
+/**
+ * Sprite padding beyond the cell box: room for the bloom halo. Kept tight —
+ * the halo's falloff (see the gradient stops below) is engineered to be
+ * imperceptible beyond this radius, so larger padding is pure raster cost
+ * and a smaller one clips light.
+ */
+const HALO_PAD_RATIO = 0.75;
 
 /**
  * Color parsing through a dedicated 1×1 probe canvas — never the live paint
@@ -442,7 +449,17 @@ export function Matrix({
         : 0;
       // Bloom at unit intensity, additive: the stamp scales alpha by
       // intensity^1.7 · HALO_STRENGTH · luminance, so bloom dies fast as
-      // cells dim and an ink dot emits nothing.
+      // cells dim and an ink dot emits nothing. The radial profile is the
+      // physically correct one for a diffusing lens: dim at the center
+      // (the crisp body sprite already paints that surface — additive light
+      // there would only wash the dot's own contrast out), peaking just
+      // past the emitter's rim — the corona ring every real LED photographs
+      // with — then dying steeply so bloom from one cell never reaches the
+      // center of a neighbor. Dense glyphs (a digit is mostly lit cells)
+      // keep reading as dots instead of fogging into one bright cloud, and
+      // the hollow rings of unlit cells survive between them. The dot edge
+      // (r = cellPx/2) sits at 40% of the sprite radius at pad 0.75, so the
+      // 0.5 stop is the corona peak: just outside the lens rim.
       const halo = rgb && luminance > 0.02 ? makeCanvas() : null;
       const haloCtx = halo?.getContext('2d');
       if (halo && haloCtx && rgb) {
@@ -456,8 +473,11 @@ export function Matrix({
           center,
           haloRadius
         );
-        gradient.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 1)`);
-        gradient.addColorStop(0.55, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.45)`);
+        gradient.addColorStop(0, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.12)`);
+        gradient.addColorStop(0.32, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.42)`);
+        gradient.addColorStop(0.5, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.9)`);
+        gradient.addColorStop(0.72, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.14)`);
+        gradient.addColorStop(0.88, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.03)`);
         gradient.addColorStop(1, `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0)`);
         haloCtx.fillStyle = gradient;
         haloCtx.fillRect(0, 0, stampCss, stampCss);
@@ -478,20 +498,24 @@ export function Matrix({
 
       // The lens glint, baked at GLINT_BAKE_ALPHA and inverse-scaled per
       // stamp: exact strength at every intensity. Physically fixed top-left —
-      // light direction does not flip in RTL, like sunlight.
+      // light direction does not flip in RTL, like sunlight. The specular is
+      // a small tight spot at the lens edge, never a central wash: a wide
+      // soft blob centered near the dot's middle reads as a donut at
+      // mid-intensity — white core, ink rim — instead of a reflection.
       const glint = makeCanvas();
       const glintCtx = glint.getContext('2d');
       if (glintCtx) {
         glintCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         const specular = glintCtx.createRadialGradient(
-          center - cellPx * 0.16,
           center - cellPx * 0.18,
+          center - cellPx * 0.2,
           0,
-          center - cellPx * 0.16,
           center - cellPx * 0.18,
-          cellPx * 0.22
+          center - cellPx * 0.2,
+          cellPx * 0.16
         );
         specular.addColorStop(0, `rgba(255, 255, 255, ${GLINT_BAKE_ALPHA})`);
+        specular.addColorStop(0.55, `rgba(255, 255, 255, ${GLINT_BAKE_ALPHA * 0.4})`);
         specular.addColorStop(1, 'rgba(255, 255, 255, 0)');
         glintCtx.fillStyle = specular;
         glintCtx.beginPath();
@@ -740,15 +764,22 @@ export function Matrix({
     const spriteCss = cellPx + pad * 2;
     const stampCss = table.stampCss || spriteCss;
     // The pixel-snapped sprite is centered where the unsnapped one was, and
-    // positions are rounded to whole CSS pixels: at integral dpr every stamp
-    // then lands on exact device pixels — an unfiltered copy instead of a
-    // resample (3× throughput in software rasterization), and crisper dots.
+    // stamp positions are rounded to exact device pixels — not just whole
+    // CSS pixels, which still resample at fractional dpr (1.25, 1.5…): every
+    // stamp is then an unfiltered 1:1 blit of the whole-device-pixel sprite,
+    // the difference between a rasterizer walking thousands of filtered
+    // copies per frame and walking plain copies. At integral dpr the two
+    // roundings coincide exactly.
     const originShift = pad + (stampCss - spriteCss) / 2;
+    // Positions inline, never closures: this loop is the per-frame hot path
+    // and even two tiny closures per paint are allocations the contract
+    // forbids. Precompute the stride product once per paint.
+    const stridePx = cellPx + gapPx;
     if (table.halo) {
       context.globalCompositeOperation = 'lighter';
       const haloGain = HALO_STRENGTH * table.haloScale;
       for (let row = 0; row < rowsN; row += 1) {
-        const y = Math.round(row * (cellPx + gapPx) - originShift);
+        const y = Math.round((row * stridePx - originShift) * dpr) / dpr;
         for (let col = 0; col < colsN; col += 1) {
           const intensity = clamp01(env[row * colsN + col] ?? 0);
           if (intensity <= 0.012) continue;
@@ -760,7 +791,7 @@ export function Matrix({
           context.globalAlpha = haloAlpha;
           context.drawImage(
             table.halo,
-            Math.round(col * (cellPx + gapPx) - originShift),
+            Math.round((col * stridePx - originShift) * dpr) / dpr,
             y,
             stampCss,
             stampCss
@@ -771,10 +802,10 @@ export function Matrix({
       context.globalCompositeOperation = 'source-over';
     }
     for (let row = 0; row < rowsN; row += 1) {
-      const y = Math.round(row * (cellPx + gapPx) - originShift);
+      const y = Math.round((row * stridePx - originShift) * dpr) / dpr;
       for (let col = 0; col < colsN; col += 1) {
         const intensity = clamp01(env[row * colsN + col] ?? 0);
-        const x = Math.round(col * (cellPx + gapPx) - originShift);
+        const x = Math.round((col * stridePx - originShift) * dpr) / dpr;
         if (intensity <= 0.012) {
           if (table.off) context.drawImage(table.off, x, y, stampCss, stampCss);
           continue;
@@ -984,6 +1015,23 @@ export const matrixDigits: MatrixFrame[] = [
     [0, 0, 0, 0, 1],
     [0, 1, 1, 1, 0]
   ]
+];
+
+/**
+ * The timer colon, 7×1 — the separator matrixDigits compositions have
+ * always had to fake with margins or text. Deliberately one column wide,
+ * not the digits' five: typography is physical, and a colon set on the
+ * full digit advance reads as a hole in the timer. Compose it between
+ * digit matrices with the gap the rhythm wants, same size/gap.
+ */
+export const matrixColon: MatrixFrame = [
+  [0],
+  [0],
+  [1],
+  [0],
+  [1],
+  [0],
+  [0]
 ];
 
 /**
